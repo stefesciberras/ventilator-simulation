@@ -1,24 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
-import { type AnaesthSnapshot, validSnapshot } from './anaesthSnapshot.mjs'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { type AnaesthSnapshot, type CandidateSetting, validSnapshot, validSetting, settingValue, withSetting } from './anaesthSnapshot.mjs'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
-type Status = { message: string; ready: boolean; ended?: boolean }
+type Status = { message: string; ready: boolean; ended?: boolean; requested?: CandidateSetting; revision?: number }
 type Update = { sequence: number; snapshot?: AnaesthSnapshot }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void) {
   const [status, setStatus] = useState<Status>({ message: 'Connecting…', ready: false })
+  const submit = useRef<((change: CandidateSetting) => void) | null>(null)
+  const requestSetting = useCallback((change: CandidateSetting) => submit.current?.(change), [])
   const current = useRef({ settings, apply, pause })
   current.current = { settings, apply, pause }
 
   useEffect(() => {
     if (!link) return
-    return connectAnaesth(link, () => current.current, next => {
-      setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended
+    const connection = connectAnaesth(link, () => current.current, next => {
+      setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
+        previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
+    submit.current = connection.requestSetting
+    return () => { submit.current = null; connection.disconnect() }
   }, [link])
-  return link ? status : null
+  return link ? { ...status, requestSetting } : null
 }
 
 // Each connection owns a single request loop and one unacknowledged update.
@@ -34,14 +39,19 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let writer = ''
   let sent = ''
   let pending: AnaesthSnapshot | undefined
+  let proposal: { change: CandidateSetting; base: number } | undefined
+  let notice = ''
+  let noticeUntil = 0
   let initial = true
   let running = false
   const instructor = link.role === 'instructor'
   const update = (message: string, ready = false, ended = false) => {
-    onStatus({ message, ready, ended })
+    onStatus({ message, ready, ended, requested: proposal?.change, revision: sequence })
   }
   const stop = () => {
     running = false
+    proposal = undefined
+    notice = ''
     if (!instructor) current().pause()
   }
   const request = async <T,>(action: string, body: object, auth = false) => {
@@ -77,18 +87,23 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         // Keep the exact payload until acknowledged, including after a lost response.
         if (!pending && JSON.stringify(current().settings) !== sent) pending = current().settings
         const next = sequence + (pending ? 1 : 0)
-        const reply = await request<{ sequence: number; candidate: string | null }>('publish', {
+        const reply = await request<{ sequence: number; candidate: string | null; change?: CandidateSetting }>('publish', {
           room: link.room, session: link.session, writer, sequence: next, snapshot: pending,
         })
         if (signal.aborted) return
         if (reply.sequence !== next) throw new RoomError(409, 'Settings are out of date.')
         sequence = next
+        // An instructor edit during the request wins over any earlier proposal.
+        if (!pending && validSetting(reply.change) && JSON.stringify(current().settings) === sent) {
+          current().apply(withSetting(current().settings, reply.change), false)
+        }
         if (pending) sent = JSON.stringify(pending)
         pending = undefined
         update(reply.candidate ? 'Connected: ' + reply.candidate : 'Waiting for candidate monitor', true)
       } else {
-        const result = await request<Update & { online: boolean }>('follow', {
-          room: link.room, claim: link.claim, sequence: running ? sequence : 0,
+        const outgoing = proposal
+        const result = await request<Update & { online: boolean; pending?: boolean }>('follow', {
+          room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing,
         })
         if (signal.aborted) return
         if (!result.online) {
@@ -105,7 +120,15 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           throw new RoomError(409, 'Unable to restore the current settings.')
         }
         running = true
-        update('Instructor connected', true)
+        if (proposal && (proposal.base !== sequence || (outgoing === proposal && !result.pending))) {
+          const { setting, value } = proposal.change
+          const accepted = result.snapshot && settingValue(result.snapshot, setting) === value
+          notice = accepted ? (setting === 'fio2' ? 'FiO₂ ' + value + '%' : 'PEEP ' + value + ' cmH₂O') + ' applied'
+            : 'Settings changed · Try again'
+          noticeUntil = Date.now() + 3000
+          proposal = undefined
+        }
+        update(proposal ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }
     } catch (cause) {
       if (signal.aborted) return
@@ -123,5 +146,13 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   }
   // A Strict Mode mount/unmount must not claim the instructor channel twice.
   timer = setTimeout(poll, 0)
-  return () => { controller.abort(); clearTimeout(timer) }
+  return {
+    disconnect() { controller.abort(); clearTimeout(timer) },
+    requestSetting(change: CandidateSetting) {
+      if (instructor || signal.aborted || !running || proposal || !validSetting(change) ||
+        settingValue(current().settings, change.setting) === change.value) return
+      proposal = { change, base: sequence }
+      update('Sending setting…', true)
+    },
+  }
 }

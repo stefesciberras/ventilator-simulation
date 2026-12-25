@@ -197,15 +197,35 @@ try {
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
   assert.equal((await request('observe', check, 200)).snapshot, undefined)
+  const propose = { ...member, sequence: 1, base: 1, change: { setting: 'fio2', value: 45 } }
+  for (const change of [
+    { setting: 'heartRate', value: 60 }, { setting: 'paused', value: true },
+    { setting: 'fio2', value: 20 }, { setting: 'fio2', value: 101 }, { setting: 'fio2', value: 60.5 },
+    { setting: 'peep', value: -1 }, { setting: 'peep', value: 21 }, { setting: 'peep', value: 8, speed: 4 },
+  ]) await request('follow', { ...propose, change }, 400)
+  await request('follow', { ...propose, claim: key() }, 410)
+  await request('follow', { ...propose, snapshot: settings }, 400)
+  await request('follow', { ...propose, writer: winner.claim }, 400)
+  assert.equal((await request('follow', { ...propose, base: 0 }, 200)).pending, false)
+  assert.equal((await request('follow', propose, 200)).pending, true)
+  assert.equal((await request('follow', propose, 200)).pending, true)
+  assert.equal((await request('follow', { ...propose, change: { setting: 'peep', value: 6 } }, 200)).pending, false)
+  assert.deepEqual((await follow(0)).snapshot, settings)
+  assert.deepEqual((await request('publish', { ...post, snapshot: undefined }, 200)).change, propose.change)
   const paused = { ...settings, paused: true, speed: 2 }
   await request('publish', { ...post, snapshot: paused }, 409)
   await request('publish', { ...post, sequence: 2, snapshot: paused }, 200)
   await request('publish', post, 409)
+  assert.equal((await request('follow', propose, 200)).pending, false)
+  assert.equal((await request('follow', { ...propose, base: 2 }, 200)).pending, true)
   const recovered = await host('attach', { session })
+  assert.equal(recovered.sequence, 3)
   assert.deepEqual(recovered.snapshot, paused)
   assert.equal((await follow(0)).online, false)
   await request('publish', { ...post, sequence: 3 }, 410)
-  await request('publish', { room, session, writer: recovered.writer, sequence: 2 }, 200)
+  const resumed = await request('publish', { room, session, writer: recovered.writer, sequence: recovered.sequence }, 200)
+  assert.equal(resumed.change, undefined)
+  assert.equal((await request('follow', { ...propose, base: 2 }, 200)).pending, false)
   assert.deepEqual((await follow(0)).snapshot, paused)
   const replacement = await host('replace', { session, revision })
   await follow(0, 410)
@@ -244,7 +264,11 @@ await call('join', { claim, name: 'Candidate', ticket: opened.ticket })
 const owner = await (await call('attach', { session: opened.session })).json()
 const snapshot = { patient: { heartRate: 80, rhythm: 'sinus', systolicPressure: 120, diastolicPressure: 80, peripheralPerfusion: 1, spo2: 99 }, speed: 1, paused: true, transition: 0 }
 await call('publish', { session: opened.session, writer: owner.writer, sequence: 1, snapshot })
+const offlineEdit = { claim, base: 1, sequence: 1, change: { setting: 'peep', value: 5 } }
+assert.equal((await (await call('follow', offlineEdit)).json()).pending, true)
 stored.controller.until = Date.now() - 1
+assert.equal((await (await call('follow', offlineEdit)).json()).pending, false)
+assert.equal(stored.candidate.change, undefined)
 assert.deepEqual(await (await call('follow', { claim })).json(), { online: false, sequence: 1 })
 stored.candidate.until = Date.now() - 1
 assert.equal((await call('heartbeat', { claim })).status, 410)
@@ -313,6 +337,30 @@ assert.equal(sent.options.headers.authorization, 'Bearer mock-instructor')
 assert.equal(sent.options.body, '{}')
 console.log('V3 browser invitation, tab recovery and request isolation checks passed.')
 
+// Render the same control component used on the candidate monitor. Only the
+// two permitted settings should appear, including while waiting for the host.
+const controls = await build({
+  stdin: { resolveDir: process.cwd(), contents: `
+    import { createElement } from 'react'
+    import { renderToStaticMarkup } from 'react-dom/server'
+    import { CandidateVentilatorSettings } from './src/session-management/CandidateVentilatorSettings.tsx'
+    export const render = props => renderToStaticMarkup(createElement(CandidateVentilatorSettings, props))
+  ` },
+  format: 'esm', bundle: true, write: false, platform: 'node', jsx: 'automatic', loader: { '.css': 'empty' },
+  banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)})` },
+})
+const { render } = await import('data:text/javascript;base64,' + Buffer.from(controls.outputFiles[0].contents).toString('base64'))
+const props = { patient: { respiratory: { fio2: 0.45, peepCmH2O: 8 } }, ready: true }
+const buttons = render(props)
+assert.equal(buttons.match(/<button/g)?.length, 2)
+assert.match(buttons, /FiO₂.*45.*%.*PEEP.*8.*cmH₂O/)
+assert.doesNotMatch(buttons, /disabled|Ventilation mode|Heart rate/)
+assert.equal(render({ ...props, ready: false }).match(/disabled=""/g)?.length, 2)
+const waiting = render({ ...props, requested: { setting: 'peep', value: 10 } })
+assert.equal(waiting.match(/disabled=""/g)?.length, 2)
+assert.match(waiting, /PEEP.*10.*cmH₂O/)
+console.log('Anaesth candidate setting controls, units and locked states passed.')
+
 // Exercise the actual connection loops against the room, including a lost
 // acknowledgement, an interrupted link and a late candidate reconnect.
 const timers = new Map()
@@ -343,7 +391,7 @@ function monitor(link, settings) {
     apply(next) { screen.settings = next; screen.applications++ },
     pause() { screen.settings = { ...screen.settings, paused: true } },
   }
-  screen.disconnect = browser.connectAnaesth(link, () => screen, status => { screen.status = status })
+  Object.assign(screen, browser.connectAnaesth(link, () => screen, status => { screen.status = status }))
   return screen
 }
 const ownerLink = { role: 'instructor', session: activeRoom.session, room: activeRoom.room }
@@ -388,7 +436,46 @@ await tick()
 await tick()
 await tick()
 assert.equal(learner.settings.paused, false)
-assert.equal(stored.sequence, 3)
+assert.equal(stored.sequence, 4)
+async function cycle() { await tick(); await tick() }
+restored.requestSetting({ setting: 'fio2', value: 70 })
+assert.equal(restored.status.requested, undefined)
+learner.requestSetting({ setting: 'fio2', value: 45 })
+await cycle()
+assert.equal(stored.snapshot.patient.respiratory?.fio2, undefined)
+assert.equal(learner.settings.patient.respiratory?.fio2, undefined)
+assert.deepEqual(stored.candidate.change, { setting: 'fio2', value: 45 })
+await cycle()
+assert.equal(restored.settings.patient.respiratory.fio2, 0.45)
+assert.equal(learner.settings.patient.respiratory?.fio2, undefined)
+lose = 'publish'
+await cycle()
+assert.equal(learner.settings.patient.respiratory.fio2, 0.45)
+assert.match(learner.status.message, /applied/)
+await cycle()
+assert.equal(stored.sequence, 5)
+assert.equal(restored.status.ready, true)
+learner.requestSetting({ setting: 'peep', value: 8 })
+await cycle()
+await cycle()
+await cycle()
+assert.equal(stored.sequence, 6)
+assert.equal(learner.settings.patient.respiratory.peepCmH2O, 8)
+assert.deepEqual(learner.settings, restored.settings)
+assert.equal(learner.settings.patient.heartRate, 95)
+assert.equal(learner.settings.speed, 2)
+assert.equal(learner.settings.paused, false)
+// A newer instructor edit wins even after the guest's request was queued.
+learner.requestSetting({ setting: 'fio2', value: 65 })
+await cycle()
+restored.settings = { ...restored.settings, patient: { ...restored.settings.patient, heartRate: 84 } }
+await cycle()
+assert.equal(learner.status.requested, undefined)
+assert.match(learner.status.message, /try again/i)
+assert.equal(learner.settings.patient.heartRate, 84)
+assert.equal(learner.settings.patient.respiratory.fio2, 0.45)
+assert.equal(stored.candidate.change, undefined)
+assert.equal(stored.sequence, 7)
 await call('replace', { session: activeRoom.session, revision: activeRoom.revision })
 await tick()
 await tick()
@@ -396,4 +483,4 @@ assert.equal(learner.status.ended, true)
 assert.equal(learner.settings.paused, true)
 restored.disconnect()
 assert.equal(timers.size, 0)
-console.log('Anaesth host/guest connection, retry, pause, recovery and fencing checks passed.')
+console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')

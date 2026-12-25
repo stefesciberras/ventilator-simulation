@@ -1,4 +1,4 @@
-import { validSnapshot } from '../src/session-management/anaesthSnapshot.mjs'
+import { validSnapshot, validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
 const key = /^[a-f0-9]{64}$/
 const roomLifetime = 2 * 60 * 60 * 1000
 const lease = 45000
@@ -74,13 +74,27 @@ export class SessionV3Room {
       if (action === 'heartbeat' || action === 'leave' || action === 'follow') {
         if (!room.candidate || typeof input.claim !== 'string' || !key.test(input.claim) ||
           await digest(input.claim) !== room.candidate.claim) return gone()
-        if (action === 'follow') room.candidate.monitorUntil = now + instructorLease
+        if (action === 'follow') {
+          if (room.candidate.monitorUntil <= now || room.controller?.until <= now) delete room.candidate.change
+          room.candidate.monitorUntil = now + instructorLease
+          if (input.change !== undefined) {
+            if (!validSetting(input.change) || input.snapshot !== undefined || input.writer !== undefined)
+              return reply({ error: 'Only FiO₂ and PEEP settings can be requested.' }, 400)
+            // A request is only valid for the exact patient revision shown on
+            // the candidate monitor. The candidate never writes the snapshot.
+            if (room.controller?.until > now && input.base === room.sequence &&
+                settingValue(room.snapshot, input.change.setting) !== input.change.value)
+              room.candidate.change ??= input.change
+          }
+        }
         if (action === 'leave') room.candidate = null
         else room.candidate.until = now + lease
         await this.storage.put('room', room)
         if (action === 'follow') {
           const online = Boolean(room.controller?.until > now)
           return reply({ online, sequence: room.sequence ?? 0,
+            pending: input.change ? Boolean(online && room.candidate.change &&
+              room.candidate.change.setting === input.change.setting && room.candidate.change.value === input.change.value) : undefined,
             snapshot: online && room.sequence !== input.sequence ? room.snapshot : undefined })
         }
         return reply(room.candidate ? { joined: true, name: room.candidate.name } : { joined: false })
@@ -91,6 +105,9 @@ export class SessionV3Room {
         // new page fences the previous controller without resetting the patient.
         const writer = secret()
         room.controller = { writer: await digest(writer), until: 0 }
+        if (room.candidate) delete room.candidate.change
+        // A new controller also fences requests issued against the old page.
+        if (room.snapshot) room.sequence++
         await this.storage.put('room', room)
         return reply({ writer, sequence: room.sequence ?? 0, snapshot: room.snapshot })
       }
@@ -105,16 +122,20 @@ export class SessionV3Room {
             if (input.sequence !== sequence || JSON.stringify(room.snapshot) !== JSON.stringify(input.snapshot))
               return reply({ error: 'Settings are out of date. Reopen the simulator.' }, 409)
           } else {
+            if (room.candidate) delete room.candidate.change
             room.snapshot = input.snapshot
             room.sequence = input.sequence
           }
         } else if (!room.snapshot || input.sequence !== sequence) {
           return reply({ error: 'Settings are out of date. Reopen the simulator.' }, 409)
         }
+        if (room.candidate && (room.controller.until <= now || room.candidate.monitorUntil <= now))
+          delete room.candidate.change
         room.controller.until = now + instructorLease
         await this.storage.put('room', room)
         return reply({ sequence: room.sequence,
-          candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null })
+          candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null,
+          change: room.candidate?.monitorUntil > now ? room.candidate.change : undefined })
       }
       if (action === 'observe') {
         if (input.watch !== room.watch) return gone()

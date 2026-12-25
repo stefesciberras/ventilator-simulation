@@ -35,3 +35,23 @@ export function validSnapshot(value) {
   return ['paused', 'speed', 'transition', 'patient'].every(k => Object.hasOwn(value, k)) &&
     ['heartRate', 'systolicPressure', 'diastolicPressure', 'rhythm', 'spo2', 'peripheralPerfusion'].every(k => Object.hasOwn(value.patient, k))
 }
+
+// Candidate requests use the same integer units as the existing controls.
+export function validSetting(change) {
+  return change && typeof change === 'object' && !Array.isArray(change) &&
+    Object.keys(change).length === 2 && Number.isInteger(change.value) &&
+    (change.setting === 'fio2' ? change.value >= 21 && change.value <= 100 :
+      change.setting === 'peep' && change.value >= 0 && change.value <= 20)
+}
+
+export function settingValue(snapshot, setting) {
+  const respiratory = snapshot.patient.respiratory
+  return setting === 'fio2' ? Math.round((respiratory?.fio2 ?? 0.21) * 100) : respiratory?.peepCmH2O ?? 0
+}
+
+export function withSetting(snapshot, change) {
+  const respiratory = { ...snapshot.patient.respiratory }
+  if (change.setting === 'fio2') respiratory.fio2 = change.value / 100
+  else respiratory.peepCmH2O = change.value
+  return { ...snapshot, patient: { ...snapshot.patient, respiratory } }
+}
