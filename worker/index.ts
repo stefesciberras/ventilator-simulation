@@ -1,3 +1,5 @@
+import { sessionV3Gateway } from './sessionV3Gateway'
+export { SessionV3Room } from './sessionV3Room.mjs'
 import { sessionV2Readiness } from './sessionV2Readiness.mjs'
 import { authenticateSessionSocket } from './sessionV2Invitation.mjs'
 import { SessionV2Room } from './sessionV2Room.mjs'
@@ -10,6 +12,11 @@ type V2Env = {
     idFromName: (name: string) => unknown
     get: (id: unknown) => { fetch: (request: Request) => Promise<Response> }
   }
+  SESSION_V3_ROOMS?: {
+    idFromName: (name: string) => { toString(): string }
+    idFromString: (id: string) => { toString(): string }
+    get: (id: unknown) => { fetch: (request: Request) => Promise<Response> }
+  }
   LOCAL_PAIRING_ROOMS?: V2Env['SESSION_V2_ROOMS']
   SESSION_V2_EXPERIMENTAL?: string
   SESSION_V2_INSTRUCTOR_TOKEN?: string
@@ -19,6 +26,10 @@ type V2Env = {
 export default {
   async fetch(request: Request, env: V2Env): Promise<Response> {
     const url = new URL(request.url)
+
+    if (url.pathname.startsWith('/api/session-v3/')) {
+      return sessionV3Gateway(request, env.SESSION_V3_ROOMS)
+    }
 
     if (url.pathname.startsWith('/api/local-pairing/')) {
       const roomId = url.pathname.slice('/api/local-pairing/'.length)

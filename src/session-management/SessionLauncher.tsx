@@ -1,3 +1,4 @@
+import { InstructorLobby, CandidateLobby } from './SimulationLobby'
 import { useState, type FormEvent } from 'react'
 import { InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
 import { supportsRuntimeMode } from '../core/runtimeModes'
@@ -50,7 +51,7 @@ function SimulationSetup({ product }: { product: Product }) {
   })
   const screens = plan.participants.filter(p => p.role === 'display')
   return <>
-    <p>Choose a view for each read-only display. This plan stays on this page.</p>
+    <p>Display planning only. These choices do not connect devices.</p>
     {screens.map((screen, index) => <div key={screen.id} className="launch-actions">
       <label htmlFor={screen.id}>Display {index + 1}</label>
       <select id={screen.id} value={screen.view} onChange={event => {
@@ -95,18 +96,28 @@ function ClassroomSetup({ product }: { product: Product }) {
 function LiveSetup({ mode }: { mode: LiveMode }) {
   const [product, setProduct] = useState<Product>('anaesth')
   return <>
-    <p role="status">Preparation only. This page does not connect devices or track participants yet.</p>
+    {mode === 'classroom' && <p role="status">Preparation only. This page does not connect devices or track participants yet.</p>}
     <label htmlFor="setup-product">Simulator</label>
     <select id="setup-product" value={product} onChange={event => setProduct(event.target.value as Product)}>
       <option value="anaesth">Anaesth</option>
       <option value="mv">Mechanical ventilation</option>
     </select>
-    {mode === 'simulation' ? <SimulationSetup key={product} product={product} /> : <ClassroomSetup key={product} product={product} />}
+    {mode === 'simulation' && product === 'anaesth' && <InstructorLobby />}
+    {mode === 'simulation' && product === 'mv' && <p>Online joining is available for Anaesth only. MV uses the existing simulator session controls.</p>}
+    {mode === 'simulation' ? <details className="display-plan">
+      <summary>Plan read-only displays</summary>
+      <SimulationSetup key={product} product={product} />
+    </details> : <ClassroomSetup key={product} product={product} />}
     <a href={SCENARIO_PRODUCTS[product].route}>Open simulator and existing session controls</a>
   </>
 }
 
 export function SessionLauncher({ mode }: { mode: SessionMode }) {
+  if (mode === 'simulation' && new URLSearchParams(location.search).get('join') === '1') return <CandidateLobby />
+  return <AccountLauncher mode={mode} />
+}
+
+function AccountLauncher({ mode }: { mode: SessionMode }) {
   const auth = useInstructorAccountAuth()
   const instructor = Boolean(auth.account)
   return <section className="session-launcher" aria-label="Session modes">
@@ -116,12 +127,12 @@ export function SessionLauncher({ mode }: { mode: SessionMode }) {
         aria-current={mode === id ? 'page' : undefined}>{modes[id].label}</a>)}
     </nav>
     <div className="launch-actions">
-      <p>{modes[mode].detail}</p>
+      <p>{mode === 'simulation' ? 'Start an online Anaesth session and invite one candidate.' : modes[mode].detail}</p>
       <button type="button" onClick={() => { auth.setAuthMode('signin'); auth.setOpen(true) }}>
         {instructor ? 'Instructor account' : 'Instructor sign in'}
       </button>
     </div>
-    {!canPrepare(mode, instructor) && <p>Sign in to prepare a {modes[mode].label.toLowerCase()}.</p>}
+    {!canPrepare(mode, instructor) && <p>{mode === 'simulation' ? 'Instructors sign in to start. Candidates open the invitation link or scan the QR code.' : 'Sign in to prepare a classroom.'}</p>}
     {mode === 'remote' && <RemoteAccess />}
     {mode !== 'standalone' && mode !== 'remote' && instructor &&
       <LiveSetup key={auth.account?.id} mode={mode} />}

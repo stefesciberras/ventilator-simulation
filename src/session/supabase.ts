@@ -1,11 +1,9 @@
+import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_PUBLISHABLE_KEY } from './defaultSupabase'
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
 import type { AlarmLimits, CandidateAlarmLevel } from '../alarmTypes'
 
 const SUPABASE_CONFIG_STORAGE_KEY = 'eduvent.supabase-config'
-const DEFAULT_SUPABASE_URL = 'https://meigiiqcrvwxcgapzxxi.supabase.co'
-const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_8BlWpHJsYzB2V8GQh9kqdQ_QUjg7rN-'
-
 export interface SupabaseLocalConfiguration { project: string; publishableKey: string }
 export interface SupabaseConfiguration { url: string; publishableKey: string; source: 'local' | 'environment' | 'default' }
 
