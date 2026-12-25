@@ -7,14 +7,14 @@ type Rooms = {
   get: (id: RoomId) => { fetch: (request: Request) => Promise<Response> }
 }
 
-const hostActions = new Set(['resume', 'start', 'replace', 'end'])
-const guestActions = new Set(['observe', 'join', 'heartbeat', 'leave'])
+const hostActions = new Set(['resume', 'start', 'replace', 'end', 'attach'])
+const guestActions = new Set(['observe', 'join', 'heartbeat', 'leave', 'publish', 'follow'])
 const key = /^[a-f0-9]{64}$/
 const fail = (status: number, error: string) => Response.json({ error }, {
   status, headers: { 'cache-control': 'no-store' },
 })
 
-async function readBody(request: Request) {
+async function readBody(request: Request, action: string) {
   const reader = request.body?.getReader()
   if (!reader) return null
   const decoder = new TextDecoder()
@@ -24,7 +24,7 @@ async function readBody(request: Request) {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > 2048) {
+    if (size > (action === 'publish' ? 4096 : 2048)) {
       await reader.cancel()
       return null
     }
@@ -57,7 +57,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (url.search || (!hostActions.has(action) && !guestActions.has(action))) return fail(404, 'Unknown operation')
   if (!rooms) return fail(503, 'Session service unavailable')
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'JSON required')
-  const input = await readBody(request).catch(() => null)
+  const input = await readBody(request, action).catch(() => null)
   if (!input) return fail(400, 'Invalid request')
   try {
     let id: RoomId
@@ -72,7 +72,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     // Never pass browser headers, user identity or bearer credentials to the room.
     const fields = {
       session: input.session, revision: input.revision, ticket: input.ticket,
-      claim: input.claim, name: input.name, watch: input.watch,
+      claim: input.claim, name: input.name, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
     }
     return await rooms.get(id).fetch(new Request('https://room.internal/' + action, {
       method: 'POST', body: JSON.stringify(fields),

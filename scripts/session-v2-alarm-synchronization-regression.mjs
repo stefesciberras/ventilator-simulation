@@ -125,5 +125,5 @@ assert.ok(nibp.includes('onV2MeasureRef.current?.()'),'cuff completion must requ
 assert.ok(display.includes('v2DisplayAuthority'),'display toggles consume authoritative visibility')
 assert.ok(gateway.includes("'monitor.nibp.measure'"),'validated cuff command through Cloudflare gateway')
 assert.ok(app.includes('paused={!v2RespiratoryState.clockRunning} speed={v2RespiratoryState.clockSpeed}'), 'v2 traces must follow the cloud clock')
-assert.ok(app.includes('discoverRecovery: !v2PreviewEnabled') && app.includes('useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled)'), 'a v1 checkpoint must not replace the v2 patient')
+assert.ok(app.includes('discoverRecovery: !v2PreviewEnabled && !link') && app.includes('useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link)'), 'a v1 checkpoint must not replace the v2 patient')
 console.log('v2 alarm visibility, NIBP-on-measurement, limits, silence, reset/recovery and UI wiring passed')

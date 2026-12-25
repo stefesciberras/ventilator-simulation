@@ -1,7 +1,8 @@
-// One Anaesth lobby per verified instructor. No simulation state or engine imports.
+import { validSnapshot } from '../src/session-management/anaesthSnapshot.mjs'
 const key = /^[a-f0-9]{64}$/
 const roomLifetime = 2 * 60 * 60 * 1000
 const lease = 45000
+const instructorLease = 8000
 const reply = (value, status = 200) => Response.json(value, {
   status, headers: { 'cache-control': 'no-store' },
 })
@@ -70,15 +71,51 @@ export class SessionV3Room {
         await this.storage.put('room', room)
         return reply({ joined: true, name })
       }
-      if (action === 'heartbeat' || action === 'leave') {
+      if (action === 'heartbeat' || action === 'leave' || action === 'follow') {
         if (!room.candidate || typeof input.claim !== 'string' || !key.test(input.claim) ||
           await digest(input.claim) !== room.candidate.claim) return gone()
+        if (action === 'follow') room.candidate.monitorUntil = now + instructorLease
         if (action === 'leave') room.candidate = null
         else room.candidate.until = now + lease
         await this.storage.put('room', room)
+        if (action === 'follow') {
+          const online = Boolean(room.controller?.until > now)
+          return reply({ online, sequence: room.sequence ?? 0,
+            snapshot: online && room.sequence !== input.sequence ? room.snapshot : undefined })
+        }
         return reply(room.candidate ? { joined: true, name: room.candidate.name } : { joined: false })
       }
       if (input.session !== room.session) return gone()
+      if (action === 'attach') {
+        // Only a freshly verified instructor can open the control channel. A
+        // new page fences the previous controller without resetting the patient.
+        const writer = secret()
+        room.controller = { writer: await digest(writer), until: 0 }
+        await this.storage.put('room', room)
+        return reply({ writer, sequence: room.sequence ?? 0, snapshot: room.snapshot })
+      }
+      if (action === 'publish') {
+        if (!room.controller || typeof input.writer !== 'string' || !key.test(input.writer) ||
+            await digest(input.writer) !== room.controller.writer) return gone()
+        const sequence = room.sequence ?? 0
+        if (input.snapshot !== undefined) {
+          if (!validSnapshot(input.snapshot)) return reply({ error: 'Invalid simulator settings.' }, 400)
+          if (input.sequence !== sequence + 1) {
+            // An acknowledged update may have lost its response in transit.
+            if (input.sequence !== sequence || JSON.stringify(room.snapshot) !== JSON.stringify(input.snapshot))
+              return reply({ error: 'Settings are out of date. Reopen the simulator.' }, 409)
+          } else {
+            room.snapshot = input.snapshot
+            room.sequence = input.sequence
+          }
+        } else if (!room.snapshot || input.sequence !== sequence) {
+          return reply({ error: 'Settings are out of date. Reopen the simulator.' }, 409)
+        }
+        room.controller.until = now + instructorLease
+        await this.storage.put('room', room)
+        return reply({ sequence: room.sequence,
+          candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null })
+      }
       if (action === 'observe') {
         if (input.watch !== room.watch) return gone()
         return reply(summary(room))

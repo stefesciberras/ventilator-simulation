@@ -30,6 +30,7 @@ interface EdumonTopBarProps {
   onPausedChange: (paused: boolean) => void
   onSpeedChange: (speed: EdumonSimulationSpeed) => void
   simulationControlsLocked?: boolean
+  connectedSimulation?: boolean
   sessionRole?: TeachingRole
   sessionId?: string | null
   onScenario: () => void
@@ -60,7 +61,7 @@ function scenarioSummary(scenario: EdumonStoredScenario) {
   return summary
 }
 
-export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapsedSeconds, onPausedChange, onSpeedChange, simulationControlsLocked = false, sessionRole, sessionId, diagnosticsAction, onAbout }: EdumonTopBarProps) {
+export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapsedSeconds, onPausedChange, onSpeedChange, simulationControlsLocked = false, connectedSimulation = false, sessionRole, sessionId, diagnosticsAction, onAbout }: EdumonTopBarProps) {
   const settingsAuth = useInstructorAccountAuth({ locked: simulationControlsLocked })
   const scenarioProduct = scenarioProductForEdumonModule(module.id)
   const scenarioLibrary = useProductScenarioLibrary<EdumonStoredScenario>(scenarioProduct, Boolean(settingsAuth.account) && !simulationControlsLocked)
@@ -145,6 +146,7 @@ export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapse
         onPausedChange={handlePausedChange}
         onSpeedChange={onSpeedChange}
         controlsControlledByInstructor={simulationControlsLocked}
+        showPlatformMenu={!connectedSimulation}
         rightActions={diagnosticsAction}
         statusText={simulationPaused ? 'SIMULATION PAUSED' : 'SIMULATION ACTIVE'}
         version={EDUMON_APP_VERSION}
@@ -153,7 +155,7 @@ export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapse
         brandClassName="edumon-topbar-brand"
         statusClassName="edumon-topbar-status"
       />
-      {!simulationControlsLocked && <InstructorScenarioLibraryController<EdumonStoredScenario>
+      {!connectedSimulation && !simulationControlsLocked && <InstructorScenarioLibraryController<EdumonStoredScenario>
         authenticated={Boolean(settingsAuth.account)}
         accountLabel={settingsAuth.account?.email}
         items={scenarioLibrary.items}

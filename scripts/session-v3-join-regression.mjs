@@ -88,7 +88,35 @@ try {
   assert.equal(presence.ticket, undefined)
   await request('heartbeat', { room, claim: key() }, 410)
   assert.deepEqual(await request('heartbeat', member, 200), joined)
+  const settings = { patient: { heartRate: 91, rhythm: 'sinus', systolicPressure: 122, diastolicPressure: 68,
+    spo2: 98, peripheralPerfusion: 1 }, paused: false, speed: 1, transition: 5 }
+  const follow = (sequence, status = 200) => request('follow', { ...member, sequence }, status)
+  assert.equal((await follow(0)).online, false)
+  await request('attach', { session }, 401)
+  await request('attach', { session }, 410, 'second')
+  const control = await host('attach', { session })
+  const post = { room, session, writer: control.writer, sequence: 1, snapshot: settings }
+  await request('publish', { ...post, writer: watch }, 410)
+  await request('publish', { ...post, writer: winner.claim }, 410)
+  await request('publish', { ...post, snapshot: { ...settings, actionCommand: {} } }, 400)
+  await request('publish', { ...post, snapshot: { ...settings, patient: {} } }, 400)
+  assert.deepEqual(await request('publish', post, 200), { sequence: 1, candidate: winner.name })
+  assert.equal((await request('publish', post, 200)).sequence, 1)
+  assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
+  assert.deepEqual(await follow(1), { online: true, sequence: 1 })
+  assert.equal((await request('observe', check, 200)).snapshot, undefined)
+  const paused = { ...settings, paused: true, speed: 2 }
+  await request('publish', { ...post, snapshot: paused }, 409)
+  await request('publish', { ...post, sequence: 2, snapshot: paused }, 200)
+  await request('publish', post, 409)
+  const recovered = await host('attach', { session })
+  assert.deepEqual(recovered.snapshot, paused)
+  assert.equal((await follow(0)).online, false)
+  await request('publish', { ...post, sequence: 3 }, 410)
+  await request('publish', { room, session, writer: recovered.writer, sequence: 2 }, 200)
+  assert.deepEqual((await follow(0)).snapshot, paused)
   const replacement = await host('replace', { session, revision })
+  await follow(0, 410)
   await host('replace', { session, revision }, 409)
   await request('heartbeat', member, 410)
   await request('join', winner, 410)
@@ -121,6 +149,11 @@ const call = (action, body) => local.fetch(new Request(origin + '/' + action, { 
 const opened = await (await call('start', {})).json()
 const claim = key()
 await call('join', { claim, name: 'Candidate', ticket: opened.ticket })
+const owner = await (await call('attach', { session: opened.session })).json()
+const snapshot = { patient: { heartRate: 80, rhythm: 'sinus', systolicPressure: 120, diastolicPressure: 80, peripheralPerfusion: 1, spo2: 99 }, speed: 1, paused: true, transition: 0 }
+await call('publish', { session: opened.session, writer: owner.writer, sequence: 1, snapshot })
+stored.controller.until = Date.now() - 1
+assert.deepEqual(await (await call('follow', { claim })).json(), { online: false, sequence: 1 })
 stored.candidate.until = Date.now() - 1
 assert.equal((await call('heartbeat', { claim })).status, 410)
 assert.equal(stored.candidate, null)
@@ -131,7 +164,10 @@ console.log('V3 instructor verification, single candidate, replacement, expiry a
 
 // Exercise the browser's real invitation and request helpers with a tab-local store.
 const client = await build({
-  entryPoints: ['src/session-management/simulationRoom.ts'],
+  stdin: { resolveDir: process.cwd(), contents: `
+    export * from './src/session-management/simulationRoom.ts'
+    export * from './src/session-management/useAnaesthConnection.ts'` },
+  define: { setTimeout: 'globalThis.schedulePoll', clearTimeout: 'globalThis.cancelPoll' },
   bundle: true, write: false, format: 'esm', platform: 'browser',
   plugins: [{
     name: 'stub-session',
@@ -160,6 +196,15 @@ assert.equal(location.href.includes(opened.ticket), false)
 assert.deepEqual(browser.readCandidate(), guest)
 browser.saveCandidate({ room: guest.room, claim: guest.claim })
 assert.equal(browser.readCandidate().ticket, undefined)
+globalThis.location.assign = url => { globalThis.location.href = new URL(url, origin).href }
+browser.openMonitor({ room: guest.room, claim: guest.claim })
+assert.equal(location.search, '?simulation=candidate')
+assert.equal(location.href.includes(guest.claim), false)
+assert.deepEqual(browser.monitorLink(), { role: 'candidate', room: guest.room, claim: guest.claim })
+browser.openMonitor(opened)
+assert.equal(location.search, '?simulation=instructor')
+assert.equal(location.href.includes(opened.session), false)
+assert.deepEqual(browser.monitorLink(), { role: 'instructor', room: opened.room, session: opened.session })
 browser.saveCandidate(null)
 assert.equal(browser.readCandidate(), null)
 let sent
@@ -175,3 +220,88 @@ await browser.roomRequest('start', {}, true)
 assert.equal(sent.options.headers.authorization, 'Bearer mock-instructor')
 assert.equal(sent.options.body, '{}')
 console.log('V3 browser invitation, tab recovery and request isolation checks passed.')
+
+// Exercise the actual connection loops against the room, including a lost
+// acknowledgement, an interrupted link and a late candidate reconnect.
+const timers = new Map()
+let id = 0
+globalThis.schedulePoll = fn => { timers.set(++id, fn); return id }
+globalThis.cancelPoll = id => timers.delete(id)
+async function tick() {
+  const [id, fn] = timers.entries().next().value
+  timers.delete(id)
+  await fn()
+}
+const activeRoom = await (await call('start', {})).json()
+const activeClaim = key()
+await call('join', { claim: activeClaim, ticket: activeRoom.ticket, name: 'Learner' })
+let lose = ''
+globalThis.fetch = async (url, opts) => {
+  const action = url.split('/').pop()
+  const response = await call(action, JSON.parse(opts.body))
+  if (lose === action) {
+    lose = ''
+    throw new TypeError('Connection lost after request')
+  }
+  return response
+}
+function monitor(link, settings) {
+  const screen = {
+    settings, applications: 0,
+    apply(next) { screen.settings = next; screen.applications++ },
+    pause() { screen.settings = { ...screen.settings, paused: true } },
+  }
+  screen.disconnect = browser.connectAnaesth(link, () => screen, status => { screen.status = status })
+  return screen
+}
+const ownerLink = { role: 'instructor', session: activeRoom.session, room: activeRoom.room }
+const guestLink = { role: 'candidate', claim: activeClaim, room: activeRoom.room }
+const teacher = monitor(ownerLink, { ...snapshot, paused: false })
+const learner = monitor(guestLink, snapshot)
+await tick()
+await tick()
+assert.equal(learner.settings.paused, false)
+teacher.settings = { ...snapshot, patient: { ...snapshot.patient, heartRate: 95 } }
+lose = 'publish'
+await tick()
+assert.equal(teacher.status.ready, false)
+await tick()
+assert.equal(learner.settings.patient.heartRate, 95)
+assert.equal(learner.settings.paused, true)
+teacher.settings = { ...teacher.settings, paused: false, speed: 2 }
+await tick()
+assert.equal(stored.sequence, 2)
+await tick()
+assert.equal(learner.applications, 2)
+await tick()
+await tick()
+assert.equal(learner.settings.speed, 2)
+assert.equal(learner.settings.paused, false)
+lose = 'follow'
+await tick()
+await tick()
+assert.equal(learner.settings.paused, true)
+await tick()
+await tick()
+assert.equal(learner.settings.paused, false)
+teacher.disconnect()
+stored.controller.until = Date.now() - 1
+await tick()
+assert.equal(learner.settings.paused, true)
+const restored = monitor(ownerLink, snapshot)
+await tick()
+await tick()
+assert.equal(restored.settings.patient.heartRate, 95)
+await tick()
+await tick()
+await tick()
+assert.equal(learner.settings.paused, false)
+assert.equal(stored.sequence, 3)
+await call('replace', { session: activeRoom.session, revision: activeRoom.revision })
+await tick()
+await tick()
+assert.equal(learner.status.ended, true)
+assert.equal(learner.settings.paused, true)
+restored.disconnect()
+assert.equal(timers.size, 0)
+console.log('Anaesth host/guest connection, retry, pause, recovery and fencing checks passed.')

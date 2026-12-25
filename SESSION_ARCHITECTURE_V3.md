@@ -1,10 +1,24 @@
 # loppjuSIM session management V3
 
-## Release 1.3.1.02 — Online Anaesth room
+## Release 1.3.1.04 — Connect the Anaesth monitors
+
+Use the [Simulation lobby](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation), not the separate Teaching controls inside a simulator.
+
+1. Sign in, select Anaesth and start a session. Share the QR or candidate link **before** leaving the lobby. The candidate opens it, enters a name and selects **Join session**.
+2. Select **Open connected simulator** on both devices, in their original tabs. The instructor sees the connected candidate's name only after the candidate opens the monitor. The candidate sees **Instructor connected**. The first page may show a waiting status until the other opens.
+3. Set the patient transition to Immediate, change HR from 78 to 95 and wait for the candidate's readings to settle. Pause, resume and change speed. Verify the candidate cannot change the instructor's settings. Test a rapid double submission and a second device using the same invitation.
+4. Refresh each simulator in the same tab. Disconnect the instructor for at least 10 seconds. The candidate should pause, then recover the latest settings when the instructor returns. A candidate missing 45 seconds of check-ins must receive a new invitation.
+5. Use **Lobby** to return to the session controls. End or replace the invitation and verify the previous candidate can no longer follow the room. A new instructor monitor supersedes the old one.
+
+The verified instructor's attach request grants a writer credential held in memory. The room stores its digest and the latest accepted snapshot. A new attachment invalidates the preceding writer. The instructor sends ordered settings or a presence check; the candidate requests changes since its last sequence. Repeated submissions of the same sequence and payload are idempotent. The instructor's eight-second presence lease is separate from the candidate's 45-second membership lease. Room expiry and end delete the snapshot. No session credentials appear in monitor URLs.
+
+This is a connection test, not full engine synchronisation. Waveforms and elapsed time remain local. The candidate receives manual patient settings, transition duration, pause and speed. No drug or event commands, alarm changes, laser positions or waveform history are relayed. Investigate drugs and events separately in both directions in Teaching. Candidate interventions and displays remain future work.
+
+## Release 1.3.1.02 — Online Anaesth room (historical)
 
 V3 describes session management. The existing simulators, teaching sessions and Session Engine v2 retain their current interfaces. This release adds online room membership, not patient synchronisation. One signed-in instructor can host one Anaesth room with one active candidate. The two devices see connection status, not each other's simulator.
 
-### Two-device test
+### Original lobby test
 
 1. On the instructor device, open [Simulation](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation), sign in, select Anaesth, then **Start session**. Keep the page open. Share the QR code or **Copy candidate link**.
 2. On a second device, open the link, enter a display name and select **Join session**. No instructor account is needed. The candidate should see **Connected as** and the instructor should see the name within a polling interval.
@@ -26,7 +40,7 @@ The home page uses `sessionMode` to select a workspace. Missing or unknown value
 | Workspace | Existing runtime ID | Available in this release |
 | --- | --- | --- |
 | Standalone | `standalone` | Open MV or Anaesth directly. No room is created. Instructor sign-in unlocks existing scenario tools. |
-| Simulation | `simulation` | Anaesth supports online joining and presence only. Display planning stays local. MV uses its existing controls. |
+| Simulation | `simulation` | Anaesth supports online joining and instructor-to-candidate settings. Display planning stays local. MV uses its existing controls. |
 | Classroom | `teaching` | An instructor can select an eligible saved case and rehearse it in Standalone if the case supports it. Live distribution and roster updates are pending. |
 | Remote | `self-directed` | Enter a published assignment code, run the existing local scenario and see the MCQ score. An instructor can publish through Studio. |
 
@@ -38,7 +52,7 @@ The ICU landing card retains its existing availability. The Studio version is in
 - `src/teaching/account/InstructorAccountService.ts` distinguishes permanent instructor accounts from anonymous learners. The new launcher uses the existing account hook and dialog. The scenario repository verifies the instructor and filters by owner and product. Client-side choices alone cannot authorise room creation.
 - `src/teaching/scenario/ScenarioRepository.ts` and the MV codec read the saved cases. The existing product routes handle rehearsal with `scenario` and `mode=standalone`. Remote uses `src/selfDirectedAssignments.ts` to resolve the product and open the assignment. Existing run updates record stage and completion. Publication makes a copy of the scenario.
 - `SharedScenarioRuntimePanel` handles MCQ submission and existing scenario triggers. The new score counts the first submitted answer for each stage with a valid MCQ key. Polls, unanswered stages and questions without a valid key are excluded. A final-stage MCQ is available even when MV has reached its endpoint. The score is local to the current run. It is lost on reload and is not submitted to an instructor. This is formative feedback. There is no assessment timer. Existing scenario triggers and assignment availability dates remain in force.
-- `src/session-v2/engine.mjs` exposes `start`, `submit`, `snapshot`, `fork`, `exportCheckpoint` and `fromCheckpoint`. The current Anaesth v2 preview uses a Cloudflare Durable Object. Its recovery path fences earlier epochs. The existing product teaching sessions and LAN transports are separate. A future adapter must distinguish restoring an authority from applying a replica snapshot. V3 membership uses separate HTTP requests, without a new engine transport.
+- `src/session-v2/engine.mjs` exposes `start`, `submit`, `snapshot`, `fork`, `exportCheckpoint` and `fromCheckpoint`. The current Anaesth v2 preview uses a Cloudflare Durable Object. Its recovery path fences earlier epochs. The existing product teaching sessions and LAN transports are separate. A future adapter must distinguish restoring an authority from applying a replica snapshot. V3 uses separate HTTP requests for membership and the manual settings relay, without modifying an engine.
 - The existing offline service worker caches the home route and simulator shell. The new mode selector stays on the home route. The offline cache policy and existing Worker bindings are unchanged. Only the new V3 room binding and migration are added.
 
 ## Participant boundaries
@@ -51,7 +65,7 @@ The local policy functions do not authenticate a network peer. The room independ
 
 ## Next integration steps
 
-1. Use the verified Anaesth membership to establish a shared session. Add separate read-only display invitations when display devices are connected.
+1. Verify the Anaesth connection on two physical devices. Add separate read-only display invitations when display devices are connected.
 2. Connect local engines through a coordinator that relays accepted commands and the latest checkpoint. Verify compatible model and catalogue versions, order updates by epoch and sequence, and deduplicate requests. Keep waveform rendering local.
 3. On loss of the instructor, pause replicas and disable interventions. Reconcile from a verified checkpoint on return. Never promote a candidate automatically.
 4. Bind the read-only display choices to actual devices. Connect classroom stage events to the instructor roster without transporting clinical data. Add persistent remote submissions separately.

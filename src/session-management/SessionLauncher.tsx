@@ -108,7 +108,7 @@ function LiveSetup({ mode }: { mode: LiveMode }) {
       <summary>Plan read-only displays</summary>
       <SimulationSetup key={product} product={product} />
     </details> : <ClassroomSetup key={product} product={product} />}
-    <a href={SCENARIO_PRODUCTS[product].route}>Open simulator and existing session controls</a>
+    <a href={SCENARIO_PRODUCTS[product].route}>Open simulator without this room</a>
   </>
 }
 
