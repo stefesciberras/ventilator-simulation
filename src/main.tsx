@@ -1,5 +1,7 @@
 import './session-v2/cloudEntry'
 import { StrictMode } from 'react'
+import { isRecoveryRoute, watchPasswordRecovery } from './teaching/account/InstructorPasswordRecovery'
+import { PasswordRecovery } from './components/PasswordRecovery'
 import { createRoot } from 'react-dom/client'
 import { EdusimLanding } from './EdusimLanding'
 import { EduventApp } from './eduvent/EduventApp'
@@ -56,7 +58,10 @@ if (isEduventRoute || isEdumonRoute) {
 
 if (isActionEditorRoute) installActionEditorEffectsHelpRuntime()
 
+const recovery = isRecoveryRoute(location) ? watchPasswordRecovery() : null
+
 function RoutedApp() {
+  if (recovery) return <PasswordRecovery recovery={recovery} />
   if (isActionEditorRoute) return <ActionEditorApp />
   if (isScenarioBuilderRoute) return <ScenarioBuilderApp />
   if (isEdumonRoute) return <EdumonApp />

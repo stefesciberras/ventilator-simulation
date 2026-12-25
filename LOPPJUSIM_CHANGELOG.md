@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.01 — Instructor authentication (2026-12-25)
+
+- Home and Studio share instructor sign-in and email recovery. Studio 0.13.1 shows the account action in its header and the sign-in form in the workspace.
+- Existing passwords can be shorter than eight characters. New passwords require eight or more characters.
+- Recovery requires a verified recovery session, handles unusable links, and signs out after a password change. The email link returns to the same origin as account confirmation.
+- Added account and recovery regressions. Simulation engines and offline and deployment configuration are unchanged.
+
 ## 1.3.1.00 — Session management V3 (2026-12-25)
 
 - MV and EDUMON now show 1.3.1.00. The home page offers Standalone, Simulation, Classroom and Remote with the existing instructor account and simulator routes.
