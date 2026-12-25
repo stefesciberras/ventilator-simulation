@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { loadPanelCollapsed, savePanelCollapsed } from '../../panelCollapse'
 import type { SharedTeachingMemberRow, SharedTeachingRole } from './types'
+import { candidatePresence } from './candidatePresence'
+import { useRosterClock } from './useRosterClock'
 import '../../instructor.css'
 
 export interface SharedInstructorLiveRoomProps<TMember extends SharedTeachingMemberRow = SharedTeachingMemberRow> {
@@ -9,26 +11,16 @@ export interface SharedInstructorLiveRoomProps<TMember extends SharedTeachingMem
   renderTelemetry?: (member: TMember) => ReactNode
   title?: string
   storageKey?: string
+  now?: number
 }
 
-function presence(member: SharedTeachingMemberRow, now: number) {
-  const lastSeen = new Date(member.last_seen).getTime()
-  const ageSeconds = Number.isFinite(lastSeen) ? Math.max(0, Math.round((now - lastSeen) / 1000)) : Number.POSITIVE_INFINITY
-  return { ageSeconds, online: ageSeconds <= 30 }
-}
-
-export function SharedInstructorLiveRoom<TMember extends SharedTeachingMemberRow>({ role, members, renderTelemetry, title = 'Candidates', storageKey = 'edusim-instructor-live-room' }: SharedInstructorLiveRoomProps<TMember>) {
-  const [now, setNow] = useState(() => Date.now())
+export function SharedInstructorLiveRoom<TMember extends SharedTeachingMemberRow>({ role, members, now: panelNow, renderTelemetry, title = 'Candidates', storageKey = 'edusim-instructor-live-room' }: SharedInstructorLiveRoomProps<TMember>) {
+  const ownClock = useRosterClock(role === 'instructor' && panelNow == null)
+  const now = panelNow ?? ownClock
   const [collapsed, setCollapsed] = useState(() => loadPanelCollapsed(storageKey))
 
-  useEffect(() => {
-    if (role !== 'instructor') return
-    const timer = window.setInterval(() => setNow(Date.now()), 5000)
-    return () => window.clearInterval(timer)
-  }, [role])
-
   const candidates = useMemo(() => members.filter((member) => member.role === 'candidate'), [members])
-  const onlineCandidates = candidates.filter((member) => presence(member, now).online).length
+  const onlineCandidates = candidates.filter((member) => candidatePresence(member, now).online).length
   if (role !== 'instructor') return null
 
   const toggle = () => setCollapsed((current) => { const next = !current; savePanelCollapsed(storageKey, next); return next })
@@ -40,7 +32,7 @@ export function SharedInstructorLiveRoom<TMember extends SharedTeachingMemberRow
     </div>
     {candidates.length ? <div className="candidate-card-list">
       {candidates.map((member) => {
-        const state = presence(member, now)
+        const state = candidatePresence(member, now)
         return <article className={`candidate-card ${state.online ? 'online' : 'offline'}`} key={member.id}>
           <div className="candidate-card-heading">
             <div><strong>{member.display_name?.trim() || 'Candidate'}</strong><small>{state.online ? 'Online' : `Last seen ${Number.isFinite(state.ageSeconds) ? `${state.ageSeconds}s ago` : '—'}`}</small></div>
