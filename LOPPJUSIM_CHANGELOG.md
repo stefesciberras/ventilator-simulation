@@ -1,3 +1,9 @@
+## 1.3.1.01 — Instructor authentication
+
+- Remove sign-in password length restriction for existing accounts.
+- Add password recovery through Supabase Auth and Studio account access.
+- Recovery requires the production redirect URL to be allowed and email delivery configured.
+
 # loppjuSIM development change log
 
 ## 1.3.1.00 — Session management V3 (2026-12-25)
