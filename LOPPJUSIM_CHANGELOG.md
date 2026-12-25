@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.0.38 — Online Anaesth v2: candidate invitation and recovery (2026-12-25)
+
+- Both MV and EDUMON: 1.3.0.38. The opt-in Anaesth v2 panel now issues a room-specific candidate URL and QR code. No WebRTC exchange or manually entered WebSocket address. One connection per role; replacement fences the previous socket without resetting the patient.
+- The Worker verifies the credential, strips untrusted role/proof headers and forwards only the candidate digest. The room persists the digest and 12-hour expiry before replying privately to the instructor. Rotation invalidates the previous link and disconnects its candidate.
+- Candidate reload uses tab-scoped storage. Reconnection, visibility and network events use fresh canonical snapshots and read-only liveness checks, not command replay. V2 excludes legacy teaching/scenario recovery and local patient/action controls; the monitor follows the cloud clock.
+- Regression coverage: grant scope/expiry, recovery, stale sockets, command deduplication, browser wake/retry and authority isolation. No change to offline hosting, deployment previews, v1 routes or the checkpoint schema. See [v2 implementation status](docs/SESSION_ENGINE_V2_IMPLEMENTATION_STATUS.md) for scope and device checks.
+
 ## 1.3.0.37 — Verify offline readiness and clarify reconnection (2026-11-08)
 
 - User confirmed the failed offline reconnect used an online candidate link. Clearly label internet-required links versus manual offers/answers, add a manual-pairing switch that clears the old link, and provide actionable link-network errors even when Wi-Fi keeps navigator.onLine true. Add a copy button for generated manual text.

@@ -124,6 +124,7 @@ interface UseProductTeachingSessionArgs<TState> {
   /** Teaching-mode candidates preserve these local fields when instructor state arrives. */
   mergeCandidateState?: (localState: TState, instructorState: TState) => TState
   instructorBroadcastDebounceMs?: number
+  discoverRecovery?: boolean
 }
 
 export function useProductTeachingSession<TState>({
@@ -132,6 +133,7 @@ export function useProductTeachingSession<TState>({
   setState,
   mergeCandidateState,
   instructorBroadcastDebounceMs = 120,
+  discoverRecovery = true,
 }: UseProductTeachingSessionArgs<TState>) {
   const repository = useMemo(() => createProductTeachingSessionRepository<TState>(productId), [productId])
   const stateRef = useRef(state)
@@ -185,6 +187,7 @@ export function useProductTeachingSession<TState>({
     ProductTeachingCreateInput<TState>,
     ProductTeachingMemberTelemetry<TState>
   >({
+    discoverRecovery,
     storageNamespace: `edusim.${toLegacyProductId(productId)}`,
     repository,
     getMemberTelemetry: () => ({ state: stateRef.current }),

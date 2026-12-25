@@ -102,6 +102,7 @@ export const AnaesthV2WaveformRenderer = memo(function AnaesthV2WaveformRenderer
     let frame = 0
     let last = performance.now()
     let waveformTime = initialTime
+    let lastPaintedPatient: MonitorPatientState | null = null
     const tick = (now: number) => {
       const gapMs = now - last
       last = now
@@ -109,9 +110,12 @@ export const AnaesthV2WaveformRenderer = memo(function AnaesthV2WaveformRenderer
       if (measuring && gapMs > 40) recordWaveformDiagnostic('v2-renderer-frame-gap', {
         gapMs: Math.round(gapMs * 10) / 10, visibility: document.visibilityState,
       })
-      if (!frozenRef.current && !pausedRef.current) {
+      // Paint a newly received projection once even when the room starts
+      // paused or a paused candidate reloads. Only a running clock advances phase.
+      if (!frozenRef.current && (!pausedRef.current || patientRef.current !== lastPaintedPatient)) {
+        lastPaintedPatient = patientRef.current
         // Preserve the existing v1 time-step cap, including after backgrounding.
-        waveformTime += Math.min(0.1, Math.max(0, gapMs / 1000)) * speedRef.current
+        if (!pausedRef.current) waveformTime += Math.min(0.1, Math.max(0, gapMs / 1000)) * speedRef.current
         const started = measuring ? performance.now() : 0
         const samples = generateMonitorSamples(patientRef.current, waveformTime, WINDOW_SECONDS, SAMPLE_RATE)
         if (measuring && performance.now() - started > 8)

@@ -398,6 +398,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
   const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
     productId: teachingHost.appId,
+    discoverRecovery: !v2PreviewEnabled,
     state: sharedTeachingState,
     mergeCandidateState: (localState, instructorState) => ({
       ...instructorState,
@@ -412,6 +413,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
       },
     }),
     setState: (next) => {
+      if (v2PreviewEnabled) return
       // A candidate's EtSevo/BIS time-series is local derived state and must be
       // explicitly cleared when the instructor resets the shared Simulation.
       if (next.resetRevision && next.resetRevision !== observedResetRevisionRef.current) {
@@ -443,6 +445,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
   }, [teachingSession.role, teachingSession.runtimeMode])
 
   useEffect(() => {
+    if (v2PreviewEnabled) return
     const onOpenSessions = () => setTopPanel('scenario')
     window.addEventListener(LOPPJUSIM_OPEN_SESSIONS_EVENT, onOpenSessions)
     return () => window.removeEventListener(LOPPJUSIM_OPEN_SESSIONS_EVENT, onOpenSessions)
@@ -475,6 +478,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
 
   const edumonScenarioAdapter = useMemo(() => createEdumonScenarioRuntimeAdapter((snapshot, stageContext) => {
     const stage = stageContext.stage
+    if (v2PreviewEnabled) return
     const target = buildEdumonScenarioStageTarget(
       module.id === 'icu' ? 'icu' : 'anaesth',
       {
@@ -511,7 +515,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
     setSimulationPaused(target.simulationPaused)
     setSimulationSpeed(target.simulationSpeed)
   }), [module.id])
-  const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter)
+  const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled)
   const edumonAlarmEvaluations = useMemo(() => evaluateEdumonAlarms(effectivePatientState, measurements.meanPressure, alarmLimits), [effectivePatientState, measurements.meanPressure, alarmLimits])
   const alarmController = useSharedAlarmController({
     role: teachingSession.role,
@@ -578,6 +582,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
+    if (v2PreviewEnabled) return
     const requested = params.get('scenario')
     if (!requested || !instructorAuthenticated || teachingSession.role !== 'standalone' || launchedScenarioRef.current === requested) return
     if (!savedScenarios.some((row) => row.id === requested)) return
@@ -618,6 +623,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
   }, [pendingStudioSessionMode, teachingSession.role, scenarioRuntime.status])
 
   const selfDirected = useSharedSelfDirectedScenario<EdumonStoredScenario>({
+    enabled: !v2PreviewEnabled,
     product: scenarioProduct,
     stageIndex: scenarioRuntime.stageIndex,
     status: scenarioRuntime.status,
@@ -791,12 +797,12 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
       <Profiler id="anaesth-v2-topbar" onRender={onV2Profile}>
       <EdumonTopBar
         module={module}
-        simulationPaused={simulationPaused}
-        simulationSpeed={simulationSpeed}
-        elapsedSeconds={elapsed}
+        simulationPaused={v2PreviewEnabled ? !v2RespiratoryState.clockRunning : simulationPaused}
+        simulationSpeed={v2PreviewEnabled ? v2RespiratoryState.clockSpeed as EdumonSimulationSpeed : simulationSpeed}
+        elapsedSeconds={v2PreviewEnabled ? v2RespiratoryState.simulationTime ?? 0 : elapsed}
         onPausedChange={setSimulationPaused}
         onSpeedChange={setSimulationSpeed}
-        simulationControlsLocked={candidateLocked}
+        simulationControlsLocked={candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
         accountAction={<InstructorAccountButton auth={accountAuth} />}
         diagnosticsAction={<SimulationDiagnosticsMenu actions={edumonDiagnosticActions} />}
@@ -839,7 +845,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
           display={<div className="edumon-monitor-body">
             {v2PreviewEnabled
               ? <AnaesthV2WaveformRenderer patient={effectivePatientState} frozen={frozen}
-                  paused={simulationPaused} speed={simulationSpeed} initialTime={TRACE_WINDOW_SECONDS} />
+                  paused={!v2RespiratoryState.clockRunning} speed={v2RespiratoryState.clockSpeed} initialTime={TRACE_WINDOW_SECONDS} />
               : <div className="edumon-waveform-area waveforms">
                   {TRACE_SPECS.map((spec) => <TraceCanvas key={spec.key} samples={samples} spec={spec} />)}
                   {frozen && <div className="edumon-freeze-indicator">FROZEN</div>}
@@ -868,7 +874,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
             ))}
             <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
-              onV2VentilatorChange={v2PreviewEnabled ? change => v2VentilatorRequestRef.current?.(change) : undefined} />
+              onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} />
           </div>}
         />
         </Profiler>
@@ -884,13 +890,13 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
               teachingRole={teachingSession.role}
               teachingSessionId={teachingSession.session?.id ?? null}
               candidateCount={candidateCount}
-              patientControlsLocked={candidateLocked}
-              deviceControlsLocked={false}
+              patientControlsLocked={candidateLocked || v2PreviewEnabled}
+              deviceControlsLocked={v2PreviewEnabled && !v2AlarmState?.role}
               v2VolatileState={v2PreviewEnabled ? { etSevoPercent: v2EtSevo } : undefined}
               v2MonitorState={v2PreviewEnabled ? v2MonitorState : undefined}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
               onV2TofMeasure={v2PreviewEnabled && v2TofRequestRef.current ? () => v2TofRequestRef.current?.() : undefined}
-              onV2VentilatorChange={v2PreviewEnabled ? change => v2VentilatorRequestRef.current?.(change) : undefined}
+              onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined}
               v2NibpReading={v2PreviewEnabled ? v2AlarmState?.nibpReading ?? null : undefined}
               onV2NibpMeasure={v2PreviewEnabled ? () => v2AlarmRequestRef.current?.('monitor.nibp.measure', {}) : undefined}
               sessionPanel={sessionPanel}
@@ -927,7 +933,7 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
         </SecondaryMonitorSurface>
       )}
 
-      {topPanel === 'scenario' && <SecondaryMonitorSurface title={teachingSession.role === 'candidate' || selfDirected.active ? 'Session details' : 'Scenarios and sessions'} onClose={() => setTopPanel(null)}>
+      {!v2PreviewEnabled && topPanel === 'scenario' && <SecondaryMonitorSurface title={teachingSession.role === 'candidate' || selfDirected.active ? 'Session details' : 'Scenarios and sessions'} onClose={() => setTopPanel(null)}>
         {selfDirected.active ? (
           <section className="candidate-session-body">
             <h3>Self-directed learning</h3>

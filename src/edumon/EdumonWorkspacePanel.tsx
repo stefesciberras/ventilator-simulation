@@ -350,7 +350,9 @@ export function EdumonWorkspacePanel({
       {teachingHost.appId === 'anaesth' && (
         <EdumonAnaGasControl patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
       )}
-      <SimulationControlFramework
+      {v2RespiratoryState ? <div className="edumon-side-panel">
+        <p>Use Expand preview for Session v2 actions and controls.</p>
+      </div> : <SimulationControlFramework
         activeTab={tab}
         tabs={tabs}
         onTabChange={setTab}
@@ -360,7 +362,7 @@ export function EdumonWorkspacePanel({
         tabsClassName="edumon-control-tabs"
         bodyClassName="edumon-side-panel-body"
         profileClassName="edumon-profile-strip"
-      />
+      />}
     </>
   )
 }

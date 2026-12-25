@@ -171,6 +171,61 @@ try {
   assert.equal(gasWelcome.snapshot.runtimes[0].state.actionRuntime.simulationTime,
     beforeRestore.actionRuntime.simulationTime, 'Simulated time must not reset on reconnect')
   assert.equal(persistent.get('checkpoint').snapshot.session.id, 'cloud-regression')
+  // Room grants survive DO reconstruction but never enter the patient, library
+  // or public snapshots. Reload replaces the socket, not the runtime.
+  const grants = new Map()
+  const invitationRoom = new SessionV2Room(state(grants), {})
+  const host = (await invitationRoom.fetch(request('instructor'))).webSocket
+  const legacy = (await invitationRoom.fetch(request('candidate'))).webSocket
+  const issue = socket => socket.emit('message', JSON.stringify({ protocol: 2, type: 'candidate.invite', requestId: 'invitation' }))
+  issue(legacy)
+  await invitationRoom.queue
+  assert.equal(legacy.messages.at(-1).reason, 'forbidden-invitation')
+  issue(host)
+  await invitationRoom.queue
+  const invitation = host.messages.at(-1)
+  assert.equal(invitation.type, 'candidate.invitation')
+  assert.match(invitation.token, /^[a-f0-9]{64}$/)
+  assert.equal(grants.get('candidateGrant').expiresAt, invitation.expiresAt)
+  assert.ok(!JSON.stringify([...grants]).includes(invitation.token))
+  assert.ok(!JSON.stringify(legacy.messages).includes(invitation.token))
+  const invited = () => {
+    const req = request('candidate')
+    req.headers.set('x-v2-invitation-digest', grants.get('candidateGrant').digest)
+    return req
+  }
+  const access = invited()
+  assert.equal((await invitationRoom.fetch(request('candidate'))).status, 409)
+  const otherRoom = new SessionV2Room(state(new Map()), {})
+  await otherRoom.fetch(request('instructor'))
+  assert.equal((await otherRoom.fetch(access)).status, 409)
+  const first = (await invitationRoom.fetch(access)).webSocket
+  const liveEpoch = first.messages[0].snapshot.session.epoch
+  command(first, 'dose', 'dose', liveEpoch, 'action.invoke', { actionId: 'propofol' })
+  await invitationRoom.queue
+  const saved = structuredClone(grants.get('checkpoint'))
+  const next = (await invitationRoom.fetch(access)).webSocket
+  assert.deepEqual(grants.get('checkpoint'), saved)
+  assert.equal(invitationRoom.sockets.size, 2)
+  command(first, 'stale', 'stale', liveEpoch, 'action.invoke', { actionId: 'fentanyl' })
+  command(next, 'retry', 'dose', liveEpoch, 'action.invoke', { actionId: 'propofol' })
+  await invitationRoom.queue
+  assert.deepEqual(grants.get('checkpoint'), saved)
+  assert.equal(next.messages.at(-1).receipt.accepted, true)
+  const restored = new SessionV2Room(state(grants), {})
+  const restoredCandidate = (await restored.fetch(access)).webSocket
+  const restoredHost = (await restored.fetch(request('instructor'))).webSocket
+  assert.equal(restoredCandidate.messages.at(-1).snapshot.session.status, 'active')
+  assert.equal(restoredCandidate.messages.at(-1).snapshot.runtimes[0].state.actionRuntime.activeEffects.length, 3)
+  issue(restoredHost)
+  await restored.queue
+  assert.equal((await restored.fetch(access)).status, 409)
+  assert.equal(restored.sockets.size, 1)
+  const freshLink = invited()
+  grants.get('candidateGrant').expiresAt = 0
+  const expiredRoom = new SessionV2Room(state(grants), {})
+  assert.equal((await expiredRoom.fetch(freshLink)).status, 409)
+  console.log('Room-specific grant, rotation, expiry, socket fencing and recovery passed')
   console.log('Cloudflare Durable Object v2 reset / fresh room / persistence regression passed')
 } finally {
   globalThis.WebSocketPair = oldPair

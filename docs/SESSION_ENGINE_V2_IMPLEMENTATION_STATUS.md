@@ -1,5 +1,20 @@
 # loppjuSIM Session Engine v2 — implementation status and remaining work
 
+## 1.3.0.38 — Online Anaesth pilot (2026-12-25)
+
+**Current priority: finish the internet-connected product.** Use the Cloudflare room as the sole authority. Offline hosting, offline pairing, native apps and dedicated host devices are deferred. The application panel is not a Cloudflare deployment preview.
+
+1. Open `/edumon/ana?sessionV2Preview=1`, expand the panel, choose Cloud, enter a unique session ID and the instructor test credential, then Connect. Use New Session for a fresh patient. A reused ID restores the existing room.
+2. Expand the panel and select **Create candidate link**. Share the QR or URL privately with one candidate. The invitation is a bearer credential, not an account. It lasts 12 hours and can be reused for reloads. A replacement revokes the old link and disconnects its candidate. Old rooms without an invitation still accept the legacy candidate test credential. The deployment still requires both test secrets; do not share either with candidates.
+3. The candidate opens the link in a browser. The URL fragment is removed before the history guard runs. The room ID stays in the query and only the candidate capability is stored in this tab's sessionStorage. If storage is unavailable or the tab is closed, reopen the original invitation. Instructor credentials are never stored: after an instructor reload, enter the same session ID and credential again.
+4. The Worker authenticates the socket, strips client-supplied identity headers and passes only a digest to the room. A candidate cannot create a room, issue invitations or control the clock. The room persists the digest separately from the checkpoint and fences replaced sockets in its command queue. No link is broadcast with patient data. This is a fixed instructor/candidate pair, not named participants or independent runtimes.
+5. The client waits for a verified welcome. On wake or a quiet connection it requests a read-only resync; a missing reply triggers a bounded retry. Reconnection freezes the last patient view and does not replay commands. An unacknowledged action may have committed; check the current effects before repeating it. A reconstructed room starts paused and needs an instructor to reclaim it. A replaced connection stops retrying.
+6. In the opt-in v2 route, legacy session and scenario discovery, patient edits and v1 action tabs are excluded. Use the v2 panel for actions, pause, speed and reset. The monitor renders local waveform phase from the cloud projection and clock. This is not a migration of v1 teaching content, Studio scenarios or the full ventilator model.
+
+**Verification:** Node regressions cover room binding, expiry, rotation, stale connections, recovery and deduplication. Chromium with a locally emulated Worker and Durable Object covered a link join, HR, Propofol, simulated time, reload, browser network loss, reconnect and pause/resume. This is not a physical-device or live production session test. Verify an actual screen lock, QR scan and observed monitor behaviour before wider use. Next: complete two-device acceptance, then authoritative scenario/teaching integration and shared-patient groups before independent instances.
+
+The entries below are historical. The architecture and parity inventory below were originally written for 1.3.0.26; the more recent entries supersede their version, workflow and priority statements.
+
 ## 1.3.0.37 — Verify offline readiness and clarify reconnection (2026-11-08)
 
 - User confirmed the failed offline reconnect used an online candidate link. Clearly label internet-required links versus manual offers/answers, add a manual-pairing switch that clears the old link, and provide actionable link-network errors even when Wi-Fi keeps navigator.onLine true. Add a copy button for generated manual text.
@@ -32,12 +47,12 @@
 - Both MV and EDUMON versions: 1.3.0.34. Automated regression/build verification; real two-device browser verification remains required.
 
 
-**Canonical technical status as of 4 November 2026**  
-**Latest verified application versions:** `APP_VERSION = 1.3.0.26`, `EDUMON_APP_VERSION = 1.3.0.26` (both on `main`).  
+**Historical technical baseline: 4 November 2026**
+**Baseline application versions:** `APP_VERSION = 1.3.0.26`, `EDUMON_APP_VERSION = 1.3.0.26` (both on `main`).
 **Implementation status:** **experimental, opt-in Anaesth pilot**, code merged and GitHub build/regression verified; **not a production-ready replacement for v1**.  
 **Scope:** shared session engine and transport, Cloudflare authority, Anaesth-specific physiology and monitor bridge. The Vent and ITU products have **not** been migrated onto this full v2 physiology path.
 
-> **Source-of-truth rule:** This document describes the current state after v1.3.0.26. Older, chronological entries in [SESSION_ENGINE_V2_FOUNDATION.md](SESSION_ENGINE_V2_FOUNDATION.md) remain useful for architectural rationale, but earlier statements such as “not wired into the application,” “BIS not yet implemented,” “oxygenation not yet authoritative,” or “ventilator controls greyed out” refer to past milestones and are no longer the current implementation. The release chronology remains in [../CHANGELOG.md](../CHANGELOG.md).
+> **Source-of-truth rule:** The dated updates above supersede the 1.3.0.26 baseline below. Older, chronological entries in [SESSION_ENGINE_V2_FOUNDATION.md](SESSION_ENGINE_V2_FOUNDATION.md) remain useful for architectural rationale, but earlier statements such as “not wired into the application,” “BIS not yet implemented,” “oxygenation not yet authoritative,” or “ventilator controls greyed out” refer to past milestones and are no longer the current implementation. The release chronology remains in [../CHANGELOG.md](../CHANGELOG.md).
 
 ## 1. Purpose and runtime architecture
 
@@ -198,7 +213,7 @@ Earlier v2 foundations (.0–.20) are described chronologically in [SESSION_ENGI
 
 10. **Studio integration:** build v2-aware scenario authoring, live stage/condition/event runtime, version-pinned scenarios and ActionDefinitions, scenario triggers (e.g. bronchospasm), instructor overrides, autosave/recovery and deterministic history. Align Standalone / Simulation / Teaching permissions.
 11. **Instructor View + candidate experience:** implement tablet-friendly controls, monitor preview/secondary screen, participant joining, permissions, session ownership hand-off, teaching-mode candidate isolation, synchronized simulation-mode candidate actions and full session lifecycle.
-12. **Local-first/offline:** implement a real LAN authority or peer/local-host negotiation and reconnection policy when internet is unavailable; distinguish browser offline cache from **shared session** offline authority. Secure split-brain avoidance, leases, fencing and conflict resolution.
+12. **Deferred — local-first/offline:** implement a real LAN authority or peer/local-host negotiation and reconnection policy when internet is unavailable; distinguish browser offline cache from **shared session** offline authority. Secure split-brain avoidance, leases, fencing and conflict resolution.
 13. **Vent and ITU migration:** implement separate v2 adapters using shared core physiological inputs, preserving product-specific device behaviour and UI without breaking v1.
 14. **Security, scale and operations:** replace pilot tokens with authenticated user/organization roles, robust session authorization, rate limits, audit trails, data retention and consent policies; add monitoring, cost controls, observability and deployment rollback.
 15. **Automated browser/end-to-end tests:** real two-client WebSocket + Cloudflare-like storage tests, visual waveform timing, reconnect, background-tab recovery, device states and alarm assertions. Keep reducer/unit tests as an additional gate rather than treating them as E2E proof.
@@ -220,7 +235,7 @@ Earlier v2 foundations (.0–.20) are described chronologically in [SESSION_ENGI
 
 ## 8. Handover checklist for future development chats
 
-Start from `main` after v1.3.0.26 and this document, consult the exact current source before editing, and work in small focused PRs with tests before merge. Do not rely on historic pilot wording for current implementation. Check version constants, pinned action library contracts, WebSocket protocol, adapter and UI authority boundaries. Prioritize **P0 two-browser verification and alarms** before expanding physiological modelling; next substantive architecture milestone is replacing pilot pressure projection with shared Vent breath mechanics and providing Scenario Studio-authored bronchospasm events. Maintain an explicit distinction between **implemented**, **experimental/partial**, **planned**, **historical/deprecated** and **live independently verified**.
+Start from current `main` and this document, consult the exact current source before editing, and work in small focused PRs with tests before merge. Do not rely on historic pilot wording for current implementation. Check version constants, pinned action library contracts, WebSocket protocol, adapter and UI authority boundaries. Prioritize **P0 two-browser verification and alarms** before expanding physiological modelling; next substantive architecture milestone is replacing pilot pressure projection with shared Vent breath mechanics and providing Scenario Studio-authored bronchospasm events. Maintain an explicit distinction between **implemented**, **experimental/partial**, **planned**, **historical/deprecated** and **live independently verified**.
 
 **Historical approaches not to reintroduce:** browser-global ActionRuntime as v2 authority, duplicated browser respiratory gas exchange, one-Hz rebuild/frozen capnogram after clock snapshots, separate bronchospasm Apply button, greyed-out v2 ventilator controls with a duplicate preview selector, unconditional monitor alarms for hidden channels, continuous reassessment of old NIBP readings, resetting EtSevo on page refresh, untrusted browser-supplied identity/effects, and declaring a GitHub CI pass equivalent to a verified deployed session.
 

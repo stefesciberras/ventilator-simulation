@@ -21,6 +21,7 @@ interface SharedTeachingSessionOptions<TSession extends SharedTeachingSessionRow
   candidateHeartbeatMs?: number
   instructorHeartbeatMs?: number
   candidateRefreshMs?: number
+  discoverRecovery?: boolean
 }
 
 function candidateRecoveryKey(namespace: string) { return `${namespace}.candidate-session-recovery` }
@@ -59,6 +60,7 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
   candidateHeartbeatMs = 10000,
   instructorHeartbeatMs = 10000,
   candidateRefreshMs = 1000,
+  discoverRecovery = true,
 }: SharedTeachingSessionOptions<TSession, TMember, TCreateInput, TMemberTelemetry>) {
   const [role, setRole] = useState<SharedTeachingRole>('standalone')
   const [connection, setConnection] = useState<SharedTeachingConnection>('idle')
@@ -402,6 +404,7 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
   const setExternalError = (message: string | null) => setError(message)
 
   useEffect(() => {
+    if (!discoverRecovery) return
     const recovery = readCandidateRecovery(storageNamespace)
     if (recovery) setRecoverableCandidate(recovery)
 
