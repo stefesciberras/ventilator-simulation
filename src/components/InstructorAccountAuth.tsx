@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import {
   createInstructorAccount,
+  requestInstructorPasswordReset,
   getInstructorAccount,
   signInInstructor,
   signOutInstructor,
@@ -26,6 +27,7 @@ export interface InstructorAccountAuthState {
   setError: (error: string | null) => void
   submitAuth: (event: FormEvent) => Promise<void>
   logout: () => Promise<void>
+  resetPassword: () => Promise<void>
 }
 
 export function useInstructorAccountAuth({
@@ -104,6 +106,20 @@ export function useInstructorAccountAuth({
     }
   }
 
+  const resetPassword = async () => {
+    if (locked || busy) return
+    if (!email.trim()) { setError('Enter your email address first.'); return }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      await requestInstructorPasswordReset(email)
+      setMessage('If the account exists, a password reset email will be sent. Check your inbox and spam folder.')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to request password recovery.')
+    } finally { setBusy(false) }
+  }
+
   const logout = async () => {
     if (locked) {
       setError('End or leave the teaching session before signing out.')
@@ -139,6 +155,7 @@ export function useInstructorAccountAuth({
     setError,
     submitAuth,
     logout,
+    resetPassword,
   }
 }
 
@@ -198,9 +215,10 @@ export function InstructorAccountDialog({
             </div>
             <form className="account-auth-form" onSubmit={(event) => void auth.submitAuth(event)}>
               <label><span>Email</span><input type="email" value={auth.email} onChange={(event) => auth.setEmail(event.target.value)} autoComplete="email" required /></label>
-              <label><span>Password</span><input type="password" value={auth.password} onChange={(event) => auth.setPassword(event.target.value)} autoComplete={auth.authMode === 'signin' ? 'current-password' : 'new-password'} minLength={8} required /></label>
+              <label><span>Password</span><input type="password" value={auth.password} onChange={(event) => auth.setPassword(event.target.value)} autoComplete={auth.authMode === 'signin' ? 'current-password' : 'new-password'} minLength={auth.authMode === 'signup' ? 8 : undefined} required /></label>
               <button type="submit" className="account-primary-button" disabled={auth.busy || locked}>{auth.busy ? 'Please wait…' : auth.authMode === 'signin' ? 'Sign in' : 'Create instructor account'}</button>
             </form>
+            {auth.authMode === 'signin' && <button type="button" className="account-secondary-button" disabled={auth.busy || locked} onClick={() => void auth.resetPassword()}>Forgot password?</button>}
             {locked && <p className="account-hint">Finish the current teaching session before changing accounts.</p>}
           </>
         )}
