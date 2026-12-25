@@ -8,6 +8,7 @@ import {
   subscribeToInstructorAccount,
   type InstructorPresetRow,
 } from '../instructorAccount'
+import { InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
 import { SimulationAboutDialog } from '../components/SimulationAboutDialog'
 import {
   LOPPJUSIM_RUNTIME_MODE_CONTRACTS,
@@ -60,6 +61,7 @@ function supportedModesForScenario(scenario: unknown) {
 }
 
 export function ScenarioBuilderApp() {
+  const auth = useInstructorAccountAuth()
   const [account, setAccount] = useState<User | null>(null)
   const [presets, setPresets] = useState<InstructorPresetRow[]>([])
   const [moduleId, setModuleId] = useState(() => moduleIdFromProduct(new URLSearchParams(window.location.search).get('product')))
@@ -93,7 +95,7 @@ export function ScenarioBuilderApp() {
     const unsubscribe = subscribeToInstructorAccount((user) => {
       if (!active) return
       setAccount(user)
-      if (user) void refreshPresets()
+      if (user) void refreshPresets().catch(cause => setMessage(cause instanceof Error ? cause.message : 'Unable to load scenarios.'))
       else setPresets([])
     })
     return () => { active = false; unsubscribe() }
@@ -169,6 +171,7 @@ export function ScenarioBuilderApp() {
   return (
     <main className="scenario-builder-app">
       <StudioUiEnhancements />
+      <InstructorAccountDialog auth={auth} />
       {pendingLaunch && <div className="scenario-builder-launch-menu" role="dialog" aria-modal="false" aria-label="Choose simulator mode">
         <div className="scenario-builder-launch-menu-heading">
           <div><span>Open in simulator</span><strong>{pendingLaunch.name}</strong></div>
@@ -204,6 +207,7 @@ export function ScenarioBuilderApp() {
           <small>Studio v{SCENARIO_BUILDER_VERSION} · LoppjuSIM shared authoring framework</small>
         </div>
         <div className="scenario-builder-appbar-actions">
+          {!account && <button type="button" onClick={() => { auth.setAuthMode('signin'); auth.setOpen(true) }}>Instructor sign in</button>}
           {account && <span className="scenario-builder-account">{account.email}</span>}
           {account && <button type="button" onClick={() => void signOut()} disabled={busy}>Sign out</button>}
           <button type="button" onClick={() => setAboutOpen(true)}>About</button>
@@ -245,6 +249,7 @@ export function ScenarioBuilderApp() {
             <label><span>Password</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
             <button type="submit" className="scenario-builder-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
           </form>
+          <button type="button" onClick={() => { auth.setEmail(email); auth.setAuthMode('signin'); auth.setOpen(true) }}>Forgot password?</button>
           {message && <div className="scenario-builder-message">{message}</div>}
         </section>
       ) : resource === 'organisation' ? (
