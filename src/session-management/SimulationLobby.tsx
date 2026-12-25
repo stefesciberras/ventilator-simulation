@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { inviteUrl, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
+import { openMonitor, inviteUrl, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
 
 const failure = (cause: unknown) => cause instanceof RoomError ? cause.message : 'Connection interrupted. Check your internet connection and try again.'
 const ended = (cause: unknown) => cause instanceof RoomError && cause.status === 410
@@ -38,6 +38,7 @@ function usePresence(active: boolean, update: (signal: AbortSignal) => Promise<v
 export function InstructorLobby() {
   const [room, setRoom] = useState<HostRoom | null>(null)
   const [busy, setBusy] = useState(true)
+  const submitting = useRef(false)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
   const [copy, setCopy] = useState('')
@@ -69,7 +70,8 @@ export function InstructorLobby() {
   })
 
   async function act(action: 'start' | 'replace' | 'end') {
-    if (busy) return
+    if (busy || submitting.current) return
+    submitting.current = true
     setBusy(true)
     setError('')
     setNotice('')
@@ -83,13 +85,13 @@ export function InstructorLobby() {
     } catch (cause) {
       setError(failure(cause))
       if (ended(cause)) setRoom(null)
-    } finally { setBusy(false) }
+    } finally { submitting.current = false; setBusy(false) }
   }
 
   const link = room ? inviteUrl(room) : ''
   return <section className="simulation-lobby" aria-label="Anaesth simulation session">
     <h2>Anaesth · Instructor</h2>
-    <p>Connect one candidate online. Patient controls and readings are not shared yet.</p>
+    <p>Open the simulator on both devices to share patient settings, pause and speed. Drugs, events and the laser pointer are not linked.</p>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     {!room ? <button className="lobby-primary" disabled={busy} onClick={() => void act('start')}>
@@ -98,6 +100,9 @@ export function InstructorLobby() {
       <p role="status">{offline ? 'Reconnecting… Candidate status is unavailable.' :
         room.candidate ? <>Candidate connected: <strong>{room.candidate}</strong></> :
         room.pending ? 'Waiting for candidate' : 'Candidate disconnected. Create a new invitation to reconnect.'}</p>
+      <button className="lobby-primary" disabled={busy || offline} onClick={() => {
+        try { openMonitor(room) } catch { setError('Allow session storage in this browser to open the simulator.') }
+      }}>Open connected simulator</button>
       {link && <div className="lobby-invitation">
         <QRCodeSVG value={link} size={168} marginSize={4} title="Scan to join as candidate" />
         <div>
@@ -134,6 +139,7 @@ export function CandidateLobby() {
   const [connected, setConnected] = useState(false)
   const [left, setLeft] = useState(false)
   const [busy, setBusy] = useState(false)
+  const submitting = useRef(false)
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
 
@@ -158,7 +164,8 @@ export function CandidateLobby() {
 
   async function join(event: FormEvent) {
     event.preventDefault()
-    if (!candidate || busy || !name.trim()) return
+    if (!candidate || busy || submitting.current || !name.trim()) return
+    submitting.current = true
     setBusy(true)
     setError('')
     try {
@@ -171,11 +178,12 @@ export function CandidateLobby() {
     } catch (cause) {
       if (ended(cause)) clear()
       setError(failure(cause))
-    } finally { setBusy(false) }
+    } finally { submitting.current = false; setBusy(false) }
   }
 
   async function leave() {
-    if (!candidate || busy) return
+    if (!candidate || busy || submitting.current) return
+    submitting.current = true
     setBusy(true)
     try {
       await roomRequest('leave', { room: candidate.room, claim: candidate.claim })
@@ -184,6 +192,7 @@ export function CandidateLobby() {
     } catch (cause) {
       if (!ended(cause)) setError('Connection lost. The instructor will see you disconnect when the connection expires.')
     } finally {
+      submitting.current = false
       clear()
       setBusy(false)
     }
@@ -191,7 +200,7 @@ export function CandidateLobby() {
 
   return <section className="session-launcher simulation-lobby" aria-label="Anaesth candidate session">
     <h2>Anaesth · Candidate</h2>
-    <p>Only your name and connection status are shared. Patient controls and readings are not shared yet.</p>
+    <p>Open the simulator to follow the instructor’s patient settings, pause and speed. This connection test is read-only.</p>
     {error && <p role="alert">{error}</p>}
     {!candidate ? <>
       {!error && <p role="status">{left ? 'You left the session.' : 'There is no active invitation in this tab. Ask your instructor for a link.'}</p>}
@@ -202,6 +211,9 @@ export function CandidateLobby() {
       <button type="submit" disabled={busy || !name.trim()}>{busy ? 'Joining…' : 'Join session'}</button>
     </form> : <>
       <p role="status">{offline ? 'Reconnecting…' : connected ? <>Connected as <strong>{name}</strong></> : 'Checking your connection…'}</p>
+      <button className="lobby-primary" disabled={busy || !connected || offline} onClick={() => {
+        try { openMonitor(candidate) } catch { setError('Allow session storage in this browser to open the simulator.') }
+      }}>Open connected simulator</button>
       <button disabled={busy} onClick={() => void leave()}>Leave session</button>
     </>}
   </section>

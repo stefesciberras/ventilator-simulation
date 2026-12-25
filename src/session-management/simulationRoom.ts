@@ -67,3 +67,39 @@ export function readCandidate(): Candidate | null {
   } catch { /* No recoverable candidate in this tab. */ }
   return null
 }
+
+export type SimulationLink =
+  | { role: 'instructor'; room: string; session: string }
+  | { role: 'candidate'; room: string; claim: string }
+
+export const lobbyPath = '/?sessionMode=simulation'
+const hostKey = 'loppjusim-v3-instructor'
+
+export function openMonitor(room: HostRoom | Candidate) {
+  const role = 'session' in room ? 'instructor' : 'candidate'
+  if ('session' in room) {
+    sessionStorage.setItem(hostKey, JSON.stringify({ room: room.room, session: room.session }))
+  } else {
+    if (room.ticket) throw new Error('Join first')
+    saveCandidate(room)
+    if (readCandidate()?.claim !== room.claim) throw new Error('Storage unavailable')
+  }
+  location.assign('/edumon/ana?simulation=' + role)
+}
+
+// The URL is only a navigation hint. Membership is verified by the Worker.
+export function monitorLink(): SimulationLink | null {
+  if (typeof location === 'undefined' || location.pathname !== '/edumon/ana' || location.hash) return null
+  const role = new URLSearchParams(location.search).get('simulation')
+  if (role === 'candidate') {
+    const guest = readCandidate()
+    if (guest && !guest.ticket) return { role, room: guest.room, claim: guest.claim }
+  }
+  if (role === 'instructor') {
+    try {
+      const host = JSON.parse(sessionStorage.getItem(hostKey) ?? 'null')
+      if (host && key.test(host.room) && key.test(host.session)) return { role, room: host.room, session: host.session }
+    } catch { /* No recoverable instructor */ }
+  }
+  return null
+}

@@ -34,6 +34,7 @@ interface EdumonWorkspacePanelProps {
   candidateCount?: number
   patientControlsLocked?: boolean
   deviceControlsLocked?: boolean
+  connectedSimulation?: boolean
   /** Present only in experimental Session v2: canonical EtSevo, null until snapshot. */
   v2VolatileState?: { etSevoPercent: number | null }
   v2MonitorState?: SessionV2MonitorRuntime
@@ -61,6 +62,7 @@ export function EdumonWorkspacePanel({
   candidateCount = 0,
   patientControlsLocked = false,
   deviceControlsLocked = false,
+  connectedSimulation = false,
   v2VolatileState,
   v2MonitorState,
   v2RespiratoryState,
@@ -354,7 +356,7 @@ export function EdumonWorkspacePanel({
         <p>Use Expand preview for Session v2 actions and controls.</p>
       </div> : <SimulationControlFramework
         activeTab={tab}
-        tabs={tabs}
+        tabs={connectedSimulation ? tabs.filter(item => item.id === 'patient' || item.id === 'physio') : tabs}
         onTabChange={setTab}
         profiles={profiles}
         ariaLabel="EDUMON controls"

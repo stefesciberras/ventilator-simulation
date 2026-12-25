@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.04 — Anaesth Simulation connection (2026-12-25)
+
+- Home → Simulation now opens a connected Anaesth monitor on each device. The instructor shares manual patient settings, transition duration, pause and speed. The candidate is read-only for this connection test.
+- A repeat submission cannot add a second candidate. Reconnects use the same tab claim; the instructor page restores the last accepted settings and invalidates the previous writer. The candidate pauses during an interruption.
+- Added Worker, client retry and reconnect tests. Existing Teaching, local engines, V2, offline policy and deployment settings are unchanged.
+- Follow-up: investigate Teaching drugs/events in both directions. V3 candidate interventions, laser, full state checkpoints and additional displays are not part of this increment.
+
 ## 1.3.1.03 — Teaching candidate presence (2026-12-25)
 
 - Concurrent session discovery and joining share a single anonymous identity. Repeated submissions share the active join; failed attempts can be retried.
