@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.06 — Instructor verification for online Anaesth (2026-12-25)
+
+- The signed-in lobby reproduced V3-AUTH during room lookup. The Worker now verifies the existing Supabase session token via the project's public keys, without passing the instructor token to a second account lookup.
+- Check the signed identity, issuer, audience, role, expiry, email and non-anonymous status. Local verification accepts an otherwise valid token until expiry, rather than checking revocation on every call.
+- Exercise the real verification library with locally signed test tokens and rejected claims. No changes to the engines, offline work, candidate controls or deployment settings.
+
 ## 1.3.1.05 — Anaesth Simulation startup (2026-12-25)
 
 - Identify the Worker's instructor verification request explicitly and retry one upstream 5xx within the same eight-second deadline. Keep rejected accounts blocked. Do not retry room writes.

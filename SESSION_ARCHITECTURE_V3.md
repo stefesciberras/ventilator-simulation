@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## Release 1.3.1.06 — Instructor verification
+
+For V3 host requests the Worker uses Supabase Auth's getClaims with the configured project's public signing keys. It accepts only a verified ES256 token from that issuer with authenticated audience and role, a permanent email account and a valid subject and expiry. The browser cannot supply a key or a room owner. The public key request sends no user credentials. Unknown keys fail closed. V3-AUTH now refers to verification service errors such as a failed public key fetch; a rejected token returns 401.
+
+Unlike a fresh account lookup, local verification does not check revocation on each call. A previously issued token may remain valid until its expiry. Review this policy before changing the project's signing algorithm. The session room and writer lifetimes are unchanged.
+
 ## Release 1.3.1.05 — Simulation startup diagnostics
 
 In **Home → Simulation → Anaesth**, sign in and choose **Start session**. A new room shows a QR code and candidate link. On returning to an existing room the original invitation is not reissued; replace it only if the previous link is no longer needed.
@@ -40,7 +46,7 @@ V3 describes session management. The existing simulators, teaching sessions and 
 
 ### Room lifecycle and deployment
 
-- The Worker routes same-origin JSON POSTs under `/api/session-v3/`. It verifies host actions with the deployment's Supabase Auth user endpoint, using the existing app's public project settings. Local project overrides are not trusted as instructor identity. Anonymous users cannot host. No instructor password or service key is needed.
+- The Worker routes same-origin JSON POSTs under `/api/session-v3/`. It verifies host actions against the configured project's public signing keys (see 1.3.1.06). Local project overrides are not trusted as instructor identity. Anonymous users cannot host. No instructor password or service key is needed.
 - The separate SQLite Durable Object `SessionV3Room` serializes membership updates. The migration `session-v3-join-1` adds a new namespace, without altering the V2 or local pairing namespaces. No branch previews or new secret settings are required.
 - The single-use candidate invitation is carried in the URL fragment. The tab removes it from the address bar and keeps its claim in session storage. Only digests of the invitation and claim are stored by the room. The instructor's read-only status credential is never included in the invitation. Reloading the instructor page resumes the room without redisplaying the original link. Use **Replace invitation** if needed.
 - The room expires after two hours. Both devices poll at roughly five-second intervals. A candidate who misses 45 seconds of check-ins must receive a fresh invitation. A sleeping phone can therefore lose its place. Closing the instructor tab does not end the room. Ending the room immediately invalidates all access and clears the stored name. No patient state, clinical events or scores are transported.
