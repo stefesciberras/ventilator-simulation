@@ -6,6 +6,7 @@
  * Identity is verified at the Worker boundary and passed as internal headers
  * on stub.fetch(); browser-supplied participantId/role is never authoritative.
  */
+import { issueCandidateInvitation } from './sessionV2Invitation.mjs'
 import { SessionEngineV2 } from '../src/session-v2/engine.mjs'
 import { createAnaesthV2SessionAdapter, projectAnaesthV2SessionSnapshot,
   projectAnaesthV2SessionLibrary } from '../src/session-v2/anaesthSession.mjs'
@@ -35,9 +36,11 @@ export class SessionV2Room {
     this.actionLibrary = null
     this.sessionId = null
     this.sockets = new Map()
+    this.candidateGrant = null
     this.queue = Promise.resolve()
     this.clock = defaultClock()
     this.loaded = this.state.blockConcurrencyWhile(async () => {
+      this.candidateGrant = await this.state.storage.get('candidateGrant')
       const checkpoint = await this.state.storage.get('checkpoint')
       const persistedClock = await this.state.storage.get('clockControl')
       this.clock = validClock(persistedClock) ? persistedClock : defaultClock()
@@ -63,6 +66,14 @@ export class SessionV2Room {
     await this.state.storage.put('checkpoint', engine.exportCheckpoint())
     this.engine = engine
   }
+  closeParticipant = (identity, code, reason) => {
+    for (const [socket, role] of this.sockets) {
+      if (role !== identity) continue
+      this.sockets.delete(socket)
+      try { socket.close(code, reason) } catch { /* Already closed. */ }
+    }
+  }
+  grantExpired = () => this.candidateGrant && this.candidateGrant.expiresAt <= Date.now()
   send = (socket, type, extra = {}) => {
     try { socket.send(packet(type, { ...extra,
       ...(['welcome','snapshot','clock-receipt'].includes(type) ? { clock: this.clock } : {}),
@@ -72,6 +83,7 @@ export class SessionV2Room {
   }
   broadcast = () => {
     if (!this.engine) return
+    if (this.grantExpired()) this.closeParticipant('candidate', 4003, 'Invitation expired')
     for (const socket of this.sockets.keys()) this.send(socket, 'snapshot', { snapshot: this.engine.snapshot })
   }
   async scheduleClock() {
@@ -127,6 +139,7 @@ export class SessionV2Room {
       return new Response('Unauthorized', { status: 403 })
     }
     if (this.sessionId && this.sessionId !== sessionId) return new Response('Wrong session', { status: 409 })
+    const proof = request.headers.get('x-v2-invitation-digest')
     const pair = new WebSocketPair()
     const [client, server] = Object.values(pair)
     server.accept()
@@ -134,6 +147,10 @@ export class SessionV2Room {
     // Join/restore is queued before allowing any commands.
     try {
       await this.serialize(async () => {
+        // A shared test credential still works in legacy rooms, but cannot
+        // bypass a room-specific invitation once one has been issued.
+        if (role === 'candidate' && (this.grantExpired() ||
+            (this.candidateGrant?.digest ?? null) !== proof)) throw Error('invalid-invitation')
         if (!this.engine) {
           if (role !== 'instructor') throw Error('instructor-required')
           // Fail closed if a configured Supabase catalogue cannot be fetched
@@ -172,15 +189,24 @@ export class SessionV2Room {
             await this.persist(staged)
           }
         }
+        // Fence the previous socket in the same queue as commands. A delayed
+        // message from a sleeping tab must not run after its replacement joins.
+        this.closeParticipant(identity, 4001, 'Replaced by another connection')
+        this.sockets.set(server, identity)
+        this.send(server, 'welcome', { requestId: 'hello', role: identity, snapshot: this.engine.snapshot })
+        if (identity === 'instructor' && this.sockets.size > 1) this.broadcast()
       })
     } catch {
       server.close(1008, 'Session unavailable')
       return new Response('Session unavailable', { status: 409 })
     }
-    this.sockets.set(server, identity)
-    this.send(server, 'welcome', { requestId: 'hello', role: identity, snapshot: this.engine.snapshot })
     server.addEventListener('message', event => {
       void this.serialize(async () => {
+        if (this.sockets.get(server) !== identity) return
+        if (identity === 'candidate' && this.grantExpired()) {
+          this.closeParticipant('candidate', 4003, 'Invitation expired')
+          return
+        }
         let msg
         try {
           const raw = String(event.data)
@@ -189,6 +215,19 @@ export class SessionV2Room {
           if (msg?.protocol !== 2 || !msg || typeof msg !== 'object') throw Error('invalid')
         } catch { this.send(server, 'error', { reason: 'invalid-message' }); return }
         const requestId = typeof msg.requestId === 'string' ? msg.requestId.slice(0, 128) : null
+        if (msg.type === 'candidate.invite') {
+          if (identity !== 'instructor' || this.engine.snapshot.session.status !== 'active') {
+            this.send(server, 'error', { requestId, reason: 'forbidden-invitation' })
+            return
+          }
+          const { token, grant } = await issueCandidateInvitation()
+          await this.state.storage.put('candidateGrant', grant)
+          this.candidateGrant = grant
+          this.closeParticipant('candidate', 4003, 'Invitation replaced')
+          // Never broadcast the capability or include it in a snapshot.
+          this.send(server, 'candidate.invitation', { requestId, token, expiresAt: grant.expiresAt })
+          return
+        }
         if (msg.type === 'resync') {
           this.send(server, 'snapshot', { requestId, snapshot: this.engine.snapshot })
           return
@@ -249,7 +288,13 @@ export class SessionV2Room {
           }
         }
         this.send(server, 'receipt', { requestId, receipt })
-        if (receipt.accepted && staged.snapshot.session.revision > before) this.broadcast()
+        if (receipt.accepted && staged.snapshot.session.revision > before) {
+          this.broadcast()
+          if (msg.command.type === 'end') {
+            this.closeParticipant('candidate', 4003, 'Session ended')
+            this.closeParticipant('instructor', 4003, 'Session ended')
+          }
+        }
       }).catch(() => this.send(server, 'error', { reason: 'authority-error' }))
     })
     const drop = () => { this.sockets.delete(server) }

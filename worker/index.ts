@@ -1,5 +1,5 @@
 import { sessionV2Readiness } from './sessionV2Readiness.mjs'
-import { decodeV2WebSocketSecret } from '../src/session-v2/websocketAuth.mjs'
+import { authenticateSessionSocket } from './sessionV2Invitation.mjs'
 import { SessionV2Room } from './sessionV2Room.mjs'
 import { describeSessionV2GatewayError } from './sessionV2ErrorDiagnostics.mjs'
 export { LocalPairingRoom } from './localPairing.mjs'
@@ -14,16 +14,6 @@ type V2Env = {
   SESSION_V2_EXPERIMENTAL?: string
   SESSION_V2_INSTRUCTOR_TOKEN?: string
   SESSION_V2_CANDIDATE_TOKEN?: string
-}
-
-const tokenEquals = (left: string, right: string): boolean => {
-  // Compare digests to avoid a length-dependent secret comparison.
-  if (left.length !== right.length) return false
-  let difference = 0
-  for (let index = 0; index < left.length; index++) {
-    difference |= left.charCodeAt(index) ^ right.charCodeAt(index)
-  }
-  return difference === 0
 }
 
 export default {
@@ -77,14 +67,17 @@ export default {
       if (!offeredProtocols.includes('loppjusim-v2')) {
         return new Response('Missing loppjusim-v2 protocol', { status: 400 })
       }
-      const presented = decodeV2WebSocketSecret(request.headers.get('Sec-WebSocket-Protocol')) ?? ''
-      const role = tokenEquals(presented, env.SESSION_V2_INSTRUCTOR_TOKEN) ? 'instructor'
-        : tokenEquals(presented, env.SESSION_V2_CANDIDATE_TOKEN) ? 'candidate' : null
-      if (!role) return new Response('Unauthorized', { status: 401 })
+      if (request.headers.get('Origin') && request.headers.get('Origin') !== url.origin) {
+        return new Response('Forbidden', { status: 403 })
+      }
+      const auth = await authenticateSessionSocket(offeredProtocols, env)
+      if (!auth) return new Response('Unauthorized', { status: 401 })
       const headers = new Headers(request.headers)
       // Remove untrusted role headers and substitute identity assigned by
       // the Worker after verification. DO binding cannot be called directly.
-      headers.set('x-v2-verified-role', role)
+      headers.delete('x-v2-invitation-digest')
+      if (auth.digest) headers.set('x-v2-invitation-digest', auth.digest)
+      headers.set('x-v2-verified-role', auth.role)
       headers.set('x-v2-session-id', sessionId)
       headers.set('x-v2-selected-protocol', 'loppjusim-v2')
       // Strip the credential and forward only the public protocol so the
@@ -96,7 +89,7 @@ export default {
       const id = env.SESSION_V2_ROOMS.idFromName(sessionId)
       try {
         const response = await env.SESSION_V2_ROOMS.get(id).fetch(internalRequest)
-        if (response.status !== 101) {
+        if (response.status !== 101 && response.status !== 409) {
           console.error('session-v2 durable-object upgrade returned non-101', {
             status: response.status,
           })

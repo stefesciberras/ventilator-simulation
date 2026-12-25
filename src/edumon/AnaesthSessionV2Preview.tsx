@@ -1,3 +1,7 @@
+import { QRCodeSVG } from 'qrcode.react'
+import { cloudEntry } from '../session-v2/cloudEntry'
+import { candidateInvitationUrl } from '../session-v2/cloudInvitation.mjs'
+import { connectCloudSession } from '../session-v2/cloudConnection.mjs'
 import { readLocalSelection, saveLocalSelection } from '../session-v2/localSessionPreferences.mjs'
 import { OfflineStatus } from '../offline/OfflineStatus'
 import { createAutomaticCandidateTransport } from '../session-v2/automaticPairing.mjs'
@@ -40,7 +44,7 @@ export type SessionV2MonitorRuntime = { bisValue: number | null; simulationTime:
 type SessionV2ActionLibrary = { version: number; source: string;
   actions: Array<{ id: string; name: string; kind: string; candidateAccess: string; mode: string }> }
 type SessionV2Snapshot = {
-  session: { epoch: number; revision: number; status: string; mode: string }
+  session: { id: string; epoch: number; revision: number; status: string; mode: string }
   runtimes: Array<{ id: string; state: { monitorProjection?: Partial<MonitorPatientState>; gasRuntime?: { etSevoPercent: number }; respiratoryRuntime?: { estimatedEtCo2MmHg: number; respiratoryRate: number; tidalVolumeMl: number; spo2Percent: number; expiratoryResistanceCmH2OLs: number; peakAirwayPressureCmH2O: number }; bronchospasmRuntime?: { targetSeverityPercent: number; effectiveSeverityPercent: number }; alarmRuntime?: Omit<SessionV2AlarmRuntime, 'display' | 'role'>; display?: Record<string, boolean>; monitorRuntime?: { bisValue: number; tofReading: { count: number; ratio: number; measuredAtSimulationTime: number } | null }; effectIndicators?: { neuromuscularBlockPercent: number }; actionRuntime?: { simulationTime: number; activeEffects: Array<{ actionId: string; startedAtSimulationTime: number; effect: { target: string; onsetSeconds: number } }> }; patient?: Partial<MonitorPatientState> & {
     anaestheticGases?: { fiSevoPercent?: number }
   } } }>
@@ -49,7 +53,7 @@ type ClockControl = { running: boolean; speed: number }
 type Status = 'disconnected' | 'connecting' | 'connected' | 'reconnecting' | 'disconnecting' | 'error'
 
 /**
- * Manual, isolated LAN preview only. Normal v1 paths do not instantiate this.
+ * Opt-in v2 authority panel. Normal v1 paths do not instantiate this.
  * This panel may update the monitor's patient input from canonical v2 state;
  * it does not claim to synchronize the full physiology, waveform phase or UI.
  */
@@ -76,17 +80,19 @@ export function AnaesthSessionV2Preview({
   onAlarmSnapshot: (state: SessionV2AlarmRuntime | null) => void
   alarmRequestRef: { current: ((type: string, payload: object) => void) | null }
 }) {
-  const [hostMode, setHostMode] = useState<'cloud' | 'local' | 'peer'>(() => location.hash.startsWith('#local-pair=') ? 'peer' : (readLocalSelection()?.mode ?? 'cloud'))
+  const [hostMode, setHostMode] = useState<'cloud' | 'local' | 'peer'>(() => cloudEntry ? 'cloud' : location.hash.startsWith('#local-pair=') ? 'peer' : (readLocalSelection()?.mode ?? 'cloud'))
   const [pairingInput, setPairingInput] = useState(() => location.hash.startsWith('#local-pair=') ? location.href : '')
   const [candidateLink, setCandidateLink] = useState('')
   const [pairingOutput, setPairingOutput] = useState('')
   const [pairingStatus, setPairingStatus] = useState('')
   const [pairingBusy, setPairingBusy] = useState(false)
-  const [endpoint, setEndpoint] = useState(() => `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/session-v2/ws`)
-  const [sessionId, setSessionId] = useState(() => readLocalSelection()?.sessionId ?? 'ana-preview')
+  const [cloudLink, setCloudLink] = useState('')
+  const [invitePending, setInvitePending] = useState(false)
+  const endpoint = `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/api/session-v2/ws`
+  const [sessionId, setSessionId] = useState(() => cloudEntry?.sessionId ?? readLocalSelection()?.sessionId ?? 'ana-preview')
   const [secret, setSecret] = useState('')
   const [status, setStatus] = useState<Status>('disconnected')
-  const [previewExpanded, setPreviewExpanded] = useState(() => location.hash.startsWith('#local-pair=') || Boolean(readLocalSelection()))
+  const [previewExpanded, setPreviewExpanded] = useState(() => Boolean(cloudEntry) || location.hash.startsWith('#local-pair=') || Boolean(readLocalSelection()))
   const [diagnosticsEnabled, setDiagnosticsEnabled] = useState(false)
   const [liveDiagnosticsPreview, setLiveDiagnosticsPreview] = useState(true)
   const [isolateSnapshotUiUpdates, setIsolateSnapshotUiUpdates] = useState(false)
@@ -106,6 +112,7 @@ export function AnaesthSessionV2Preview({
   const lastBronchospasmSentRef = useRef<number | null>(null)
   const lastAuthoritativeFiSevoRef = useRef<number | null>(null)
   const socketRef = useRef<WebSocket | ReturnType<typeof createLocalSessionTransport> | null>(null)
+  const stopCloudRef = useRef<(() => void) | null>(null)
   const closedRef = useRef(true)
   const attemptRef = useRef(0)
   const sequenceRef = useRef(0)
@@ -125,6 +132,8 @@ export function AnaesthSessionV2Preview({
 
   useEffect(() => () => {
     closedRef.current = true
+    attemptRef.current += 1
+    stopCloudRef.current?.()
     socketRef.current?.close()
     setWaveformDiagnosticsEnabled(false)
   }, [])
@@ -357,6 +366,11 @@ export function AnaesthSessionV2Preview({
     closedRef.current = false
     attemptRef.current += 1
     const currentAttempt = attemptRef.current
+    stopCloudRef.current?.()
+    socketRef.current?.close()
+    socketRef.current = null
+    setCloudLink('')
+    setInvitePending(false)
     snapshotRef.current = null
     verifiedRoleRef.current = null
     alarmCallbackRef.current(null)
@@ -374,143 +388,164 @@ export function AnaesthSessionV2Preview({
     setStatus('connecting')
     setPairingOutput('')
     setMessage(hostMode === 'cloud' ? 'Connecting to Cloudflare authority…' : hostMode === 'peer' ? 'Pairing with instructor…' : 'Opening local authority…')
-    const url = endpoint.trim()
-    if ((hostMode === 'cloud' && !/^wss?:\/\//.test(url)) || !/^[a-zA-Z0-9_-]{3,80}$/.test(targetSessionId)) {
+    if (cloudEntry && !cloudEntry.token) {
       setStatus('error')
-      setMessage('Invalid Cloudflare WebSocket endpoint or session ID')
+      setMessage('Open the original candidate link or ask the instructor for a new one.')
+      return
+    }
+    if (!/^[a-zA-Z0-9_-]{3,80}$/.test(targetSessionId)) {
+      setStatus('error')
+      setMessage('Invalid session ID')
       return
     }
     let protocol: string
     try {
-      protocol = hostMode === 'cloud' ? encodeV2WebSocketSecret(secret) : 'loppjusim-v2'
+      protocol = cloudEntry ? 'v2invite.' + cloudEntry.token
+        : hostMode === 'cloud' ? encodeV2WebSocketSecret(secret) : 'loppjusim-v2'
     } catch {
       closedRef.current = true
       setStatus('error')
       setMessage('Invalid test secret. Enter a non-empty UTF-8 secret of at most 256 bytes.')
       return
     }
-    let tries = 0
-    const open = () => {
-      if (closedRef.current || currentAttempt !== attemptRef.current) return
-      let socket: WebSocket | ReturnType<typeof createLocalSessionTransport>
-      try {
-        socket = hostMode === 'peer' ? (pairingInput.includes('#local-pair=') ? createAutomaticCandidateTransport(pairingInput.trim()) : createCandidatePeerTransport(pairingInput, setPairingOutput)) : hostMode === 'local' ? createLocalSessionTransport(targetSessionId) : new WebSocket(`${url}?sessionId=${encodeURIComponent(targetSessionId)}`, ['loppjusim-v2', protocol])
-      } catch (error) {
-        closedRef.current = true
-        setStatus('error')
-        setMessage(error instanceof Error ? error.message : 'Unable to connect')
-        return
-      }
-      socketRef.current = socket
-      let welcomed = false
-      const handshakeTimeout = window.setTimeout(() => {
-        if (!welcomed && socket.readyState !== WebSocket.CLOSED) { setMessage('Connection timed out. Offline candidates need a fresh manual offer/answer; automatic links require internet.'); socket.close() }
-      }, hostMode === 'peer' ? 180000 : 10000)
-      socket.onopen = () => {
-        if (socket.protocol !== 'loppjusim-v2') {
-          setMessage('Cloudflare did not negotiate the required Session v2 protocol.')
-          socket.close(1002, 'Invalid negotiated protocol')
-          return
+    const receive = (packet: any, socket: WebSocket | ReturnType<typeof createLocalSessionTransport>) => {
+      if (closedRef.current || attemptRef.current !== currentAttempt || packet?.protocol !== 2) return
+      const recovery = snapshotRef.current !== null
+      if (packet.type === 'welcome') {
+        saveLocalSelection(hostMode, targetSessionId)
+        if (hostMode === 'cloud') {
+          // A previous debounced edit must not be sent on the replacement socket.
+          lastBronchospasmSentRef.current = null
+          lastBronchospasmTargetRef.current = null
+          lastAuthoritativeFiSevoRef.current = null
         }
-        setMessage('WebSocket open; awaiting canonical session snapshot...')
+        // A reconnect starts a fresh live view even if a brief isolation
+        // experiment was active when the previous socket closed.
+        if (isolateSnapshotUiUpdatesRef.current) {
+          isolateSnapshotUiUpdatesRef.current = false
+          setIsolateSnapshotUiUpdates(false)
+        }
+        verifiedRoleRef.current = packet.role === 'instructor' || packet.role === 'candidate'
+          ? packet.role : null
+        setVerifiedRole(verifiedRoleRef.current)
+        setStatus('connected')
+        if (!recovery) setPreviewExpanded(false)
+        setMessage(hostMode !== 'cloud' ? 'Local session · built-in pilot catalogue. Instructor owns simulation; candidate receives canonical state.' : 'Live Cloudflare preview; changes are persisted before acknowledgement.')
+        if (packet.actionLibrary) setActionLibrary(packet.actionLibrary as SessionV2ActionLibrary)
+        if (packet.clock) setClock(packet.clock as ClockControl)
+        receiveSnapshot(packet.snapshot, packet.clock as ClockControl | undefined)
+      } else if (packet.type === 'candidate.invitation' && verifiedRoleRef.current === 'instructor') {
+        setInvitePending(false)
+        setCloudLink(candidateInvitationUrl(location.origin, targetSessionId, packet.token))
+        setMessage('Share this link with one candidate. It expires in 12 hours.')
+      } else if (packet.type === 'snapshot') {
+        if (packet.actionLibrary && !isolateSnapshotUiUpdatesRef.current) setActionLibrary(packet.actionLibrary as SessionV2ActionLibrary)
+        if (packet.clock && !isolateSnapshotUiUpdatesRef.current) setClock(packet.clock as ClockControl)
+        receiveSnapshot(packet.snapshot, packet.clock as ClockControl | undefined)
+      } else if (packet.type === 'clock-receipt') {
+        if (packet.clock) setClock(packet.clock as ClockControl)
+        setMessage(packet.accepted ? 'Authoritative simulation clock updated.' : 'Clock update failed.')
+      } else if (packet.type === 'receipt') {
+        if (typeof packet.requestId === 'string' && packet.requestId.startsWith('reset-')) {
+          setResetPending(false)
+          setMessage(packet.receipt?.accepted
+            ? 'Patient reset committed: default values, no active drugs, and simulation time 0. Both screens updated.'
+            : `Reset rejected: ${packet.receipt?.reason ?? 'unknown'}`)
+        }
+        if (!packet.receipt?.accepted && !String(packet.requestId ?? '').startsWith('reset-')) setMessage(`Command rejected: ${packet.receipt?.reason ?? 'unknown'}`)
+      } else if (packet.type === 'error') {
+        if (packet.requestId?.startsWith('invite-')) setInvitePending(false)
+        setMessage(packet.reason === 'lease-held' ? 'The saved session is still owned by another tab or its previous lease. Close that tab, wait 15 seconds, then Connect again.' : `${hostMode !== 'cloud' ? 'Local' : 'Cloud'} authority: ${packet.reason}`)
+        if (['unauthenticated', 'not-session-member', 'invalid-session'].includes(packet.reason)) {
+          closedRef.current = true
+          setStatus('error')
+          socket.close()
+        }
       }
-      socket.onmessage = (event: { data: unknown }) => {
-        let packet: any
-        try { packet = JSON.parse(String(event.data)) } catch { return }
-        if (packet.protocol !== 2) return
-        if (packet.type === 'welcome') {
-          saveLocalSelection(hostMode, targetSessionId)
-          welcomed = true
-          window.clearTimeout(handshakeTimeout)
-          tries = 0
-          // A reconnect starts a fresh live view even if a brief isolation
-          // experiment was active when the previous socket closed.
+    }
+    if (hostMode === 'cloud') {
+      stopCloudRef.current = connectCloudSession({
+        endpoint, sessionId: targetSessionId, protocol, expectedRole: cloudEntry ? 'candidate' : undefined,
+        onState: (next, message) => {
+          socketRef.current = null
+          verifiedRoleRef.current = null
+          setVerifiedRole(null)
+          setStatus(next)
+          setMessage(message)
+          setResetPending(false)
+          setInvitePending(false)
           if (isolateSnapshotUiUpdatesRef.current) {
             isolateSnapshotUiUpdatesRef.current = false
             setIsolateSnapshotUiUpdates(false)
           }
-          verifiedRoleRef.current = packet.role === 'instructor' || packet.role === 'candidate'
-            ? packet.role : null
-          setVerifiedRole(verifiedRoleRef.current)
-          setStatus('connected')
-          setPreviewExpanded(false)
-          setMessage(hostMode !== 'cloud' ? 'Local session · built-in pilot catalogue. Instructor owns simulation; candidate receives canonical state.' : 'Live Cloudflare preview; changes are persisted before acknowledgement.')
-          if (packet.actionLibrary) setActionLibrary(packet.actionLibrary as SessionV2ActionLibrary)
-          if (packet.clock) setClock(packet.clock as ClockControl)
-          receiveSnapshot(packet.snapshot, packet.clock as ClockControl | undefined)
-        } else if (packet.type === 'snapshot') {
-          if (packet.actionLibrary && !isolateSnapshotUiUpdatesRef.current) setActionLibrary(packet.actionLibrary as SessionV2ActionLibrary)
-          if (packet.clock && !isolateSnapshotUiUpdatesRef.current) setClock(packet.clock as ClockControl)
-          receiveSnapshot(packet.snapshot, packet.clock as ClockControl | undefined)
-        } else if (packet.type === 'clock-receipt') {
-          if (packet.clock) setClock(packet.clock as ClockControl)
-          setMessage(packet.accepted ? 'Authoritative simulation clock updated.' : 'Clock update failed.')
-        } else if (packet.type === 'receipt') {
-          if (typeof packet.requestId === 'string' && packet.requestId.startsWith('reset-')) {
-            setResetPending(false)
-            setMessage(packet.receipt?.accepted
-              ? 'Patient reset committed: default values, no active drugs, and simulation time 0. Both screens updated.'
-              : `Reset rejected: ${packet.receipt?.reason ?? 'unknown'}`)
+          if (next === 'error') setPreviewExpanded(true)
+          if (snapshotRef.current) {
+            // Keep the last reading, but freeze the display until a fresh welcome.
+            const paused = { running: false, speed: 1 }
+            setClock(paused)
+            receiveSnapshot(snapshotRef.current, paused)
           }
-          if (!packet.receipt?.accepted && !String(packet.requestId ?? '').startsWith('reset-')) setMessage(`Command rejected: ${packet.receipt?.reason ?? 'unknown'}`)
-        } else if (packet.type === 'error') {
-          setMessage(packet.reason === 'lease-held' ? 'The saved session is still owned by another tab or its previous lease. Close that tab, wait 15 seconds, then Connect again.' : `${hostMode !== 'cloud' ? 'Local' : 'Cloud'} authority: ${packet.reason}`)
-          if (['unauthenticated', 'not-session-member', 'invalid-session'].includes(packet.reason)) {
-            closedRef.current = true
-            setStatus('error')
-            socket.close()
-          }
-        }
-      }
-      socket.onerror = () => { /* browser does not expose HTTP failure code here */ }
-      socket.onclose = (event: { code: number }) => {
-        window.clearTimeout(handshakeTimeout)
-        if (closedRef.current || currentAttempt !== attemptRef.current) return
-        if (hostMode !== 'cloud') {
-          closedRef.current = true
-          setStatus('error')
-          setClock({ running: false, speed: 1 })
-          if (snapshotRef.current) receiveSnapshot(snapshotRef.current, { running: false, speed: 1 })
-          return
-        }
-        if (tries >= 3) {
-          closedRef.current = true
-          setStatus('error')
-          setMessage('Cloudflare WebSocket failed; checking server readiness...')
-          // This endpoint exposes only a configuration readiness code.
-          // Never send the secret, offered protocols, or URL query here.
-          const checkUrl = new URL('/api/session-v2/status', window.location.origin)
-          void fetch(checkUrl, { cache: 'no-store' })
-            .then(async response => {
-              if (!response.ok) throw Error('diagnostic-unavailable')
-              const info = await response.json() as { ready?: boolean; reason?: string }
-              if (currentAttempt !== attemptRef.current) return
-              setMessage(info.ready
-                ? `Server configuration ready, but WebSocket handshake failed (close ${event.code}). Check Network → WS response status and Cloudflare Worker logs.`
-                : `Session v2 server unavailable: ${info.reason ?? 'unknown'}. Check Cloudflare Worker settings.`)
-            })
-            .catch(() => {
-              if (currentAttempt === attemptRef.current) {
-                setMessage(`WebSocket handshake failed (close ${event.code}); the server readiness endpoint is unavailable. Check Network → WS and Cloudflare deployment.`)
-              }
-            })
-          return
-        }
-        setStatus('reconnecting')
-        setMessage(`Connection closed (code ${event.code}); retrying experimental Cloudflare session...`)
-        const delay = Math.min(5000, 500 * (2 ** tries++))
-        window.setTimeout(open, delay)
-      }
+        },
+        onPacket: (packet, socket) => {
+          socketRef.current = socket
+          receive(packet, socket)
+        },
+      })
+      return
     }
-    socketRef.current?.close()
-    open()
+    let socket: ReturnType<typeof createLocalSessionTransport>
+    try {
+      socket = hostMode === 'peer'
+        ? (pairingInput.includes('#local-pair=') ? createAutomaticCandidateTransport(pairingInput.trim()) : createCandidatePeerTransport(pairingInput, setPairingOutput))
+        : createLocalSessionTransport(targetSessionId)
+    } catch (error) {
+      closedRef.current = true
+      setStatus('error')
+      setMessage(error instanceof Error ? error.message : 'Unable to connect')
+      return
+    }
+    socketRef.current = socket
+    const handshakeTimeout = window.setTimeout(() => {
+      if (socket.readyState !== WebSocket.CLOSED) {
+        setMessage('Connection timed out. Offline candidates need a fresh manual offer/answer; automatic links require internet.')
+        socket.close()
+      }
+    }, hostMode === 'peer' ? 180000 : 10000)
+    socket.onopen = () => {
+      if (socket.protocol !== 'loppjusim-v2') {
+        setMessage('Invalid Session v2 protocol.')
+        socket.close(1002, 'Invalid negotiated protocol')
+        return
+      }
+      setMessage('Awaiting canonical session snapshot…')
+    }
+    socket.onmessage = (event: { data: unknown }) => {
+      let packet: any
+      try { packet = JSON.parse(String(event.data)) } catch { return }
+      if (packet?.type === 'welcome') window.clearTimeout(handshakeTimeout)
+      receive(packet, socket)
+    }
+    socket.onclose = () => {
+      window.clearTimeout(handshakeTimeout)
+      if (closedRef.current || currentAttempt !== attemptRef.current) return
+      closedRef.current = true
+      setStatus('error')
+      setClock({ running: false, speed: 1 })
+      if (snapshotRef.current) receiveSnapshot(snapshotRef.current, { running: false, speed: 1 })
+    }
   }
+  useEffect(() => {
+    if (cloudEntry) connect(cloudEntry.sessionId)
+  }, [])
   const disconnect = () => {
     setStatus('disconnecting')
     isolateSnapshotUiUpdatesRef.current = false
     setIsolateSnapshotUiUpdates(false)
     closedRef.current = true
     attemptRef.current += 1
+    stopCloudRef.current?.()
+    setCloudLink('')
+    setInvitePending(false)
     socketRef.current?.close()
     socketRef.current = null
     snapshotRef.current = null
@@ -533,7 +568,7 @@ export function AnaesthSessionV2Preview({
   const command = (type: string, payload: object, requestPrefix = 'cmd') => {
     const socket = socketRef.current
     const epoch = snapshotRef.current?.session.epoch
-    if (socket?.readyState !== WebSocket.OPEN || !epoch) return false
+    if (status !== 'connected' || socket?.readyState !== WebSocket.OPEN || !epoch) return false
     socket.send(JSON.stringify({ protocol: 2, type: 'command',
       requestId: `${requestPrefix}-${++sequenceRef.current}`,
       command: { id: crypto.randomUUID(), epoch, runtimeId: 'main', type, payload },
@@ -583,14 +618,14 @@ export function AnaesthSessionV2Preview({
   }
   const newSession = () => {
     if (verifiedRole !== 'instructor') return
-    if (!window.confirm('Create and join a NEW v2 session with default patient values and the latest available action library? The current session remains saved. Candidates must reconnect using the new session ID.')) return
+    if (!window.confirm('Create and join a NEW v2 session with default patient values and the latest available action library? The current session remains saved. Candidates need a new invitation.')) return
     const nextId = `ana-${crypto.randomUUID()}`
     // Opening the new room is initiated by the authenticated instructor.
     // Close the old socket and cancel its retry attempts before switching.
     disconnect()
     setSessionId(nextId)
     connect(nextId)
-    setMessage(`Creating session ${nextId}. Share this ID with the candidate after connection.`)
+    setMessage(`Creating session ${nextId}. Create a candidate link after connection.`)
   }
   const runtime = snapshot?.runtimes.find(item => item.id === 'main')?.state
   const patient = runtime?.monitorProjection ?? runtime?.patient
@@ -598,7 +633,8 @@ export function AnaesthSessionV2Preview({
   const relaxantEffect = actionRuntime?.activeEffects.find(item => item.actionId === 'relaxant' && item.effect.target === 'neuromuscular.block')
   const relaxantElapsedSeconds = relaxantEffect ? Math.max(0, (actionRuntime?.simulationTime ?? 0) - relaxantEffect.startedAtSimulationTime) : null
   return (
-    <section style={{ border: '1px solid #8696a8', borderRadius: 8, padding: 12, margin: '8px 16px', maxWidth: 680 }}
+    <section style={{ border: '1px solid #8696a8', borderRadius: 8, padding: 12, margin: '8px 16px', maxWidth: 680,
+      maxHeight: '55dvh', overflow: 'auto', flexShrink: 0, overflowWrap: 'anywhere' }}
       aria-label="Experimental Session Engine v2 preview">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
         <strong>Session Engine v2 — experimental Cloudflare preview</strong>
@@ -608,15 +644,16 @@ export function AnaesthSessionV2Preview({
           <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', display: 'inline-block',
             backgroundColor: status === 'connected' ? '#2eae6e' : status === 'connecting' || status === 'reconnecting' || status === 'disconnecting' ? '#e9a23b' : '#d45b5b' }} />
           {status === 'connected' ? 'Connected' : status === 'connecting' ? 'Connecting…' : status === 'reconnecting' ? 'Reconnecting…' :
-            status === 'disconnecting' ? 'Disconnecting…' : status === 'error' ? 'Connection failed' : 'Disconnected'}
+            status === 'disconnecting' ? 'Disconnecting…' : status === 'error' ? 'Unavailable' : 'Disconnected'}
           {status === 'connected' ? ` · ${verifiedRole ?? 'participant'} · ${clock.running ? 'Running' : 'Paused'}` : ''}
         </span>
+        {hostMode === 'cloud' && status !== 'disconnected' && <span style={{ fontSize: 12 }}>Room: {sessionId}</span>}
         <button type="button" aria-expanded={previewExpanded} aria-controls="anaesth-session-v2-controls"
           onClick={() => setPreviewExpanded(current => !current)}>
           {previewExpanded ? 'Collapse preview ▲' : 'Expand preview ▼'}
         </button>
       </div>
-      <OfflineStatus canReload={status === 'disconnected' || status === 'error'} />
+      {hostMode !== 'cloud' && <OfflineStatus canReload={status === 'disconnected' || status === 'error'} />}
       <div id="anaesth-session-v2-controls" hidden={!previewExpanded}>
       <section aria-label="v2 waveform diagnostics" style={{ border: '1px solid #768395', borderRadius: 6, padding: 8, marginTop: 8 }}>
         <strong>Waveform diagnostics (local, opt-in)</strong>
@@ -648,9 +685,9 @@ export function AnaesthSessionV2Preview({
       </section>
       <p style={{ fontSize: 12, margin: '6px 0' }}>Uses checkpointed Anaesth ActionEffects and simplified end-tidal sevo uptake; effective anaesthetic depth combines volatile and IV hypnotic effects. The model is educational, not a complete clinical physiology engine. Drug onset follows the authoritative clock when resumed (Relaxant default onset: 120 simulated seconds). Pause/resume and speed are instructor-only. Do not use for clinical care or assessed simulation.</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        <label>Session host <select value={hostMode} disabled={status !== 'disconnected' && status !== 'error'} onChange={event => setHostMode(event.target.value as 'cloud' | 'local' | 'peer')}>
+        {!cloudEntry && <label>Session host <select value={hostMode} disabled={status !== 'disconnected' && status !== 'error'} onChange={event => setHostMode(event.target.value as 'cloud' | 'local' | 'peer')}>
           <option value="peer">Local network — candidate</option><option value="cloud">Cloud</option><option value="local">Local — instructor (experimental)</option>
-        </select></label>
+        </select></label>}
         {hostMode === 'local' && <span>Built-in pilot drugs. After reload, your last Local session ID is selected. Press Connect to restore it paused. Allow 15 seconds after closing the previous tab.</span>}
         {hostMode !== 'cloud' && <div style={{ width: '100%' }}>
           <p>Connect the local instructor, then create a candidate link and open it on the candidate device. On that device press Connect. Pairing needs internet; the connected simulation runs directly over the local network. Links expire after 5 minutes and support one candidate.</p>
@@ -685,18 +722,35 @@ export function AnaesthSessionV2Preview({
           {pairingOutput && <button onClick={() => { void navigator.clipboard.writeText(pairingOutput).then(() => setPairingStatus('Pairing text copied'), () => setPairingStatus('Select and copy the complete generated text above')) }}>Copy generated pairing text</button>}
           <div role="status">{pairingBusy ? 'Gathering connection details…' : pairingStatus}</div>
         </div>}
-        <label>Cloudflare WebSocket <input aria-label="v2 WebSocket endpoint" value={endpoint}
-          onChange={event => setEndpoint(event.target.value)} disabled={status === 'connected'} /></label>
-        <label>Session <input aria-label="v2 session ID" value={sessionId}
-          onChange={event => setSessionId(event.target.value)} disabled={status === 'connected'} /></label>
-        <label>Experimental access secret <input type="password" autoComplete="off" aria-label="v2 test access secret"
-          value={secret} onChange={event => setSecret(event.target.value)} disabled={status === 'connected'} /></label>
+        {cloudEntry ? <span>Cloud candidate</span> : <>
+          <label>Session <input aria-label="v2 session ID" value={sessionId}
+            onChange={event => setSessionId(event.target.value)} disabled={status !== 'disconnected' && status !== 'error'} /></label>
+          {hostMode === 'cloud' && <label>Experimental access secret <input type="password" autoComplete="off" aria-label="v2 test access secret"
+            value={secret} onChange={event => setSecret(event.target.value)} disabled={status !== 'disconnected' && status !== 'error'} /></label>}
+        </>}
         {status === 'connected' || status === 'connecting' || status === 'reconnecting'
           ? <button type="button" onClick={disconnect}>Disconnect</button>
-          : <button type="button" onClick={() => connect()} disabled={hostMode === 'cloud' && !secret}>Connect</button>}
+          : <button type="button" onClick={() => connect()} disabled={hostMode === 'cloud' && !(cloudEntry?.token || secret)}>{status === 'error' ? 'Retry' : 'Connect'}</button>}
       </div>
-      <p role="status" style={{ fontSize: 12 }}>{status}: {message}</p>
-      {snapshot && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
+      <p role="status" style={{ fontSize: 12 }}>{message}</p>
+      {hostMode === 'cloud' && status === 'connected' && verifiedRole === 'instructor' && <div>
+        <button type="button" disabled={invitePending} onClick={() => {
+          if (cloudLink && !window.confirm('Replace this link and disconnect the current candidate?')) return
+          if (socketRef.current?.readyState !== WebSocket.OPEN) return
+          setInvitePending(true)
+          socketRef.current.send(JSON.stringify({ protocol: 2, type: 'candidate.invite', requestId: 'invite-' + ++sequenceRef.current }))
+        }}>{cloudLink ? 'Replace candidate link' : 'Create candidate link'}</button>
+        {cloudLink && <>
+          <p>One candidate · valid for 12 hours. A new link replaces the previous one.</p>
+          <QRCodeSVG value={cloudLink} size={220} marginSize={4} title="Scan to join as candidate" />
+          <input aria-label="Cloud candidate link" readOnly value={cloudLink} onFocus={e => e.target.select()} style={{ width: '100%' }} />
+          <button type="button" onClick={async () => {
+            try { await navigator.clipboard.writeText(cloudLink); setMessage('Candidate link copied.') }
+            catch { setMessage('Select and copy the link above.') }
+          }}>Copy candidate link</button>
+        </>}
+      </div>}
+      {snapshot && status === 'connected' && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
         <span>Epoch {snapshot.session.epoch} · Rev {snapshot.session.revision}</span>
         <span>Role: {verifiedRole ?? 'unknown'}</span>
         <span>HR (modelled) {typeof patient?.heartRate === 'number' ? Math.round(patient.heartRate) : '—'} bpm</span>

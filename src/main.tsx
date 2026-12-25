@@ -1,3 +1,4 @@
+import './session-v2/cloudEntry'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { EdusimLanding } from './EdusimLanding'
@@ -43,7 +44,9 @@ if (isEduventRoute || isEdumonRoute) {
   installSimulatorBackNavigationGuard()
   installTabletResponsiveMode()
   installCollapsibleHeaderRuntime()
-  installCandidateInvitationRuntime()
+  if (!(isEdumonRoute && pathname === '/edumon/ana' && new URLSearchParams(location.search).get('sessionV2Preview') === '1')) {
+    installCandidateInvitationRuntime()
+  }
   if (isEdumonRoute) {
     installActionLevelIndicatorRuntime()
     installEdumonDoaInteractionRuntime()

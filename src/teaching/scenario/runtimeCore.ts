@@ -187,6 +187,7 @@ export function resolveTeachingScenarioTransition<TTrigger>({
 /** Product-neutral scenario sequencer with short-term crash/refresh recovery. */
 export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   adapter: TeachingScenarioRuntimeAdapter<TSnapshot, TTrigger, TContext>,
+  restoreOnMount = true,
 ) {
   const [scenario, setScenario] = useState<TeachingScenarioDefinition<TSnapshot, TTrigger> | null>(null)
   const [stageIndex, setStageIndex] = useState(0)
@@ -530,7 +531,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   }, [publishTriggerInfo])
 
   useEffect(() => {
-    if (restoreAttemptedRef.current) return
+    if (!restoreOnMount || restoreAttemptedRef.current) return
     restoreAttemptedRef.current = true
     const key = runtimePersistenceKey()
     if (!key) { setPersistenceReady(true); return }
