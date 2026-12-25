@@ -1,14 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { User } from '@supabase/supabase-js'
-import {
-  getInstructorAccount,
-  listInstructorPresets,
-  signInInstructor,
-  signOutInstructor,
-  subscribeToInstructorAccount,
-  type InstructorPresetRow,
-} from '../instructorAccount'
-import { InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
+import { listInstructorPresets, type InstructorPresetRow } from '../instructorAccount'
+import { InstructorAccountDialog, InstructorAccountForm, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
 import { SimulationAboutDialog } from '../components/SimulationAboutDialog'
 import {
   LOPPJUSIM_RUNTIME_MODE_CONTRACTS,
@@ -62,44 +54,37 @@ function supportedModesForScenario(scenario: unknown) {
 
 export function ScenarioBuilderApp() {
   const auth = useInstructorAccountAuth()
-  const [account, setAccount] = useState<User | null>(null)
+  const { account } = auth
+  const accountId = account?.id
   const [presets, setPresets] = useState<InstructorPresetRow[]>([])
   const [moduleId, setModuleId] = useState(() => moduleIdFromProduct(new URLSearchParams(window.location.search).get('product')))
   const [resource, setResource] = useState<StudioResource>('scenarios')
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState(false)
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [pendingLaunch, setPendingLaunch] = useState<PendingScenarioLaunch | null>(null)
   const defaultScenario = useMemo(() => createDefaultVentilatorScenario(), [])
   const requestedScenarioId = useMemo(() => new URLSearchParams(window.location.search).get('scenario'), [])
 
-  const refreshPresets = async () => {
-    const next = await listInstructorPresets()
-    setPresets(next)
-  }
-
   useEffect(() => {
     let active = true
-    void getInstructorAccount()
-      .then(async (user) => {
-        if (!active) return
-        setAccount(user)
-        if (user) await refreshPresets()
-      })
-      .catch((cause) => active && setMessage(cause instanceof Error ? cause.message : 'Unable to connect to the instructor account.'))
-      .finally(() => active && setLoading(false))
+    setPresets([])
+    setMessage(null)
+    setPendingLaunch(null)
+    setLoading(Boolean(accountId))
+    if (accountId) {
+      void listInstructorPresets()
+        .then(rows => { if (active) setPresets(rows) })
+        .catch(() => { if (active) setMessage('Unable to load scenarios. Check your connection and try again.') })
+        .finally(() => { if (active) setLoading(false) })
+    }
+    return () => { active = false }
+  }, [accountId])
 
-    const unsubscribe = subscribeToInstructorAccount((user) => {
-      if (!active) return
-      setAccount(user)
-      if (user) void refreshPresets().catch(cause => setMessage(cause instanceof Error ? cause.message : 'Unable to load scenarios.'))
-      else setPresets([])
-    })
-    return () => { active = false; unsubscribe() }
-  }, [])
+  const refreshPresets = async () => {
+    const next = await listInstructorPresets()
+    setPresets(next.filter(row => row.instructor_id === accountId))
+  }
 
   const dynamicPresets = useMemo(() => {
     const items = presets.filter((preset) => preset.scenario.kind === 'dynamic')
@@ -108,35 +93,6 @@ export function ScenarioBuilderApp() {
   }, [presets, requestedScenarioId])
   const staticPresets = useMemo(() => presets.filter((preset) => (preset.scenario.kind ?? 'static') === 'static'), [presets])
   const selectedModule = SCENARIO_MODULES.find((module) => module.id === moduleId) ?? SCENARIO_MODULES[0]
-
-  const signIn = async (event: React.FormEvent) => {
-    event.preventDefault()
-    setBusy(true)
-    setMessage(null)
-    try {
-      const user = await signInInstructor(email, password)
-      setAccount(user)
-      setPassword('')
-      await refreshPresets()
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : 'Unable to sign in.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const signOut = async () => {
-    setBusy(true)
-    try {
-      await signOutInstructor()
-      setAccount(null)
-      setPresets([])
-    } catch (cause) {
-      setMessage(cause instanceof Error ? cause.message : 'Unable to sign out.')
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const startProductScenario = (product: ScenarioProductId, id: string, mode: LoppjuSimRuntimeMode) => {
     const url = new URL(SCENARIO_PRODUCTS[product].route, window.location.origin)
@@ -209,7 +165,7 @@ export function ScenarioBuilderApp() {
         <div className="scenario-builder-appbar-actions">
           {!account && <button type="button" onClick={() => { auth.setAuthMode('signin'); auth.setOpen(true) }}>Instructor sign in</button>}
           {account && <span className="scenario-builder-account">{account.email}</span>}
-          {account && <button type="button" onClick={() => void signOut()} disabled={busy}>Sign out</button>}
+          {account && <button type="button" onClick={() => void auth.logout()} disabled={auth.busy}>Sign out</button>}
           <button type="button" onClick={() => setAboutOpen(true)}>About</button>
           <button type="button" className="scenario-builder-primary" onClick={closeBuilder}>Return to LoppjuSIM</button>
         </div>
@@ -235,22 +191,19 @@ export function ScenarioBuilderApp() {
         <button type="button" onClick={() => window.location.assign('/actions')}>Actions</button>
       </nav>
 
-      {loading ? (
+      {account && (message || auth.error) && <div role="alert" className="scenario-builder-message">{message || auth.error}</div>}
+      {auth.checking || (account && loading) ? (
         <section className="scenario-builder-state">Loading Studio workspace…</section>
       ) : !account ? (
         <section className="scenario-builder-signin">
           <div>
             <span>Instructor cloud</span>
-            <h2>Sign in to LoppjuSIM-Studio</h2>
+            <h2>{auth.authMode === 'reset' ? 'Reset instructor password' : 'Sign in to LoppjuSIM-Studio'}</h2>
             <p>Organisation membership and shared libraries use your permanent instructor account.</p>
           </div>
-          <form onSubmit={signIn}>
-            <label><span>Email</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
-            <label><span>Password</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
-            <button type="submit" className="scenario-builder-primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          </form>
-          <button type="button" onClick={() => { auth.setEmail(email); auth.setAuthMode('signin'); auth.setOpen(true) }}>Forgot password?</button>
-          {message && <div className="scenario-builder-message">{message}</div>}
+          <InstructorAccountForm auth={auth} />
+          {auth.message && <div className="scenario-builder-message" role="status">{auth.message}</div>}
+          {auth.error && <div className="scenario-builder-message" role="alert">{auth.error}</div>}
         </section>
       ) : resource === 'organisation' ? (
         <section className="scenario-builder-workspace"><OrganisationManager /></section>

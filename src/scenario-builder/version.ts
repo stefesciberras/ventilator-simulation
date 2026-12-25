@@ -1,1 +1,1 @@
-export const SCENARIO_BUILDER_VERSION = '0.13.0'
+export const SCENARIO_BUILDER_VERSION = '0.13.1'
