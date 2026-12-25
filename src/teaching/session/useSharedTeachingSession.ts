@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
+import { confirmedMembers } from './candidatePresence'
 import { setInstructorSessionRecovery } from './sessionRecoveryUiState'
 import type {
   RecoverableTeachingCandidate,
@@ -117,7 +118,7 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
   const refreshMembers = async (sessionId: string) => {
     try {
       const next = await repository.fetchMembers(sessionId)
-      if (sessionRef.current?.id === sessionId || roleRef.current === 'instructor') setMembers(next)
+      if (sessionRef.current?.id === sessionId || roleRef.current === 'instructor') setMembers(confirmedMembers(next))
     } catch { /* presence can recover on the next event */ }
   }
 
@@ -321,7 +322,15 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
     }
   }
 
-  const joinCandidate = async (sessionKey: string, displayName: string, recoveryAttempt = false) => {
+  // A repeated submit must not start another membership or heartbeat.
+  const pendingJoin = useRef<Promise<TSession | null> | null>(null)
+  const joinCandidate = (sessionKey: string, displayName: string, recoveryAttempt = false) => {
+    pendingJoin.current ??= performJoin(sessionKey, displayName, recoveryAttempt)
+      .finally(() => { pendingJoin.current = null })
+    return pendingJoin.current
+  }
+
+  const performJoin = async (sessionKey: string, displayName: string, recoveryAttempt: boolean) => {
     setConnection('connecting')
     setError(null)
     try {

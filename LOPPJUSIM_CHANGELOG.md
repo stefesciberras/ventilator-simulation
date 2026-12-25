@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.03 — Teaching candidate presence (2026-12-25)
+
+- Concurrent session discovery and joining share a single anonymous identity. Repeated submissions share the active join; failed attempts can be retried.
+- The in-simulator instructor roster counts candidates after their first heartbeat. Established candidates remain visible offline, even if names match. Both counts and live badges use one clock and a 30-second cutoff.
+- Added teaching join and presence regressions. No database cleanup, changes to V3 rooms or changes to the simulation engines.
+
 ## 1.3.1.02 — Online Anaesth joining (2026-12-25)
 
 - Home → Simulation → Anaesth supports instructor-verified room creation, a single-use link or QR invitation and one named candidate. The instructor can replace the invitation or end the room.

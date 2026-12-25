@@ -1,5 +1,5 @@
 import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_PUBLISHABLE_KEY } from './defaultSupabase'
-import { createClient, type RealtimeChannel } from '@supabase/supabase-js'
+import { createClient, type RealtimeChannel, type Session } from '@supabase/supabase-js'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
 import type { AlarmLimits, CandidateAlarmLevel } from '../alarmTypes'
 
@@ -106,7 +106,15 @@ export interface SessionMemberRow {
   scenario_action_at: string | null
 }
 
-export async function ensureAnonymousSession() {
+// Recovery discovery and invitation joins can overlap on a fresh browser.
+let pendingIdentity: Promise<Session> | undefined
+
+export function ensureAnonymousSession() {
+  pendingIdentity ??= getOrCreateSession().finally(() => { pendingIdentity = undefined })
+  return pendingIdentity
+}
+
+async function getOrCreateSession() {
   const { data: existing, error: existingError } = await supabase.auth.getSession()
   if (existingError) throw existingError
   if (existing.session) return existing.session

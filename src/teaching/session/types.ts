@@ -30,6 +30,7 @@ export interface SharedTeachingMemberRow {
   display_name: string | null
   joined_at: string
   last_seen: string
+  state_updated_at?: string | null
 }
 
 export interface RecoverableTeachingCandidate {
