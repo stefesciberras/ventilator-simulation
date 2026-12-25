@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## Release 1.3.1.05 — Simulation startup diagnostics
+
+In **Home → Simulation → Anaesth**, sign in and choose **Start session**. A new room shows a QR code and candidate link. On returning to an existing room the original invitation is not reissued; replace it only if the previous link is no longer needed.
+
+The Worker checks the signed-in user against the configured project before accessing the room. One upstream 5xx can be retried within the original eight-second deadline. The room write is not retried. Failure messages identify the stage:
+
+- **V3-AUTH**: upstream verification failed. Check the Worker verification log and the Auth service, not candidate pairing. A rejected sign-in still returns 401.
+- **V3-ROOM**: the room operation failed. Check the Worker and Durable Object logs for the operation.
+- **V3-CONFIG**: check the deployed `SESSION_V3_ROOMS` binding and existing migration.
+
+Use only the error code and operation for support. Do not share credentials, invitation links or request headers. The Monitor connection test below remains unchanged.
+
 ## Release 1.3.1.04 — Connect the Anaesth monitors
 
 Use the [Simulation lobby](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation), not the separate Teaching controls inside a simulator.

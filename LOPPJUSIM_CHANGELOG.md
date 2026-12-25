@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.05 — Anaesth Simulation startup (2026-12-25)
+
+- Identify the Worker's instructor verification request explicitly and retry one upstream 5xx within the same eight-second deadline. Keep rejected accounts blocked. Do not retry room writes.
+- Separate account verification, room access and missing room configuration errors. Worker warnings contain no credentials or room identifiers.
+- Test transient recovery, malformed and unavailable authentication responses, and room service failures. No changes to the engines, candidate permissions, offline work or deployment configuration.
+
 ## 1.3.1.04 — Anaesth Simulation connection (2026-12-25)
 
 - Home → Simulation now opens a connected Anaesth monitor on each device. The instructor shares manual patient settings, transition duration, pause and speed. The candidate is read-only for this connection test.
