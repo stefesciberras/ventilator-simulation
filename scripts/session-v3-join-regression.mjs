@@ -17,14 +17,34 @@ const { outputFiles } = await build({
       import worker from './worker/index.ts'
       import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_PUBLISHABLE_KEY } from './src/session/defaultSupabase.ts'
       export { SessionV3Room } from './worker/index.ts'
-      export default worker
+      export default {
+        fetch(request, env) {
+          // Simulate deployment failures without changing the production gateway.
+          const fault = request.headers.get('x-test-fault')
+          if (fault === 'unconfigured') return worker.fetch(request, {})
+          if (fault === 'storage' || fault === 'room-response') {
+            return worker.fetch(request, { SESSION_V3_ROOMS: {
+              idFromName: () => ({}), get: () => ({ fetch: async () => {
+                if (fault === 'storage') throw new Error('private storage detail')
+                return new Response('private storage detail', { status: 500 })
+              } }),
+            } })
+          }
+          return worker.fetch(request, env)
+        },
+      }
       // Only Supabase's response is stubbed. All request routing and room
       // storage use the deployed Worker code and a real local Durable Object.
+      let intermittentCalls = 0
       globalThis.fetch = async (target, { headers }) => {
         if (target !== DEFAULT_SUPABASE_URL + '/auth/v1/user' || headers.apikey !== DEFAULT_SUPABASE_PUBLISHABLE_KEY) throw Error()
+        if (headers['user-agent'] !== 'LoppjuSIM-Session-Worker/3') throw Error('Missing service identity')
         const token = headers.authorization.slice(7)
+        if (token === 'network') throw new Error('private auth detail')
+        if (token === 'malformed') return new Response('unexpected upstream content')
+        if (token === 'intermittent' && ++intermittentCalls === 1) return new Response(null, { status: 502 })
         if (token === 'offline') return new Response(null, { status: 503 })
-        if (!['first','second','anonymous'].includes(token)) return new Response(null, { status: 401 })
+        if (!['first','second','anonymous','intermittent'].includes(token)) return new Response(null, { status: 401 })
         return Response.json({
           id: token === 'second' ? '01234567-aaaa-4444-bbbb-012345678901' : '01234567-bbbb-4444-aaaa-012345678901',
           email: 'test@example.invalid', is_anonymous: token === 'anonymous',
@@ -37,8 +57,9 @@ const mf = new Miniflare(convertV4MiniflareOptions({
   modules: true, script: outputFiles[0].text, compatibilityDate: config.compatibility_date,
   durableObjects: { SESSION_V3_ROOMS: { className: 'SessionV3Room', useSQLite: true } },
 }))
-async function request(action, fields, status, token, site = origin) {
+async function request(action, fields, status, token, site = origin, fault) {
   const headers = { origin: site, 'content-type': 'application/json' }
+  if (fault) headers['x-test-fault'] = fault
   if (token) headers.authorization = 'Bearer ' + token
   const response = await mf.dispatchFetch(origin + '/api/session-v3/' + action, {
     method: 'POST', headers, body: JSON.stringify(fields),
@@ -52,12 +73,21 @@ try {
   await request('start', { role: 'instructor' }, 401)
   await request('start', {}, 401, 'invalid')
   await request('start', {}, 401, 'anonymous')
-  await request('start', {}, 503, 'offline')
+  for (const token of ['offline', 'network', 'malformed']) {
+    const error = await request('start', {}, 503, token)
+    assert.match(error.error, /V3-AUTH/)
+    assert.doesNotMatch(error.error, /private|unexpected|offline|network|malformed/)
+  }
+  for (const fault of ['storage', 'room-response', 'unconfigured']) {
+    const error = await request('start', {}, 503, 'first', origin, fault)
+    assert.match(error.error, fault === 'unconfigured' ? /V3-CONFIG/ : /V3-ROOM/)
+    assert.doesNotMatch(error.error, /private|first/)
+  }
   await request('start', {}, 403, 'first', 'https://other.invalid')
   await request('start', { name: 'a'.repeat(2500) }, 400, 'first')
   await request('patient', {}, 404, 'first')
   assert.deepEqual(await host('resume'), { session: null })
-  const created = await host('start')
+  const created = await request('start', {}, 200, 'intermittent')
   const { room, ticket, watch, session, revision } = created
   assert.ok([room, ticket, watch, session].every(v => /^[a-f0-9]{64}$/.test(v)))
   assert.equal(created.pending, true)
