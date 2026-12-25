@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFile } from 'node:fs/promises'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
@@ -10,17 +10,43 @@ assert.ok(config.durable_objects.bindings.some(b => b.name === 'SESSION_V3_ROOMS
 assert.ok(config.migrations.some(m => m.new_sqlite_classes?.includes('SessionV3Room')))
 const origin = 'https://lobby.example.invalid'
 const key = () => randomBytes(32).toString('hex')
+// The test issuer signs short-lived tokens locally. Only its public key
+// enters the Worker, and the real SDK must verify the signature.
+const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'v3-test', alg: 'ES256', use: 'sig' }
+const issuer = "https://meigiiqcrvwxcgapzxxi.supabase.co/auth/v1"
+const base64 = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+const now = Math.floor(Date.now() / 1000)
+function signed(overrides = {}, kid = jwk.kid) {
+  const claims = {
+    iss: issuer, aud: 'authenticated', role: 'authenticated', is_anonymous: false,
+    email: 'test@example.invalid', exp: now + 3600, iat: now,
+    sub: '01234567-bbbb-4444-aaaa-012345678901', ...overrides,
+  }
+  const input = base64({ alg: 'ES256', kid, typ: 'JWT' }) + '.' + base64(claims)
+  return input + '.' + sign('sha256', Buffer.from(input), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url')
+}
+const first = signed()
+const tokens = {
+  first, second: signed({ sub: '01234567-aaaa-4444-bbbb-012345678901' }),
+  anonymous: signed({ is_anonymous: true }), expired: signed({ exp: now - 60 }),
+  early: signed({ nbf: now + 3600 }), invalid: 'not-a-token', missing: signed({ email: '' }),
+  wrongProject: signed({ iss: 'https://other.invalid/auth/v1' }), wrongAudience: signed({ aud: 'other' }),
+  wrongRole: signed({ role: 'anon' }), unknownKey: signed({}, 'unknown'),
+  altered: first.split('.')[0] + '.' + base64({ sub: '01234567-aaaa-4444-bbbb-012345678901', exp: now + 3600 }) + '.' + first.split('.')[2],
+}
 const { outputFiles } = await build({
   stdin: {
     resolveDir: process.cwd(),
     contents: `
       import worker from './worker/index.ts'
-      import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_PUBLISHABLE_KEY } from './src/session/defaultSupabase.ts'
+      import { DEFAULT_SUPABASE_URL } from './src/session/defaultSupabase.ts'
       export { SessionV3Room } from './worker/index.ts'
       export default {
         fetch(request, env) {
           // Simulate deployment failures without changing the production gateway.
           const fault = request.headers.get('x-test-fault')
+          keyFault = fault
           if (fault === 'unconfigured') return worker.fetch(request, {})
           if (fault === 'storage' || fault === 'room-response') {
             return worker.fetch(request, { SESSION_V3_ROOMS: {
@@ -35,20 +61,15 @@ const { outputFiles } = await build({
       }
       // Only Supabase's response is stubbed. All request routing and room
       // storage use the deployed Worker code and a real local Durable Object.
-      let intermittentCalls = 0
+      let keyFault, requests = 0
       globalThis.fetch = async (target, { headers }) => {
-        if (target !== DEFAULT_SUPABASE_URL + '/auth/v1/user' || headers.apikey !== DEFAULT_SUPABASE_PUBLISHABLE_KEY) throw Error()
-        if (headers['user-agent'] !== 'LoppjuSIM-Session-Worker/3') throw Error('Missing service identity')
-        const token = headers.authorization.slice(7)
-        if (token === 'network') throw new Error('private auth detail')
-        if (token === 'malformed') return new Response('unexpected upstream content')
-        if (token === 'intermittent' && ++intermittentCalls === 1) return new Response(null, { status: 502 })
-        if (token === 'offline') return new Response(null, { status: 503 })
-        if (!['first','second','anonymous','intermittent'].includes(token)) return new Response(null, { status: 401 })
-        return Response.json({
-          id: token === 'second' ? '01234567-aaaa-4444-bbbb-012345678901' : '01234567-bbbb-4444-aaaa-012345678901',
-          email: 'test@example.invalid', is_anonymous: token === 'anonymous',
-        })
+        if (target !== DEFAULT_SUPABASE_URL + '/auth/v1/.well-known/jwks.json' ||
+          headers.authorization || headers.apikey) throw Error('Unexpected public key request')
+        if (keyFault === 'network') throw new Error('private auth detail')
+        if (keyFault === 'malformed') return new Response('unexpected upstream content')
+        if (keyFault === 'offline') return new Response(null, { status: 503 })
+        if (requests++ === 0) return new Response(null, { status: 502 })
+        return Response.json({ keys: [${JSON.stringify(jwk)}] })
       }`,
   },
   format: 'esm', bundle: true, write: false, platform: 'browser',
@@ -60,7 +81,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({
 async function request(action, fields, status, token, site = origin, fault) {
   const headers = { origin: site, 'content-type': 'application/json' }
   if (fault) headers['x-test-fault'] = fault
-  if (token) headers.authorization = 'Bearer ' + token
+  if (token) headers.authorization = 'Bearer ' + (tokens[token] ?? token)
   const response = await mf.dispatchFetch(origin + '/api/session-v3/' + action, {
     method: 'POST', headers, body: JSON.stringify(fields),
   })
@@ -71,12 +92,13 @@ async function request(action, fields, status, token, site = origin, fault) {
 const host = (action, fields = {}, status = 200) => request(action, fields, status, 'first')
 try {
   await request('start', { role: 'instructor' }, 401)
-  await request('start', {}, 401, 'invalid')
-  await request('start', {}, 401, 'anonymous')
   for (const token of ['offline', 'network', 'malformed']) {
-    const error = await request('start', {}, 503, token)
+    const error = await request('start', {}, 503, 'first', origin, token)
     assert.match(error.error, /V3-AUTH/)
     assert.doesNotMatch(error.error, /private|unexpected|offline|network|malformed/)
+  }
+  for (const token of ['invalid', 'anonymous', 'expired', 'early', 'missing', 'wrongProject', 'wrongAudience', 'wrongRole', 'unknownKey', 'altered']) {
+    await request('start', {}, 401, token)
   }
   for (const fault of ['storage', 'room-response', 'unconfigured']) {
     const error = await request('start', {}, 503, 'first', origin, fault)
@@ -87,7 +109,7 @@ try {
   await request('start', { name: 'a'.repeat(2500) }, 400, 'first')
   await request('patient', {}, 404, 'first')
   assert.deepEqual(await host('resume'), { session: null })
-  const created = await request('start', {}, 200, 'intermittent')
+  const created = await host('start')
   const { room, ticket, watch, session, revision } = created
   assert.ok([room, ticket, watch, session].every(v => /^[a-f0-9]{64}$/.test(v)))
   assert.equal(created.pending, true)

@@ -1,4 +1,5 @@
-import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_PUBLISHABLE_KEY } from '../src/session/defaultSupabase'
+import { AuthClient } from '@supabase/supabase-js'
+import { DEFAULT_SUPABASE_URL } from '../src/session/defaultSupabase'
 
 type RoomId = { toString(): string }
 type Rooms = {
@@ -34,39 +35,56 @@ async function readBody(request: Request, action: string) {
   return input && typeof input === 'object' && !Array.isArray(input) ? input : null
 }
 
-async function verifiedInstructor(request: Request) {
-  const authorization = request.headers.get('authorization')
-  if (!authorization || !/^Bearer [\w.-]+$/.test(authorization)) return null
-  // Only the deployment's own project is trusted, never a browser-supplied URL.
-  // Identify this server-side request independently of the instructor's browser.
+const issuer = DEFAULT_SUPABASE_URL + '/auth/v1'
+const jwksUrl = issuer + '/.well-known/jwks.json'
+
+// Only the deployment's public signing keys are fetched. Do not send a bearer
+// token to the key endpoint or let a missing key fall back to a user lookup.
+async function fetchSigningKeys(target: RequestInfo | URL, init?: RequestInit) {
+  if (String(target) !== jwksUrl || init?.method !== 'GET') {
+    return Response.json({ message: 'Unknown signing key' }, { status: 401 })
+  }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 8000)
   try {
-    const getUser = () => fetch(DEFAULT_SUPABASE_URL + '/auth/v1/user', {
-      headers: {
-        authorization, apikey: DEFAULT_SUPABASE_PUBLISHABLE_KEY,
-        'user-agent': 'LoppjuSIM-Session-Worker/3', accept: 'application/json',
-      },
-      redirect: 'error', signal: controller.signal,
+    const load = () => fetch(jwksUrl, {
+      headers: { accept: 'application/json' }, redirect: 'error', signal: controller.signal,
     })
-    // Only retry a transient upstream 5xx, not a rejected account or a room write.
-    // Both attempts share the same deadline.
-    let result = await getUser()
+    let result = await load()
     if (result.status >= 500) {
       await result.body?.cancel()
-      result = await getUser()
+      result = await load()
     }
-    if (result.status === 401 || result.status === 403) return null
-    if (!result.ok) {
-      console.warn('session-v3 auth response', result.status)
-      throw new Error('Authentication unavailable')
-    }
-    const user = await result.json() as { id?: string; email?: string; is_anonymous?: boolean }
-    return user.is_anonymous !== true && typeof user.email === 'string' && user.email.trim() &&
-      typeof user.id === 'string' && /^[a-f0-9-]{36}$/i.test(user.id) ? user.id : null
+    if (!result.ok) throw new Error('Public signing keys unavailable')
+    const jwks = await result.json() as { keys?: unknown[] }
+    if (!Array.isArray(jwks.keys) || !jwks.keys.length) throw new Error('Missing signing keys')
+    return Response.json(jwks)
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function verifiedInstructor(request: Request) {
+  const authorization = request.headers.get('authorization')
+  if (!authorization || !/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(authorization)) return null
+  const auth = new AuthClient({
+    url: issuer, storageKey: 'session-v3-instructor', fetch: fetchSigningKeys,
+    persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true,
+  })
+  const { data, error } = await auth.getClaims(authorization.slice(7))
+  if (error && error.name !== 'AuthInvalidJwtError' && error.status !== 401) {
+    throw new Error('Verification unavailable')
+  }
+  if (!data) return null
+  const { claims, header } = data
+  const now = Math.floor(Date.now() / 1000)
+  if (header.alg !== 'ES256' || claims.iss !== issuer || claims.aud !== 'authenticated' ||
+    claims.role !== 'authenticated' || claims.is_anonymous !== false ||
+    typeof claims.email !== 'string' || !claims.email.trim() ||
+    !Number.isSafeInteger(claims.exp) || claims.exp <= now ||
+    (claims.nbf !== undefined && (!Number.isSafeInteger(claims.nbf) || claims.nbf > now)) ||
+    typeof claims.sub !== 'string' || !/^[a-f0-9-]{36}$/i.test(claims.sub)) return null
+  return claims.sub
 }
 
 export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
