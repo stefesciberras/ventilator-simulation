@@ -59,3 +59,10 @@ export async function requireInstructorAccount() {
   if (!user) throw new Error('Sign in to an instructor account first.')
   return user
 }
+
+export async function requestInstructorPasswordReset(email: string) {
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: new URL('/?passwordRecovery=1', window.location.origin).href,
+  })
+  if (error) throw error
+}
