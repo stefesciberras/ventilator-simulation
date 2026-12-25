@@ -35,7 +35,28 @@ const tokens = {
   wrongRole: signed({ role: 'anon' }), unknownKey: signed({}, 'unknown'),
   altered: first.split('.')[0] + '.' + base64({ sub: '01234567-aaaa-4444-bbbb-012345678901', exp: now + 3600 }) + '.' + first.split('.')[2],
 }
-const { outputFiles } = await build({
+const keyModule = await build({
+  entryPoints: ['worker/sessionV3SigningKeys.mjs'], format: 'esm', bundle: true, write: false,
+})
+const { keysForBuild } = await import('data:text/javascript;base64,' + Buffer.from(keyModule.outputFiles[0].contents).toString('base64'))
+const cloud = { WORKERS_CI: '1', WORKERS_CI_BRANCH: 'main' }
+let keyRequests = 0
+const getKeys = async (target, options) => {
+  keyRequests++
+  assert.equal(target, issuer + '/.well-known/jwks.json')
+  assert.equal(options.headers.authorization, undefined)
+  return Response.json({ keys: [jwk, { ...jwk, d: 'not-public' }] })
+}
+assert.deepEqual(await keysForBuild({}, getKeys), [])
+assert.deepEqual(await keysForBuild({ ...cloud, WORKERS_CI_BRANCH: 'test' }, getKeys), [])
+assert.equal(keyRequests, 0)
+const prefetched = await keysForBuild(cloud, getKeys)
+assert.equal(keyRequests, 1)
+const { use, ...signingKey } = jwk
+assert.deepEqual(prefetched, [signingKey])
+assert.deepEqual(await keysForBuild(cloud, async () => { throw Error('offline') }), [])
+const workerBuild = {
+
   stdin: {
     resolveDir: process.cwd(),
     contents: `
@@ -73,7 +94,26 @@ const { outputFiles } = await build({
       }`,
   },
   format: 'esm', bundle: true, write: false, platform: 'browser',
-})
+}
+const { outputFiles } = await build(workerBuild)
+const bundled = await build({ ...workerBuild, define: { __V3_PUBLIC_KEYS__: JSON.stringify(prefetched) } })
+const production = new Miniflare(convertV4MiniflareOptions({
+  modules: true, script: bundled.outputFiles[0].text, compatibilityDate: config.compatibility_date,
+  durableObjects: { SESSION_V3_ROOMS: { className: 'SessionV3Room', useSQLite: true } },
+}))
+try {
+  for (const [token, expected] of [[first, 200], [tokens.altered, 401], [tokens.anonymous, 401]]) {
+    const response = await production.dispatchFetch(origin + '/api/session-v3/start', {
+      method: 'POST', headers: { origin, authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-test-fault': 'network' },
+      body: '{}',
+    })
+    assert.equal(response.status, expected)
+    if (expected === 200) assert.ok((await response.json()).ticket)
+  }
+} finally {
+  await production.dispose()
+}
+console.log('V3 build-time public keys and network-independent instructor verification passed.')
 const mf = new Miniflare(convertV4MiniflareOptions({
   modules: true, script: outputFiles[0].text, compatibilityDate: config.compatibility_date,
   durableObjects: { SESSION_V3_ROOMS: { className: 'SessionV3Room', useSQLite: true } },
