@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## Release 1.3.1.08 — Two-way Anaesth settings
+
+Use [Simulation](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation) → Anaesth. Start a session and invite one candidate, then select **Open connected simulator** on both devices. Keep the two original tabs.
+
+1. With the instructor connected, set a patient transition to Immediate and change heart rate or pause. Check that the candidate follows the instructor.
+2. On the candidate monitor, select **FiO₂** and move the slider to 45%. Wait for confirmation, then set **PEEP** to 8 cmH₂O. Check each value on the instructor and candidate monitors.
+3. If the instructor changes the settings before a pending request is applied, the newer instructor settings prevail. The candidate can retry after receiving the new settings. Disconnect the instructor and check the candidate pauses and cannot send a new request.
+
+Only integer FiO₂ (21–100%) and PEEP (0–20 cmH₂O) are enabled for candidates. An edit is sent after the slider settles. The room holds one proposal per revision, not a candidate snapshot. The instructor checks its local settings before applying the proposal and publishing the next revision. Reattachment invalidates previous proposals. A lost acknowledgement does not require the candidate to repeat an intervention.
+
+The local engines are unchanged. This does not synchronise elapsed time, waveform history, drugs, events, laser or alarm state. Other ventilator controls remain instructor-only. This release does not add display invitations or change Teaching, Classroom or Remote.
+
 ## Release 1.3.1.07 — Production public key loading
 
 Cloudflare Workers Builds on main fetches the configured project's public signing keys during the build. The Worker can then check a matching token without a live Auth subrequest. The key source is fixed, only public P-256 verification fields are retained and no credentials are sent. Local builds and non-main builds skip prefetch. A failed download does not stop Standalone deployment. The runtime lookup remains available on a cache miss.
@@ -24,7 +36,7 @@ The Worker checks the signed-in user against the configured project before acces
 
 Use only the error code and operation for support. Do not share credentials, invitation links or request headers. The Monitor connection test below remains unchanged.
 
-## Release 1.3.1.04 — Connect the Anaesth monitors
+## Release 1.3.1.04 — Connect the Anaesth monitors (historical)
 
 Use the [Simulation lobby](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation), not the separate Teaching controls inside a simulator.
 
@@ -64,7 +76,7 @@ The home page uses `sessionMode` to select a workspace. Missing or unknown value
 | Workspace | Existing runtime ID | Available in this release |
 | --- | --- | --- |
 | Standalone | `standalone` | Open MV or Anaesth directly. No room is created. Instructor sign-in unlocks existing scenario tools. |
-| Simulation | `simulation` | Anaesth supports online joining and instructor-to-candidate settings. Display planning stays local. MV uses its existing controls. |
+| Simulation | `simulation` | Anaesth supports online joining, instructor settings and candidate FiO₂/PEEP requests. Display planning stays local. MV uses its existing controls. |
 | Classroom | `teaching` | An instructor can select an eligible saved case and rehearse it in Standalone if the case supports it. Live distribution and roster updates are pending. |
 | Remote | `self-directed` | Enter a published assignment code, run the existing local scenario and see the MCQ score. An instructor can publish through Studio. |
 
@@ -97,4 +109,4 @@ The local policy functions do not authenticate a network peer. The room independ
 
 ## Verification
 
-Run `node scripts/session-v3-join-regression.mjs` for local Worker, Durable Object and browser helper tests with simulated Supabase responses. Run `node scripts/session-management-regression.mjs` for policy and scoring checks. Run `npm run build` for the full regression suite, type checking, production bundle and offline manifest. Check the home page version and direct simulator routes after deployment. Test live routes separately from the local preparation pages.
+Run `node scripts/session-v3-join-regression.mjs` for local Worker, Durable Object and browser helper tests with locally signed test tokens and simulated public key responses. Run `node scripts/session-management-regression.mjs` for policy and scoring checks. Run `npm run build` for the full regression suite, type checking, production bundle and offline manifest. Check the home page version and direct simulator routes after deployment. Test live routes separately from the local preparation pages.

@@ -1,4 +1,5 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
+import { CandidateVentilatorSettings } from '../session-management/CandidateVentilatorSettings'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useMemo, useRef, useState } from 'react'
@@ -899,6 +900,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             {module.auxiliaryMonitors.map((item) => (
               <button key={item.id} type="button" className="edumon-control-tile" onClick={() => setAuxiliaryMonitor(item.id)}><span>Extra monitor</span><strong>{item.shortLabel}</strong><small>{item.description}</small></button>
             ))}
+            {following && connection && <CandidateVentilatorSettings patient={patientState}
+              ready={connection.ready} revision={connection.revision} requested={connection.requested}
+              requestSetting={connection.requestSetting} />}
             {!monitorLocked ? <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
               onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} /> : null}

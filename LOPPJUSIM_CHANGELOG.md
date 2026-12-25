@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.08 — Two-way Anaesth Simulation settings (2026-12-26)
+
+- A connected candidate can request FiO₂ and PEEP changes. The instructor applies a current request and sends the authoritative settings back to the candidate. A newer instructor edit takes precedence.
+- Show a pending state while awaiting the instructor. The candidate cannot publish patient snapshots, pause the simulation, change the speed or edit other settings. A new instructor connection invalidates outstanding requests.
+- Added real Worker, two-client, conflict, retry, disconnect and control-rendering regressions. No engine, physiology, drug, ventilation, alarm, offline or deployment configuration changes.
+
 ## 1.3.1.07 — Production instructor key loading (2026-12-25)
 
 - The deployed Worker still reported V3-AUTH on the initial room lookup. Prefetch public ES256 signing keys in Cloudflare Workers Builds on main. Keep runtime lookup for new keys and for local builds; do not use browser-supplied keys.

@@ -92,6 +92,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     const fields = {
       session: input.session, revision: input.revision, ticket: input.ticket,
       claim: input.claim, name: input.name, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
+      change: input.change, base: input.base,
     }
     const response = await rooms.get(id).fetch(new Request('https://room.internal/' + action, {
       method: 'POST', body: JSON.stringify(fields),
