@@ -253,3 +253,10 @@
     justify-content: flex-end;
   }
 }
+
+.scenario-mcq-score {
+  display: block;
+  padding: .5rem 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.00 — Session management V3 (2026-12-25)
+
+- MV and EDUMON now show 1.3.1.00. The home page offers Standalone, Simulation, Classroom and Remote with the existing instructor account and simulator routes.
+- Simulation supports local planning for independent read-only displays. Classroom supports eligible case selection and standalone rehearsal. The new live coordinator and roster feed are pending.
+- Remote uses the existing assignment and MCQ workflow. The current run shows a local score based on the first answer to each keyed MCQ, including endpoint questions. No assessment timer or score upload.
+- Added session policy and scoring regressions. Existing engines, offline hosting and deployment settings remain unchanged. See [session architecture](SESSION_ARCHITECTURE_V3.md).
+
 ## 1.3.0.38 — Online Anaesth v2: candidate invitation and recovery (2026-12-25)
 
 - Both MV and EDUMON: 1.3.0.38. The opt-in Anaesth v2 panel now issues a room-specific candidate URL and QR code. No WebRTC exchange or manually entered WebSocket address. One connection per role; replacement fences the previous socket without resetting the patient.

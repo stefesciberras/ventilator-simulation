@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { recordAnswer, scoreSummary, type Assessment } from '../../session-management/assessment'
 import { createPortal } from 'react-dom'
 import { createCaseMediaSignedUrl, listCaseMediaByIds } from '../../caseMedia'
 import { LOPPJUSIM_SESSION_ENDED_EVENT, LOPPJUSIM_SIMULATION_RESET_EVENT } from '../../core/platformEvents'
@@ -35,6 +36,7 @@ interface SharedScenarioRuntimePanelProps {
   completionTitle?: string
   completionMessage?: string
   selfDirected?: boolean
+  assessmentRunId?: string
   onQuestionResult?: (answered: boolean, correct: boolean) => void
   onMediaEvent?: (event: 'ended' | 'acknowledged') => void
   onClose?: () => void
@@ -78,12 +80,15 @@ export function SharedScenarioRuntimePanel({
   completionTitle = 'Scenario complete',
   completionMessage = 'You have reached the end of this scenario.',
   selfDirected = false,
+  assessmentRunId,
   onQuestionResult,
   onMediaEvent,
   onClose,
 }: SharedScenarioRuntimePanelProps) {
   const [answerId, setAnswerId] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
+  const [assessment, setAssessment] = useState<Assessment>(() => new Map())
+  const score = scoreSummary(assessment)
   const [resolvedMediaUrl, setResolvedMediaUrl] = useState<string | null>(null)
   const [mediaAcknowledged, setMediaAcknowledged] = useState(false)
   const [hidden, setHidden] = useState(false)
@@ -176,8 +181,9 @@ export function SharedScenarioRuntimePanel({
   }, [media?.mediaId, media?.storagePath])
 
   const submit = () => {
-    if (!question || !answerId) return
+    if (!question || !answerId || submitted) return
     const correct = question.kind === 'poll' || question.correctOptionId == null || question.correctOptionId === answerId
+    if (assessmentRunId) setAssessment(previous => recordAnswer(previous, stageNumber, question, correct))
     setSubmitted(true)
     onQuestionResult?.(true, correct)
   }
@@ -226,7 +232,10 @@ export function SharedScenarioRuntimePanel({
       {!mediaAcknowledged && <button type="button" className="scenario-builder-primary" onClick={() => { setMediaAcknowledged(true); onMediaEvent?.('acknowledged') }}>Acknowledge media</button>}
       {mediaAcknowledged && <small>Media acknowledged.</small>}
     </div>}
-    {question && !complete && <div className="shared-scenario-runtime-question">
+    {assessmentRunId && score.answered > 0 && <output className="scenario-mcq-score">
+      MCQ score · {score.correct} correct of {score.answered} answered
+    </output>}
+    {question && (!complete || assessmentRunId) && <div className="shared-scenario-runtime-question">
       {question.title && <strong>{question.title}</strong>}<p>{question.body}</p>
       <div>{question.options.map((option) => <label key={option.id}><input type="radio" name={`scenario-runtime-question-${stageNumber}`} checked={answerId === option.id} disabled={submitted} onChange={() => setAnswerId(option.id)} /><span>{option.text}</span></label>)}</div>
       {!submitted ? <button type="button" disabled={!answerId} onClick={submit}>Submit answer</button> : <div className="shared-scenario-runtime-answer">Answer submitted.{question.explanation ? ` ${question.explanation}` : ''}</div>}

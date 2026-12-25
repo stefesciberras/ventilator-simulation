@@ -440,6 +440,8 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   const outgoingPaths = runtime.scenario && currentStageId ? (runtime.scenario.branches ?? []).filter((branch) => branch.enabled !== false && branch.fromStageId === currentStageId) : []
   const finalStage = Boolean(runtime.scenario && (pathDriven ? outgoingPaths.length === 0 : runtime.stageIndex >= runtime.scenario.stages.length - 1))
   const runtimePanel = activePreset && runtime.stage && runtime.status !== 'idle' ? <SharedScenarioRuntimePanel
+    key={selfDirectedRun?.runId}
+    assessmentRunId={selfDirectedRun?.runId}
     scenarioName={activePreset.name}
     stageName={runtime.stage.name}
     stageNumber={runtime.stageIndex + 1}

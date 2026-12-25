@@ -908,6 +908,8 @@ function EdumonMonitor({ module }: { module: EdumonModuleDefinition }) {
 
       {scenarioRuntime.scenario && scenarioRuntime.stage && scenarioRuntime.status !== 'idle' && (
         <SharedScenarioRuntimePanel
+          key={selfDirected.run?.runId}
+          assessmentRunId={selfDirected.run?.runId}
           scenarioName={scenarioRuntime.scenario.name}
           stageName={scenarioRuntime.stage.name}
           stageNumber={scenarioRuntime.stageIndex + 1}
