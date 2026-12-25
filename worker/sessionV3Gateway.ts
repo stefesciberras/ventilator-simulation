@@ -1,5 +1,9 @@
 import { AuthClient } from '@supabase/supabase-js'
-import { DEFAULT_SUPABASE_URL } from '../src/session/defaultSupabase'
+import { fetchSigningKeys, issuer } from './sessionV3SigningKeys.mjs'
+import type { JWK } from '@supabase/supabase-js'
+
+declare const __V3_PUBLIC_KEYS__: JWK[]
+const buildKeys = typeof __V3_PUBLIC_KEYS__ === 'undefined' ? [] : __V3_PUBLIC_KEYS__
 
 type RoomId = { toString(): string }
 type Rooms = {
@@ -35,35 +39,6 @@ async function readBody(request: Request, action: string) {
   return input && typeof input === 'object' && !Array.isArray(input) ? input : null
 }
 
-const issuer = DEFAULT_SUPABASE_URL + '/auth/v1'
-const jwksUrl = issuer + '/.well-known/jwks.json'
-
-// Only the deployment's public signing keys are fetched. Do not send a bearer
-// token to the key endpoint or let a missing key fall back to a user lookup.
-async function fetchSigningKeys(target: RequestInfo | URL, init?: RequestInit) {
-  if (String(target) !== jwksUrl || init?.method !== 'GET') {
-    return Response.json({ message: 'Unknown signing key' }, { status: 401 })
-  }
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 8000)
-  try {
-    const load = () => fetch(jwksUrl, {
-      headers: { accept: 'application/json' }, redirect: 'error', signal: controller.signal,
-    })
-    let result = await load()
-    if (result.status >= 500) {
-      await result.body?.cancel()
-      result = await load()
-    }
-    if (!result.ok) throw new Error('Public signing keys unavailable')
-    const jwks = await result.json() as { keys?: unknown[] }
-    if (!Array.isArray(jwks.keys) || !jwks.keys.length) throw new Error('Missing signing keys')
-    return Response.json(jwks)
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 async function verifiedInstructor(request: Request) {
   const authorization = request.headers.get('authorization')
   if (!authorization || !/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(authorization)) return null
@@ -71,7 +46,7 @@ async function verifiedInstructor(request: Request) {
     url: issuer, storageKey: 'session-v3-instructor', fetch: fetchSigningKeys,
     persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true,
   })
-  const { data, error } = await auth.getClaims(authorization.slice(7))
+  const { data, error } = await auth.getClaims(authorization.slice(7), { jwks: { keys: buildKeys } })
   if (error && error.name !== 'AuthInvalidJwtError' && error.status !== 401) {
     throw new Error('Verification unavailable')
   }
@@ -102,7 +77,9 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     const instructor = await verifiedInstructor(request).catch(() => undefined)
     if (instructor === undefined) {
       console.warn('session-v3 instructor verification failed', action)
-      return fail(503, 'Could not verify the instructor account. Try again. (V3-AUTH)')
+      return fail(503, buildKeys.length
+        ? 'Could not verify the instructor account. (V3-AUTH-KEY)'
+        : 'Could not load the project signing keys. (V3-AUTH-LOAD)')
     }
     if (!instructor) return fail(401, 'Sign in to an instructor account again.')
     try { id = rooms.idFromName('anaesth:' + instructor) } catch { return roomFailure(action) }

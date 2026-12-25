@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.07 — Production instructor key loading (2026-12-25)
+
+- The deployed Worker still reported V3-AUTH on the initial room lookup. Prefetch public ES256 signing keys in Cloudflare Workers Builds on main. Keep runtime lookup for new keys and for local builds; do not use browser-supplied keys.
+- Differentiate an unavailable key load from a failure with bundled keys. Test signed instructor room creation without Worker network access. No change to branch previews, offline hosting, simulation engines or candidate permissions.
+- Rebuild production when revoking or rotating project signing keys so the Worker no longer trusts retired keys.
+
 ## 1.3.1.06 — Instructor verification for online Anaesth (2026-12-25)
 
 - The signed-in lobby reproduced V3-AUTH during room lookup. The Worker now verifies the existing Supabase session token via the project's public keys, without passing the instructor token to a second account lookup.

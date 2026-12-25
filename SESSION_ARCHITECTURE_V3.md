@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## Release 1.3.1.07 — Production public key loading
+
+Cloudflare Workers Builds on main fetches the configured project's public signing keys during the build. The Worker can then check a matching token without a live Auth subrequest. The key source is fixed, only public P-256 verification fields are retained and no credentials are sent. Local builds and non-main builds skip prefetch. A failed download does not stop Standalone deployment. The runtime lookup remains available on a cache miss.
+
+**Key rotation:** rebuild after changing or revoking signing keys. A bundled key remains trusted until the Worker is redeployed, subject to token expiry. V3-AUTH-LOAD indicates a verification service failure with no bundled keys. V3-AUTH-KEY indicates one with keys present. These are not candidate connection failures.
+
 ## Release 1.3.1.06 — Instructor verification
 
 For V3 host requests the Worker uses Supabase Auth's getClaims with the configured project's public signing keys. It accepts only a verified ES256 token from that issuer with authenticated audience and role, a permanent email account and a valid subject and expiry. The browser cannot supply a key or a room owner. The public key request sends no user credentials. Unknown keys fail closed. V3-AUTH now refers to verification service errors such as a failed public key fetch; a rejected token returns 401.
