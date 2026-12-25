@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.02 — Online Anaesth joining (2026-12-25)
+
+- Home → Simulation → Anaesth supports instructor-verified room creation, a single-use link or QR invitation and one named candidate. The instructor can replace the invitation or end the room.
+- A dedicated Cloudflare Durable Object tracks membership only. Patient synchronisation and live displays are pending. Existing engines, Teaching, V2, offline caching and branch preview settings are unchanged.
+- Added real local Worker and storage tests and browser invitation checks. See [the two-device test](SESSION_ARCHITECTURE_V3.md#two-device-test).
+
 ## 1.3.1.01 — Instructor authentication (2026-12-25)
 
 - Home and Studio share instructor sign-in and email recovery. Studio 0.13.1 shows the account action in its header and the sign-in form in the workspace.

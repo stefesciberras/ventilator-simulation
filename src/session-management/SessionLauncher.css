@@ -65,3 +65,43 @@
   .session-launcher nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .session-launcher nav a { padding-inline: .25rem; }
 }
+
+.simulation-lobby {
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.simulation-lobby h2 { font-size: 1.3rem; margin: 0; }
+.session-launcher .simulation-lobby {
+  border-block: 1px solid #3d5866;
+  padding-block: 1rem;
+}
+.simulation-lobby button, .simulation-lobby input {
+  border: 1px solid #3d5866;
+  border-radius: .55rem;
+  min-height: 44px;
+  padding: .65rem .85rem;
+  font: inherit;
+  color: inherit;
+  background: #13262f;
+  max-width: 100%;
+  min-width: 0;
+}
+.simulation-lobby .lobby-primary:enabled { color: #07181f; background: #8bdcf1; }
+.simulation-lobby > button { justify-self: start; }
+.lobby-invitation { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }
+.lobby-invitation > div { display: grid; gap: .65rem; flex: 1 1 16rem; min-width: 0; }
+.lobby-invitation input { width: 100%; }
+.lobby-invitation svg { background: white; max-width: 100%; height: auto; }
+
+.display-plan summary { cursor: pointer; color: #9de6fb; }
+.display-plan > :not(summary) { margin-top: .75rem; }
+.display-plan button {
+  min-height: 44px;
+  padding: .65rem .85rem;
+  border: 1px solid #3d5866;
+  border-radius: .55rem;
+  color: inherit;
+  background: #13262f;
+}

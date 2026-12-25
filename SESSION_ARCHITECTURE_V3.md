@@ -1,8 +1,23 @@
 # loppjuSIM session management V3
 
-## Release 1.3.1.00
+## Release 1.3.1.02 — Online Anaesth room
 
-V3 describes session management. The existing simulators and Session Engine v2 retain their current interfaces. This release adds a common entry point, instructor preparation, a participant policy and local assessment scoring. The replacement online coordinator is a later increment.
+V3 describes session management. The existing simulators, teaching sessions and Session Engine v2 retain their current interfaces. This release adds online room membership, not patient synchronisation. One signed-in instructor can host one Anaesth room with one active candidate. The two devices see connection status, not each other's simulator.
+
+### Two-device test
+
+1. On the instructor device, open [Simulation](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation), sign in, select Anaesth, then **Start session**. Keep the page open. Share the QR code or **Copy candidate link**.
+2. On a second device, open the link, enter a display name and select **Join session**. No instructor account is needed. The candidate should see **Connected as** and the instructor should see the name within a polling interval.
+3. Try the same link on a third device. Only the original candidate should be connected. Refresh the joined tab to check that it resumes. A new tab needs a new invite.
+4. On the instructor device, select **Replace invitation** and confirm. Check that the old candidate loses access and the old link no longer works. Use the replacement link to join again, then test **Leave session** and **End session**. A new invitation is required after leaving.
+5. Check that Standalone and the existing Teaching, V2, Classroom and Remote paths still open independently. Do not expect waveforms or controls to change across screens in this increment.
+
+### Room lifecycle and deployment
+
+- The Worker routes same-origin JSON POSTs under `/api/session-v3/`. It verifies host actions with the deployment's Supabase Auth user endpoint, using the existing app's public project settings. Local project overrides are not trusted as instructor identity. Anonymous users cannot host. No instructor password or service key is needed.
+- The separate SQLite Durable Object `SessionV3Room` serializes membership updates. The migration `session-v3-join-1` adds a new namespace, without altering the V2 or local pairing namespaces. No branch previews or new secret settings are required.
+- The single-use candidate invitation is carried in the URL fragment. The tab removes it from the address bar and keeps its claim in session storage. Only digests of the invitation and claim are stored by the room. The instructor's read-only status credential is never included in the invitation. Reloading the instructor page resumes the room without redisplaying the original link. Use **Replace invitation** if needed.
+- The room expires after two hours. Both devices poll at roughly five-second intervals. A candidate who misses 45 seconds of check-ins must receive a fresh invitation. A sleeping phone can therefore lose its place. Closing the instructor tab does not end the room. Ending the room immediately invalidates all access and clears the stored name. No patient state, clinical events or scores are transported.
 
 ## Entry and compatibility
 
@@ -11,24 +26,24 @@ The home page uses `sessionMode` to select a workspace. Missing or unknown value
 | Workspace | Existing runtime ID | Available in this release |
 | --- | --- | --- |
 | Standalone | `standalone` | Open MV or Anaesth directly. No room is created. Instructor sign-in unlocks existing scenario tools. |
-| Simulation | `simulation` | An instructor can prepare a local display plan for one shared patient. Devices do not connect through this page yet. |
+| Simulation | `simulation` | Anaesth supports online joining and presence only. Display planning stays local. MV uses its existing controls. |
 | Classroom | `teaching` | An instructor can select an eligible saved case and rehearse it in Standalone if the case supports it. Live distribution and roster updates are pending. |
 | Remote | `self-directed` | Enter a published assignment code, run the existing local scenario and see the MCQ score. An instructor can publish through Studio. |
 
-The ICU landing card retains its existing availability. The Studio version is independent. A preparation is page-local and disposable. Changing product or leaving the page clears it. The existing session controls remain available inside each simulator.
+The ICU landing card retains its existing availability. The Studio version is independent. A display plan is page-local and disposable. Changing product or leaving the page clears it, but not the online room. The existing session controls remain available inside each simulator.
 
 ## Integration audit
 
 - `src/core/runtimeModes.ts` defines the persisted runtime identifiers and cardinality. `src/session-management/modes.ts` maps the new labels onto those identifiers. This preserves existing scenario metadata and links.
-- `src/teaching/account/InstructorAccountService.ts` distinguishes permanent instructor accounts from anonymous learners. The new launcher uses the existing account hook and dialog. The scenario repository verifies the instructor and filters by owner and product. Client-side choices alone cannot authorise future room creation.
+- `src/teaching/account/InstructorAccountService.ts` distinguishes permanent instructor accounts from anonymous learners. The new launcher uses the existing account hook and dialog. The scenario repository verifies the instructor and filters by owner and product. Client-side choices alone cannot authorise room creation.
 - `src/teaching/scenario/ScenarioRepository.ts` and the MV codec read the saved cases. The existing product routes handle rehearsal with `scenario` and `mode=standalone`. Remote uses `src/selfDirectedAssignments.ts` to resolve the product and open the assignment. Existing run updates record stage and completion. Publication makes a copy of the scenario.
 - `SharedScenarioRuntimePanel` handles MCQ submission and existing scenario triggers. The new score counts the first submitted answer for each stage with a valid MCQ key. Polls, unanswered stages and questions without a valid key are excluded. A final-stage MCQ is available even when MV has reached its endpoint. The score is local to the current run. It is lost on reload and is not submitted to an instructor. This is formative feedback. There is no assessment timer. Existing scenario triggers and assignment availability dates remain in force.
-- `src/session-v2/engine.mjs` exposes `start`, `submit`, `snapshot`, `fork`, `exportCheckpoint` and `fromCheckpoint`. The current Anaesth v2 preview uses a Cloudflare Durable Object. Its recovery path fences earlier epochs. The existing product teaching sessions and LAN transports are separate. A future adapter must distinguish restoring an authority from applying a replica snapshot. No new transport is enabled.
-- The existing offline service worker caches the home route and simulator shell. The new mode selector stays on the home route. The offline cache policy, Worker bindings and deployment configuration are unchanged.
+- `src/session-v2/engine.mjs` exposes `start`, `submit`, `snapshot`, `fork`, `exportCheckpoint` and `fromCheckpoint`. The current Anaesth v2 preview uses a Cloudflare Durable Object. Its recovery path fences earlier epochs. The existing product teaching sessions and LAN transports are separate. A future adapter must distinguish restoring an authority from applying a replica snapshot. V3 membership uses separate HTTP requests, without a new engine transport.
+- The existing offline service worker caches the home route and simulator shell. The new mode selector stays on the home route. The offline cache policy and existing Worker bindings are unchanged. Only the new V3 room binding and migration are added.
 
 ## Participant boundaries
 
-The new policy functions operate on local data. They do not authenticate a network peer. A coordinator must enforce these rules independently before accepting a message.
+The local policy functions do not authenticate a network peer. The room independently enforces instructor and candidate membership. The following engine and display rules describe the target behaviour, not the current lobby.
 
 - Simulation has one instructor and one active candidate. The instructor owns the authoritative local patient. Candidate interventions go to the instructor for validation and sequencing. Additional displays can select their own product-specific view. They cannot send interventions. A view change is local and must never mutate a patient or another display.
 - Classroom has one instructor and multiple independent candidate runs. The roster projection retains only participant ID, name and current stage index. A null stage denotes a participant who has joined but has yet to start. Branches may revisit earlier stages. No patient state, screen, action history, answer or score belongs in this feed.
@@ -36,7 +51,7 @@ The new policy functions operate on local data. They do not authenticate a netwo
 
 ## Next integration steps
 
-1. Verify instructor identity on the server. Issue separate candidate and display invitations. Enforce role limits and revoke replaced connections.
+1. Use the verified Anaesth membership to establish a shared session. Add separate read-only display invitations when display devices are connected.
 2. Connect local engines through a coordinator that relays accepted commands and the latest checkpoint. Verify compatible model and catalogue versions, order updates by epoch and sequence, and deduplicate requests. Keep waveform rendering local.
 3. On loss of the instructor, pause replicas and disable interventions. Reconcile from a verified checkpoint on return. Never promote a candidate automatically.
 4. Bind the read-only display choices to actual devices. Connect classroom stage events to the instructor roster without transporting clinical data. Add persistent remote submissions separately.
@@ -44,4 +59,4 @@ The new policy functions operate on local data. They do not authenticate a netwo
 
 ## Verification
 
-Run `node scripts/session-management-regression.mjs` for policy and scoring checks. Run `npm run build` for the full regression suite, type checking, production bundle and offline manifest. Check the home page version and direct simulator routes after deployment. Test live routes separately from the local preparation pages.
+Run `node scripts/session-v3-join-regression.mjs` for local Worker, Durable Object and browser helper tests with simulated Supabase responses. Run `node scripts/session-management-regression.mjs` for policy and scoring checks. Run `npm run build` for the full regression suite, type checking, production bundle and offline manifest. Check the home page version and direct simulator routes after deployment. Test live routes separately from the local preparation pages.
