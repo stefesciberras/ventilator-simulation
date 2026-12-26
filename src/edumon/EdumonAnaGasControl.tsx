@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
@@ -300,6 +300,12 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
     </>, physioHost,
   ) : null
 
-  return <><EdumonBisTrend key={bisResetEpoch + ':' + (simulation?.role === 'candidate' ? simulation.generation : 'local')}
-    candidateMonitor={simulation?.role === 'candidate' ? simulation.candidateMonitor ?? null : undefined} patientState={patientState} v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />{footer}{overlay}{sideControl}</>
+  return <>
+    <Fragment key={simulation?.role === 'candidate' ? 'candidate-' + simulation.generation : 'local'}>
+      <EdumonBisTrend key={bisResetEpoch} patientState={patientState}
+        candidateMonitor={simulation?.role === 'candidate' ? simulation.candidateMonitor ?? null : undefined}
+        v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />
+    </Fragment>
+    {footer}{overlay}{sideControl}
+  </>
 }

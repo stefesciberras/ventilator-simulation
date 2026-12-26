@@ -914,7 +914,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             {module.auxiliaryMonitors.map((item) => (
               <button key={item.id} type="button" className="edumon-control-tile" onClick={() => setAuxiliaryMonitor(item.id)}><span>Extra monitor</span><strong>{item.shortLabel}</strong><small>{item.description}</small></button>
             ))}
-            <EdumonMonitorVentilatorStrip linkedSimulation={Boolean(link)} patientState={effectivePatientState} onPatientStateChange={setPatientState}
+            <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
+              linkedSimulation={Boolean(link)}
               onVentilatorInput={following ? connection?.requestSetting : undefined}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
               onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} />

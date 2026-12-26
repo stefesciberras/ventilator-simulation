@@ -358,7 +358,7 @@ export function EdumonWorkspacePanel({
   return (
     <>
       <EdumonNibpControl patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
-      <EdumonCapnographySurface simulation={simulation} patientState={patientState} v2RespiratoryState={v2RespiratoryState} />
+      <EdumonCapnographySurface patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
       <EdumonTemperatureSurface patientState={patientState} />
       {view === 'instructor' && (
         <div className="edumon-instructor-ventilator-host">

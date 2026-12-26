@@ -212,7 +212,8 @@ export function EdumonBisTrend({ candidateMonitor, patientState, v2BisState }: E
   }, [ownsSurface, bisEnabled, waveformHost, measurementHost])
 
   useEffect(() => {
-    if (!ownsSurface || v2BisState !== undefined || candidateMonitor === null) return
+    if (!ownsSurface || v2BisState !== undefined) return
+    if (candidateMonitor === null) return
     let frame = 0
     let previous = performance.now()
     const tick = (now: number) => {
