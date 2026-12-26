@@ -15,7 +15,7 @@ async function digest(value) {
 function summary(room) {
   return {
     session: room.session, expires: room.expires, revision: room.revision,
-    candidate: room.candidate?.name ?? null, pending: Boolean(room.ticket),
+    candidate: room.candidate?.name ?? null, pending: Boolean(room.ticket && !room.candidate),
   }
 }
 
@@ -44,6 +44,9 @@ export class SessionV3Room {
         room = null
       }
       if (room?.candidate && room.candidate.until <= now) {
+        // Expire presence and any outstanding change, not the last tab's
+        // ability to resume. A new join or replacement invalidates this digest.
+        room.reconnectClaim = room.candidate.claim
         room.candidate = null
         await this.storage.put('room', room)
       }
@@ -56,24 +59,29 @@ export class SessionV3Room {
       }
       if (!room) return gone()
       if (action === 'join') {
-        const name = typeof input.name === 'string' ? input.name.trim() : ''
-        if (!name || name.length > 60 || /[\x00-\x1f\x7f]/.test(name) ||
-          typeof input.claim !== 'string' || !key.test(input.claim) ||
+        if (typeof input.claim !== 'string' || !key.test(input.claim) ||
           typeof input.ticket !== 'string' || !key.test(input.ticket)) {
-          return reply({ error: 'Check the invitation and enter a name of up to 60 characters.' }, 400)
+          return reply({ error: 'Check the invitation link.' }, 400)
         }
-        const claim = await digest(input.claim)
-        // A retry after a lost response must not consume a second slot.
-        if (room.candidate?.claim === claim) return reply({ joined: true, name: room.candidate.name })
         if (!room.ticket || await digest(input.ticket) !== room.ticket) return gone()
-        room.ticket = null
-        room.candidate = { name, claim, until: now + lease }
+        const claim = await digest(input.claim)
+        // The link is reusable, but only the latest opening can follow the room.
+        // Retrying the same claim must not discard a pending ventilator change.
+        if (room.candidate?.claim !== claim) {
+          room.candidate = { name: 'Candidate', claim, until: now + lease }
+          delete room.reconnectClaim
+        } else room.candidate.until = now + lease
         await this.storage.put('room', room)
-        return reply({ joined: true, name })
+        return reply({ joined: true, name: room.candidate.name })
       }
       if (action === 'heartbeat' || action === 'leave' || action === 'follow') {
-        if (!room.candidate || typeof input.claim !== 'string' || !key.test(input.claim) ||
-          await digest(input.claim) !== room.candidate.claim) return gone()
+        if (typeof input.claim !== 'string' || !key.test(input.claim)) return gone()
+        const claim = await digest(input.claim)
+        if (!room.candidate && action === 'follow' && room.reconnectClaim === claim) {
+          room.candidate = { name: 'Candidate', claim, until: now + lease }
+          delete room.reconnectClaim
+        }
+        if (room.candidate?.claim !== claim) return gone()
         if (action === 'follow') {
           if (room.candidate.monitorUntil <= now || room.controller?.until <= now) delete room.candidate.change
           room.candidate.monitorUntil = now + instructorLease
@@ -158,6 +166,7 @@ export class SessionV3Room {
     const ticket = secret()
     room.revision++
     room.ticket = await digest(ticket)
+    delete room.reconnectClaim
     room.candidate = null
     await this.storage.put('room', room)
     return reply({ ...summary(room), watch: room.watch, room: this.state.id.toString(), ticket })

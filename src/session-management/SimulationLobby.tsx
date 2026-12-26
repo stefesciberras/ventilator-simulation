@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
-import { openMonitor, inviteUrl, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
+import { openMonitor, inviteUrl, joinInvitation, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
 
 const failure = (cause: unknown) => cause instanceof RoomError ? cause.message : 'Connection interrupted. Check your internet connection and try again.'
 const ended = (cause: unknown) => cause instanceof RoomError && cause.status === 410
@@ -59,9 +59,9 @@ export function InstructorLobby() {
     const result = await roomRequest<HostRoom>('observe', { room: room.room, session: room.session, watch: room.watch }, false, signal)
     if (signal.aborted) return
     setOffline(false)
-    if (room.revision !== result.revision || !result.pending) setCopy('')
+    if (room.revision !== result.revision) setCopy('')
     setRoom(current => current?.session === result.session
-      ? { ...current, ...result, ticket: result.pending && result.revision === current.revision ? current.ticket : undefined } : current)
+      ? { ...current, ...result, ticket: result.revision === current.revision ? current.ticket : undefined } : current)
   }, cause => {
     if (ended(cause)) {
       setNotice('This session has ended or expired.')
@@ -98,15 +98,15 @@ export function InstructorLobby() {
       {busy ? 'Checking session…' : 'Start session'}
     </button> : <>
       <p role="status">{offline ? 'Reconnecting… Candidate status is unavailable.' :
-        room.candidate ? <>Candidate connected: <strong>{room.candidate}</strong></> :
-        room.pending ? 'Waiting for candidate' : 'Candidate disconnected. Create a new invitation to reconnect.'}</p>
+        room.candidate ? 'Candidate connected' :
+        room.pending ? 'Waiting for candidate' : 'Candidate disconnected. Reopen the link to reconnect.'}</p>
       <button className="lobby-primary" disabled={busy || offline} onClick={() => {
         try { openMonitor(room) } catch { setError('Allow session storage in this browser to open the simulator.') }
       }}>Open connected simulator</button>
       {link && <div className="lobby-invitation">
         <QRCodeSVG value={link} size={168} marginSize={4} title="Scan to join as candidate" />
         <div>
-          <p>Show this QR code or send the link to one candidate. The invitation works once.</p>
+          <p>Send this link or QR code to one candidate. It can be reused until expiry. Opening it on another device disconnects the previous one.</p>
           <input aria-label="Candidate link" readOnly value={link} onFocus={event => event.currentTarget.select()} />
           <button onClick={async () => {
             try { await navigator.clipboard.writeText(link); setCopy('Link copied.') }
@@ -135,7 +135,7 @@ const initialCandidate = typeof location !== 'undefined' && location.pathname ==
 
 export function CandidateLobby() {
   const [candidate, setCandidate] = useState(initialCandidate)
-  const [name, setName] = useState('')
+  const [attempt, setAttempt] = useState(0)
   const [connected, setConnected] = useState(false)
   const [left, setLeft] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -150,9 +150,8 @@ export function CandidateLobby() {
   }
 
   usePresence(Boolean(candidate && !candidate.ticket && !busy), async signal => {
-    const result = await roomRequest<Joined>('heartbeat', { room: candidate?.room, claim: candidate?.claim }, false, signal)
+    await roomRequest<Joined>('heartbeat', { room: candidate?.room, claim: candidate?.claim }, false, signal)
     if (signal.aborted) return
-    setName(result.name)
     setConnected(true)
     setOffline(false)
   }, cause => {
@@ -162,24 +161,24 @@ export function CandidateLobby() {
     } else setOffline(true)
   })
 
-  async function join(event: FormEvent) {
-    event.preventDefault()
-    if (!candidate || busy || submitting.current || !name.trim()) return
-    submitting.current = true
-    setBusy(true)
+  useEffect(() => {
+    if (!candidate?.ticket) return
+    const controller = new AbortController()
     setError('')
-    try {
-      const result = await roomRequest<Joined>('join', { ...candidate, name: name.trim() })
-      const active = { room: candidate.room, claim: candidate.claim }
-      saveCandidate(active)
-      setCandidate(active)
-      setConnected(true)
-      setName(result.name)
-    } catch (cause) {
-      if (ended(cause)) clear()
-      setError(failure(cause))
-    } finally { submitting.current = false; setBusy(false) }
-  }
+    // Defer until the initial Strict Mode cleanup has run. The server also
+    // accepts a retry with the same claim if a response was lost.
+    const timer = setTimeout(() => {
+      void joinInvitation(candidate, controller.signal).catch(cause => {
+        if (controller.signal.aborted) return
+        if (ended(cause)) {
+          saveCandidate(null)
+          setCandidate(null)
+        }
+        setError(failure(cause))
+      })
+    }, 0)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [candidate, attempt])
 
   async function leave() {
     if (!candidate || busy || submitting.current) return
@@ -205,12 +204,11 @@ export function CandidateLobby() {
     {!candidate ? <>
       {!error && <p role="status">{left ? 'You left the session.' : 'There is no active invitation in this tab. Ask your instructor for a link.'}</p>}
       <a href="/">Return to LoppjuSIM</a>
-    </> : candidate.ticket ? <form onSubmit={join}>
-      <label htmlFor="candidate-name">Your name</label>
-      <input id="candidate-name" autoComplete="name" value={name} onChange={event => setName(event.target.value)} maxLength={60} required />
-      <button type="submit" disabled={busy || !name.trim()}>{busy ? 'Joining…' : 'Join session'}</button>
-    </form> : <>
-      <p role="status">{offline ? 'Reconnecting…' : connected ? <>Connected as <strong>{name}</strong></> : 'Checking your connection…'}</p>
+    </> : candidate.ticket ? (
+      error ? <button onClick={() => setAttempt(value => value + 1)}>Retry connection</button>
+        : <p role="status">Joining simulation…</p>
+    ) : <>
+      <p role="status">{offline ? 'Reconnecting…' : connected ? 'Connected' : 'Checking your connection…'}</p>
       <button className="lobby-primary" disabled={busy || !connected || offline} onClick={() => {
         try { openMonitor(candidate) } catch { setError('Allow session storage in this browser to open the simulator.') }
       }}>Open connected simulator</button>

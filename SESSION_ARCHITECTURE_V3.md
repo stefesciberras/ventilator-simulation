@@ -1,5 +1,13 @@
 # loppjuSIM session management V3
 
+## Release 1.3.1.12 — Direct Anaesth Simulation invitations
+
+Open the Simulation link or scan the QR code to go directly to the candidate monitor. No name or confirmation is required. The same link can be opened repeatedly until the original two-hour expiry. The last successful join occupies the single candidate slot and disconnects the previous claim. Replacing the invitation or ending the session revokes the link and all associated claims.
+
+After joining, only the claim remains in tab session storage. A monitor refresh can resume the same claim even after the 45-second presence timeout, provided no other device has joined and the candidate has not left. A timeout still removes presence and pending changes. Leaving clears the claim, not the invitation. The instructor cannot recover a previously consumed link issued before this release; replace that invitation once if needed.
+
+This applies only to online Anaesth Simulation. The candidate panel, instructor authority and other session modes are unchanged.
+
 ## Release 1.3.1.11 — Anaesth Simulation candidate controls
 
 The connected V3 candidate sees only **Actions** (Drugs and Events) in the Controls panel. Patient, Physio, Teaching and the patient profile shortcuts are hidden. The original ventilator bar, monitor hardware and Lobby link are unchanged. Instructors and Standalone users retain all four tabs and profiles. This is a presentation rule, not a change to the session protocol or action permissions.

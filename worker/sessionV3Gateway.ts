@@ -91,7 +91,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     // Never pass browser headers, user identity or bearer credentials to the room.
     const fields = {
       session: input.session, revision: input.revision, ticket: input.ticket,
-      claim: input.claim, name: input.name, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
+      claim: input.claim, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
       change: input.change, base: input.base,
     }
     const response = await rooms.get(id).fetch(new Request('https://room.internal/' + action, {
