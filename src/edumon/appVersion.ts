@@ -1,1 +1,1 @@
-export const EDUMON_APP_VERSION = '1.3.1.12'
+export const EDUMON_APP_VERSION = '1.3.1.13'

@@ -1,3 +1,4 @@
+import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { validSnapshot, validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
 const key = /^[a-f0-9]{64}$/
 const roomLifetime = 2 * 60 * 60 * 1000
@@ -35,6 +36,8 @@ export class SessionV3Room {
   async fetch(request) {
     const action = new URL(request.url).pathname.slice(1)
     const input = await request.json()
+    if (input.interventions !== undefined && (!['publish', 'follow'].includes(action) ||
+        !validExchange(input.interventions, action === 'publish'))) return reply({ error: 'Invalid intervention exchange.' }, 400)
     // Serialize the entire read/validate/write, including the first claim.
     return this.state.blockConcurrencyWhile(async () => {
       const now = Date.now()
@@ -46,6 +49,7 @@ export class SessionV3Room {
       if (room?.candidate && room.candidate.until <= now) {
         // Expire presence and any outstanding change, not the last tab's
         // ability to resume. A new join or replacement invalidates this digest.
+        fenceInterventions(room, 'candidate')
         room.reconnectClaim = room.candidate.claim
         room.candidate = null
         await this.storage.put('room', room)
@@ -68,6 +72,7 @@ export class SessionV3Room {
         // The link is reusable, but only the latest opening can follow the room.
         // Retrying the same claim must not discard a pending ventilator change.
         if (room.candidate?.claim !== claim) {
+          fenceInterventions(room, 'candidate')
           room.candidate = { name: 'Candidate', claim, until: now + lease }
           delete room.reconnectClaim
         } else room.candidate.until = now + lease
@@ -82,8 +87,12 @@ export class SessionV3Room {
           delete room.reconnectClaim
         }
         if (room.candidate?.claim !== claim) return gone()
+        let interventions
         if (action === 'follow') {
-          if (room.candidate.monitorUntil <= now || room.controller?.until <= now) delete room.candidate.change
+          if (room.candidate.monitorUntil <= now || room.controller?.until <= now) {
+            delete room.candidate.change
+            fenceInterventions(room, 'candidate')
+          }
           room.candidate.monitorUntil = now + instructorLease
           if (input.change !== undefined) {
             if (!validSetting(input.change, room.snapshot) || input.snapshot !== undefined || input.writer !== undefined)
@@ -94,13 +103,16 @@ export class SessionV3Room {
                 settingValue(room.snapshot, input.change.setting) !== input.change.value)
               room.candidate.change ??= input.change
           }
+          if (room.controller?.until > now) interventions = exchange(room, input.interventions, 'candidate')
         }
-        if (action === 'leave') room.candidate = null
-        else room.candidate.until = now + lease
+        if (action === 'leave') {
+          fenceInterventions(room, 'candidate')
+          room.candidate = null
+        } else room.candidate.until = now + lease
         await this.storage.put('room', room)
         if (action === 'follow') {
           const online = Boolean(room.controller?.until > now)
-          return reply({ online, sequence: room.sequence ?? 0,
+          return reply({ online, interventions, sequence: room.sequence ?? 0,
             pending: input.change ? Boolean(online && room.candidate.change &&
               room.candidate.change.setting === input.change.setting && room.candidate.change.value === input.change.value) : undefined,
             snapshot: online && room.sequence !== input.sequence ? room.snapshot : undefined })
@@ -111,6 +123,7 @@ export class SessionV3Room {
       if (action === 'attach') {
         // Only a freshly verified instructor can open the control channel. A
         // new page fences the previous controller without resetting the patient.
+        fenceInterventions(room, 'instructor')
         const writer = secret()
         room.controller = { writer: await digest(writer), until: 0 }
         if (room.candidate) delete room.candidate.change
@@ -139,9 +152,12 @@ export class SessionV3Room {
         }
         if (room.candidate && (room.controller.until <= now || room.candidate.monitorUntil <= now))
           delete room.candidate.change
+        if (room.controller.until && room.controller.until <= now) fenceInterventions(room, 'instructor')
+        if (room.candidate?.monitorUntil <= now) fenceInterventions(room, 'candidate')
         room.controller.until = now + instructorLease
+        const interventions = exchange(room, input.interventions, 'instructor')
         await this.storage.put('room', room)
-        return reply({ sequence: room.sequence,
+        return reply({ sequence: room.sequence, interventions,
           candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null,
           change: room.candidate?.monitorUntil > now ? room.candidate.change : undefined })
       }
@@ -167,6 +183,7 @@ export class SessionV3Room {
     room.revision++
     room.ticket = await digest(ticket)
     delete room.reconnectClaim
+    fenceInterventions(room, 'candidate')
     room.candidate = null
     await this.storage.put('room', room)
     return reply({ ...summary(room), watch: room.watch, room: this.state.id.toString(), ticket })

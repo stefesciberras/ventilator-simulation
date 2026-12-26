@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.13 — Anaesth Simulation intervention transport (2026-12-26)
+
+- Added an opt-in V3 command exchange on the existing online room connection. Either participant can propose an inert test command. The instructor decides in order, and the room stores the result before acknowledgement. Each client applies accepted records in sequence, separately from ventilator settings.
+- Added tests for lost replies, repeated presses, stale settings, duplicate IDs, rejected payloads, ordering gaps, reset, storage failure, restart, replacement, expiry, queue limits and ventilator mode boundaries.
+- No production adapter, clinical action or simulator reset is connected. The GUI, local engines, other session modes and offline paths are unchanged. See [V3 architecture](SESSION_ARCHITECTURE_V3.md) and [synchronisation matrix](SESSION_SYNCHRONISATION_MATRIX.md).
+
 ## 1.3.1.12 — Direct Simulation candidate entry (2026-12-26)
 
 - Anaesth Simulation invitations open the candidate monitor without a name or confirmation. The same link works until expiry, replacement or session end. Only the most recent candidate connection remains active.
