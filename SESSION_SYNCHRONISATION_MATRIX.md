@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**FiSevo only · 26 December 2026 · v1.3.1.15** — The candidate footer now requests the same setpoint as the instructor. Only a confirmed snapshot drives local gas kinetics. The remaining rows retain their previous scope.
+
 **Step 3 · 26 December 2026 · v1.3.1.14 (untested branch)** — Based on [v1.3.1.13](https://github.com/stefesciberras/ventilator-simulation/tree/cc2d969c11e675b28794b83af53bcc069d7289db). The clinical rows below describe the proposed implementation, not verified or deployed behaviour. No automated or physical tests, build or preview were run. Other sections retain the earlier audit unless updated here.
 
 **Step 2 · 26 December 2026 · v1.3.1.13** — Transport implemented for inert test probes only. The Step 1 control inventory was the baseline for that release. No clinical control has changed its direction or availability.
@@ -82,7 +84,7 @@ Source keys in the tables refer to these entry points:
 | Depth of anaesthesia 1–5 | Panel / simulationInteractionRuntime | anaestheticPhysiology.depthOfAnaesthesia, responseBaseline | Yes | No | I→C target only | I→C | Persistent + override | Manual input supersedes hypnotic effect; distinguish automatic depth and effective display. Preserve baseline |
 | Anaesthesia response −1 to +1 | Gas Physio portal | anaestheticPhysiology.anaestheticResponse | Yes | No | I→C | I→C | Persistent | Use resulting baseline and patient fields; do not run depth effects twice |
 | FiSevo 0–8% in Physio | Gas Physio portal | anaestheticGases.fiSevoPercent | Yes | No | I→C | I→C | Persistent | Same state as footer. Restore setpoint separately from EtSevo |
-| FiSevo footer quick adjustment | Gas footer / overlay | anaestheticGases.fiSevoPercent | Yes | Yes | I→C; candidate edits local only | Both | Persistent | Step 4: propose validated 0.1% increments through instructor; never send automatic depth as candidate input |
+| FiSevo footer quick adjustment | Gas footer / overlay | anaestheticGases.fiSevoPercent | Yes | Yes | Both | Both | Persistent | Candidate proposes 0.1% increments; instructor wins conflicts. Pending slider value is local only. No automatic depth input |
 | Open / settle FiSevo slider | Gas | fiSevoActive and settle timer | Yes | Yes | Local | Local | Preference | No remote overlay or duplicate log |
 | EtSevo, FeO₂, MAC, eyes and effective depth | Gas / Panel | Local gas refs, respiratory output and Runtime | Read | Read | Local | Local derived | Runtime | Checkpoint needed for running gas state; do not stream display values or alter kinetics |
 

@@ -60,6 +60,7 @@ export function validSetting(change, snapshot) {
   if (!change || typeof change !== 'object' || Array.isArray(change) ||
     Object.keys(change).length !== 2 || !Object.hasOwn(change, 'value') || !Object.hasOwn(change, 'setting')) return false
   const { setting, value } = change
+  if (setting === 'fiSevo') return Number.isFinite(value) && value >= 0 && value <= 8 && Number.isInteger(value * 10)
   if (setting === 'mode') return fields.respiratory.ventilatorMode.includes(value)
   if (typeof setting !== 'string' || !Object.hasOwn(settings, setting) || !Number.isFinite(value)) return false
   const [min, max, step, , modes] = settings[setting]
@@ -67,7 +68,18 @@ export function validSetting(change, snapshot) {
     (!modes || modes.includes(snapshot?.patient.respiratory?.ventilatorMode))
 }
 
+export function withFiSevo(patient, value) {
+  return { ...patient, anaestheticGases: { ...patient.anaestheticGases, fiSevoPercent: value } }
+}
+
+export function isFiSevoOnlyChange(previous, next) {
+  const value = next.anaestheticGases?.fiSevoPercent ?? 0
+  return (previous.anaestheticGases?.fiSevoPercent ?? 0) !== value &&
+    JSON.stringify(withFiSevo(previous, value)) === JSON.stringify(next)
+}
+
 export function settingValue(snapshot, setting) {
+  if (setting === 'fiSevo') return snapshot.patient.anaestheticGases?.fiSevoPercent ?? 0
   const respiratory = snapshot.patient.respiratory
   if (setting === 'mode') return respiratory?.ventilatorMode ?? 'MANUAL'
   if (setting === 'fio2') return Math.round((respiratory?.fio2 ?? 0.21) * 100)

@@ -19,7 +19,15 @@ import './edumon-ana-gases.css'
 
 type TofReading = { count: number; ratio: number; measuredAt: number }
 
+export interface SimulationFiSevo {
+  role: 'instructor' | 'candidate'
+  value: number
+  pending?: number
+  input: (value: number) => void
+}
+
 interface EdumonAnaGasControlProps {
+  simulationFiSevo?: SimulationFiSevo
   patientState: MonitorPatientState
   onPatientStateChange: (state: MonitorPatientState) => void
   sideControlsLocked?: boolean
@@ -58,7 +66,7 @@ function resolvedAnaestheticGases(state: MonitorPatientState): MonitorAnaestheti
 }
 
 
-export function EdumonAnaGasControl({ patientState, onPatientStateChange, sideControlsLocked = false, v2VolatileState, v2MonitorState, onV2TofMeasure }: EdumonAnaGasControlProps) {
+export function EdumonAnaGasControl({ simulationFiSevo, patientState, onPatientStateChange, sideControlsLocked = false, v2VolatileState, v2MonitorState, onV2TofMeasure }: EdumonAnaGasControlProps) {
   const patientRef = useRef(patientState)
   const settleTimerRef = useRef<number | null>(null)
   const sevoLogTimerRef = useRef<number | null>(null)
@@ -75,12 +83,15 @@ export function EdumonAnaGasControl({ patientState, onPatientStateChange, sideCo
   const [tofReading, setTofReading] = useState<TofReading | null>(null)
   const [tofMeasuring, setTofMeasuring] = useState(false)
 
-  patientRef.current = patientState
+  // Patient interpolation omits nested settings. Use only the confirmed target for gas kinetics.
+  patientRef.current = simulationFiSevo
+    ? { ...patientState, anaestheticGases: { ...patientState.anaestheticGases, fiSevoPercent: simulationFiSevo.value } }
+    : patientState
   const respiratory = resolvedMonitorRespiratorySettings(patientState)
   const anaesthetic = resolvedAnaestheticGases(patientState)
   const anaestheticPhysiology = resolvedAnaestheticPhysiology(patientState)
   const fio2Percent = Math.round(respiratory.fio2 * 100)
-  const fiSevo = clamp(anaesthetic.fiSevoPercent, 0, 8)
+  const fiSevo = clamp(simulationFiSevo?.pending ?? simulationFiSevo?.value ?? anaesthetic.fiSevoPercent, 0, 8)
   const externalV2Gas = v2VolatileState !== undefined
   const displayedEtSevo = externalV2Gas ? v2VolatileState.etSevoPercent : etSevo
   const displayedMac = displayedEtSevo == null ? null : displayedEtSevo / SEVO_MAC_PERCENT
@@ -183,10 +194,18 @@ export function EdumonAnaGasControl({ patientState, onPatientStateChange, sideCo
   const updateFiSevo = (percent: number) => {
     if (externalV2Gas) return
     const nextPercent = clamp(percent, 0, 8)
-    const current = patientRef.current
-    const nextState = { ...current, anaestheticGases: { ...resolvedAnaestheticGases(current), fiSevoPercent: nextPercent } }
-    patientRef.current = nextState
-    onPatientStateChange(nextState)
+    if (simulationFiSevo) {
+      simulationFiSevo.input(nextPercent)
+      if (simulationFiSevo.role === 'candidate') {
+        armSettleTimer()
+        return
+      }
+    } else {
+      const current = patientRef.current
+      const nextState = { ...current, anaestheticGases: { ...resolvedAnaestheticGases(current), fiSevoPercent: nextPercent } }
+      patientRef.current = nextState
+      onPatientStateChange(nextState)
+    }
     if (sevoLogTimerRef.current != null) window.clearTimeout(sevoLogTimerRef.current)
     sevoLogTimerRef.current = window.setTimeout(() => {
       sevoLogTimerRef.current = null

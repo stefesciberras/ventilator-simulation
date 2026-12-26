@@ -11,5 +11,8 @@ export function validSnapshot(value: unknown): value is AnaesthSnapshot
 
 import type { EdumonVentilatorMode, VentilatorSettingKey } from '../edumon/EdumonVentilatorControl'
 export type CandidateSetting = { setting: 'mode'; value: EdumonVentilatorMode } | { setting: VentilatorSettingKey; value: number }
-export function validSetting(value: unknown, snapshot?: AnaesthSnapshot): value is CandidateSetting
-export function settingValue(snapshot: AnaesthSnapshot, setting: CandidateSetting['setting']): string | number | undefined
+export type SimulationSetting = CandidateSetting | { setting: 'fiSevo'; value: number }
+export function withFiSevo(patient: MonitorPatientState, value: number): MonitorPatientState
+export function isFiSevoOnlyChange(previous: MonitorPatientState, next: MonitorPatientState): boolean
+export function validSetting(value: unknown, snapshot?: AnaesthSnapshot): value is SimulationSetting
+export function settingValue(snapshot: AnaesthSnapshot, setting: SimulationSetting['setting']): string | number | undefined

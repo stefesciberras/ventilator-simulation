@@ -1,5 +1,5 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
-import type { CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
+import { isFiSevoOnlyChange, withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
@@ -291,6 +291,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 0
   })
   const effectivePatientRef = useRef<MonitorPatientState>({ ...DEFAULT_MONITOR_STATE })
+  const previousTarget = useRef({ patient: patientState, transition: patientTransitionSeconds })
   const patientTransitionRef = useRef<{ from: MonitorPatientState; to: MonitorPatientState; start: number; duration: number } | null>(null)
   const scenarioPatientBaselineRef = useRef<MonitorPatientState>({ ...DEFAULT_MONITOR_STATE })
   const scenarioActionBaselineRef = useRef<Record<string, number>>({})
@@ -577,6 +578,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
 
   useEffect(() => { if (!link) persistence.writeNumber('patient-transition-seconds', patientTransitionSeconds) }, [patientTransitionSeconds, persistence, link])
   useEffect(() => {
+    const previous = previousTarget.current
+    previousTarget.current = { patient: patientState, transition: patientTransitionSeconds }
     if (v2PreviewEnabled) {
       // V2 owns the measured HR transition; never duplicate it in the browser.
       patientTransitionRef.current = null
@@ -584,9 +587,14 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       return
     }
     if (scenarioTransitionRef.current) return
+    // FiSevo is a setpoint, not a new patient transition.
+    if (link && previous.transition === patientTransitionSeconds && isFiSevoOnlyChange(previous.patient, patientState)) {
+      if (patientTransitionRef.current) patientTransitionRef.current.to = patientState
+      return
+    }
     if (patientTransitionSeconds <= 0) { effectivePatientRef.current = { ...patientState }; patientTransitionRef.current = null; return }
     patientTransitionRef.current = { from: { ...effectivePatientRef.current }, to: { ...patientState }, start: elapsed, duration: patientTransitionSeconds }
-  }, [patientState, patientTransitionSeconds, v2PreviewEnabled])
+  }, [patientState, patientTransitionSeconds, v2PreviewEnabled, link])
 
   useEffect(() => {
     if (alarmController.candidateLocked) setAlarmLimitsOpen(false)
@@ -920,6 +928,15 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               teachingHost={teachingHost}
               actionsOnly={following}
               simulation={connection?.simulation}
+              simulationFiSevo={link ? {
+                role: link.role,
+                value: patientState.anaestheticGases?.fiSevoPercent ?? 0,
+                pending: following ? connection?.pendingFiSevo : undefined,
+                input: value => {
+                  if (following) connection?.requestSetting({ setting: 'fiSevo', value })
+                  else setPatientState(previous => withFiSevo(previous, value))
+                },
+              } : undefined}
               teachingRole={teachingSession.role}
               teachingSessionId={teachingSession.session?.id ?? null}
               candidateCount={candidateCount}
