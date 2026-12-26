@@ -340,49 +340,57 @@ assert.equal(sent.options.headers.authorization, 'Bearer mock-instructor')
 assert.equal(sent.options.body, '{}')
 console.log('V3 browser invitation, tab recovery and request isolation checks passed.')
 
-// Render the same control component used on the candidate monitor. Only the
-// active mode determines which settings are available.
+// Exercise the actual Anaesth routes, not a stand-in candidate panel.
 const controls = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     import { createElement } from 'react'
     import { renderToStaticMarkup } from 'react-dom/server'
-    import { CandidateVentilatorSettings, useCandidateVentilatorSettings } from './src/session-management/CandidateVentilatorSettings.tsx'
-    import { SimulationWorkspaceShell } from './src/components/SimulationWorkspaceShell.tsx'
-    function Candidate(props) {
-      const settings = useCandidateVentilatorSettings(props)
-      return createElement(CandidateVentilatorSettings, { ...props, settings })
-    }
-    export const render = props => renderToStaticMarkup(createElement(Candidate, props))
-    export const workspace = props => renderToStaticMarkup(createElement(SimulationWorkspaceShell, {
-      controlsVisible: true, instructorVisible: false, displayLabel: 'Display',
-      display: createElement(Candidate, props),
-      controls: createElement(Candidate, { ...props, panel: true }),
+    import { EdumonApp } from './src/edumon/EdumonApp.tsx'
+    import { EdumonVentilatorControl } from './src/edumon/EdumonVentilatorControl.tsx'
+    export const workspace = () => renderToStaticMarkup(createElement(EdumonApp))
+    export const render = patientState => renderToStaticMarkup(createElement(EdumonVentilatorControl, {
+      patientState, onPatientStateChange() {}, onVentilatorInput() {},
     }))
   ` },
-  format: 'esm', bundle: true, write: false, platform: 'node', define: { 'import.meta.env': '{}' }, jsx: 'automatic', loader: { '.css': 'empty' },
+  format: 'esm', bundle: true, write: false, platform: 'node', define: { 'import.meta.env': '{}' }, jsx: 'automatic', loader: { '.css': 'empty', '.webp': 'dataurl', '.png': 'dataurl' },
   banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)})` },
 })
+globalThis.window = { location, history, sessionStorage, localStorage: { getItem: () => null, setItem() {} } }
 const { render, workspace } = await import('data:text/javascript;base64,' + Buffer.from(controls.outputFiles[0].contents).toString('base64'))
-const props = { patient: { respiratory: { fio2: 0.45, peepCmH2O: 8 } }, ready: true }
-const pages = workspace(props)
-assert.match(pages, />Display<.*>Controls<.*candidate-ventilator-strip.*candidate-ventilator-panel/)
-assert.doesNotMatch(pages, />Instructor<|>Patient<|>Physio<|>Teaching</)
-const buttons = render(props)
+location.search = ''
+const standalone = workspace()
+browser.openMonitor(opened)
+const instructor = workspace()
+browser.openMonitor({ room: guest.room, claim: guest.claim })
+const candidate = workspace()
+for (const screen of [standalone, instructor, candidate]) {
+  assert.match(screen, />Display<.*>Controls</)
+  assert.match(screen, />ACTIONS<.*>PATIENT<.*>PHYSIO<.*>TEACHING</)
+  assert.match(screen, /Drugs.*Events/)
+  assert.match(screen, /Awake.*Asleep.*Paediatric/)
+  assert.equal(screen.match(/aria-label="Ventilation mode"/g)?.length, 1)
+  assert.doesNotMatch(screen, /simulation-monitor-only|candidate-ventilator-panel|candidate-ventilator-strip/)
+  for (const control of ['freeze-button', 'teaching-laser-console-button', 'metrics-alarm-limits', 'edumon-ventilator-mode']) {
+    const tag = screen.match(new RegExp('<(?:button|label)[^>]*' + control + '[^>]*>'))?.[0]
+    assert.ok(tag, control)
+    assert.doesNotMatch(tag, /disabled/)
+  }
+}
+assert.match(instructor, /Lobby/)
+assert.match(candidate, /Lobby/)
+delete globalThis.window
+const patient = { respiratory: { fio2: 0.45, peepCmH2O: 8 } }
+const buttons = render(patient)
 assert.equal(buttons.match(/<button/g)?.length, 2)
 assert.match(buttons, /FiO₂.*45.*%.*PEEP.*8.*cmH₂O/)
 assert.match(buttons, /Ventilation mode.*Manual.*VC-AC.*PSV.*SIMV-PC/)
 assert.doesNotMatch(buttons, /disabled|Heart rate/)
-assert.equal(render({ ...props, ready: false }).match(/disabled=""/g)?.length, 3)
-const waiting = render({ ...props, requested: { setting: 'peep', value: 10 } })
-assert.equal(waiting.match(/disabled=""/g)?.length, 3)
-assert.match(waiting, /PEEP.*10.*cmH₂O/)
 for (const [mode, labels] of [['VC-AC', ['RR', 'VT', 'I:E', 'Flow', 'Plateau']], ['PSV', ['PS', 'ETS']], ['SIMV-PC', ['SIMV RR', 'I:E', 'Pinsp', 'PS', 'ETS', 'Sync']], ['VG-PC', ['RR', 'VT target', 'I:E', 'Pmax']]]) {
-  const panel = render({ ...props, panel: true, patient: { respiratory: { ...props.patient.respiratory, ventilatorMode: mode } } })
-  assert.match(panel, /candidate-ventilator-panel/)
+  const panel = render({ respiratory: { ...patient.respiratory, ventilatorMode: mode } })
   assert.equal(panel.match(/<button/g)?.length, labels.length + 2)
   for (const label of labels) assert.ok(panel.includes('>' + label + '<'), mode + ' missing ' + label)
 }
-console.log('Anaesth candidate setting controls, units and locked states passed.')
+console.log('Anaesth standalone, instructor and candidate workspace parity passed.')
 
 // Exercise the actual connection loops against the room, including a lost
 // acknowledgement, an interrupted link and a late candidate reconnect.
@@ -463,6 +471,10 @@ assert.equal(stored.sequence, 4)
 async function cycle() { await tick(); await tick() }
 restored.requestSetting({ setting: 'fio2', value: 70 })
 assert.equal(restored.status.requested, undefined)
+// Simulate dragging the original slider. Its onChange runs before the
+// learner's next poll, including when the UI has already updated locally.
+learner.requestSetting({ setting: 'fio2', value: 40 })
+learner.requestSetting({ setting: 'fio2', value: 42 })
 learner.requestSetting({ setting: 'fio2', value: 45 })
 await cycle()
 assert.equal(stored.snapshot.patient.respiratory?.fio2, undefined)
@@ -533,6 +545,18 @@ await requestVentilator({ setting: 'rate', value: 16 })
 assert.equal(settingValue(learner.settings, 'ieRatio'), 2.5)
 await requestVentilator({ setting: 'mode', value: 'PSV' })
 await requestVentilator({ setting: 'pressureSupport', value: 15 })
+// The slider stays active while a prior proposal is in flight.
+learner.requestSetting({ setting: 'pressureSupport', value: 16 })
+await cycle()
+learner.requestSetting({ setting: 'pressureSupport', value: 17 })
+learner.requestSetting({ setting: 'pressureSupport', value: 18 })
+await cycle()
+await cycle()
+await cycle()
+await cycle()
+await cycle()
+assert.equal(learner.settings.patient.respiratory.ventilatorPressureSupportCmH2O, 18)
+assert.deepEqual(learner.settings, restored.settings)
 assert.equal(learner.settings.patient.heartRate, 84)
 assert.equal(learner.settings.patient.respiratory.fio2, 0.45)
 assert.equal(learner.settings.patient.respiratory.peepCmH2O, 8)

@@ -40,18 +40,24 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let writer = ''
   let sent = ''
   let pending: AnaesthSnapshot | undefined
+  let received: AnaesthSnapshot | undefined
   let proposal: { change: CandidateSetting; base: number } | undefined
+  // The native controls stay responsive. Coalesce successive slider inputs
+  // before the next poll and retain only the latest value per setting.
+  const queued = new Map<CandidateSetting['setting'], CandidateSetting>()
   let notice = ''
   let noticeUntil = 0
   let initial = true
   let running = false
   const instructor = link.role === 'instructor'
   const update = (message: string, ready = false, ended = false) => {
-    onStatus({ message, ready, ended, requested: proposal?.change, revision: sequence })
+    onStatus({ message, ready, ended, requested: proposal?.change ?? queued.values().next().value, revision: sequence })
   }
   const stop = () => {
     running = false
     proposal = undefined
+    queued.clear()
+    received = undefined
     notice = ''
     if (!instructor) current().pause()
   }
@@ -103,6 +109,14 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         pending = undefined
         update(reply.candidate ? 'Connected: ' + reply.candidate : 'Waiting for candidate monitor', true)
       } else {
+        if (!proposal && received) {
+          for (const change of queued.values()) {
+            queued.delete(change.setting)
+            if (!validSetting(change, received) || settingValue(received, change.setting) === change.value) continue
+            proposal = { change, base: sequence }
+            break
+          }
+        }
         const outgoing = proposal
         const result = await request<Update & { online: boolean; pending?: boolean }>('follow', {
           room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing,
@@ -115,22 +129,34 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         if (result.snapshot) {
           if (!validSnapshot(result.snapshot) || result.sequence < sequence) throw new RoomError(409, 'Incompatible simulator settings.')
-          current().apply(result.snapshot, initial || !running)
-          initial = false
+          received = result.snapshot
           sequence = result.sequence
         } else if (!running || result.sequence !== sequence) {
           throw new RoomError(409, 'Unable to restore the current settings.')
         }
-        running = true
+        let rejected = false
         if (proposal && (proposal.base !== sequence || (outgoing === proposal && !result.pending))) {
           const { setting, value } = proposal.change
           const accepted = result.snapshot && settingValue(result.snapshot, setting) === value
+          rejected = !accepted
+          if (rejected) queued.clear()
           notice = accepted ? (setting === 'fio2' ? 'FiO₂ ' + value + '%' : setting === 'peep' ? 'PEEP ' + value + ' cmH₂O' : 'Ventilator setting') + ' applied'
             : 'Settings changed · Try again'
           noticeUntil = Date.now() + 3000
           proposal = undefined
         }
-        update(proposal ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
+        if (received && (result.snapshot || rejected)) {
+          // A newer instructor edit takes precedence, including when a
+          // proposal was rejected without another snapshot being returned.
+          let next = received
+          for (const change of queued.values()) {
+            if (validSetting(change, next)) next = { ...next, patient: applyVentilatorRequest(next.patient, change) }
+          }
+          current().apply(next, initial || !running)
+          initial = false
+        }
+        running = true
+        update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }
     } catch (cause) {
       if (signal.aborted) return
@@ -151,9 +177,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   return {
     disconnect() { controller.abort(); clearTimeout(timer) },
     requestSetting(change: CandidateSetting) {
-      if (instructor || signal.aborted || !running || proposal || !validSetting(change, current().settings) ||
-        settingValue(current().settings, change.setting) === change.value) return
-      proposal = { change, base: sequence }
+      if (instructor || signal.aborted || !running || !received || !validSetting(change, current().settings)) return
+      if (!proposal && !queued.size && settingValue(received, change.setting) === change.value) return
+      queued.set(change.setting, change)
       update('Sending setting…', true)
     },
   }

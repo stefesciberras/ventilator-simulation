@@ -1,5 +1,5 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
-import { CandidateVentilatorSettings, useCandidateVentilatorSettings } from '../session-management/CandidateVentilatorSettings'
+import type { CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useMemo, useRef, useState } from 'react'
@@ -173,16 +173,17 @@ function ValuePanel({ label, value, unit, detail, className }: { label: string; 
 /** The monitor footer is still mounted as display state in Instructor View.
  * Do not mount two live ventilator controllers against one patient runtime.
  */
-function EdumonMonitorVentilatorStrip({ patientState, onPatientStateChange, v2RespiratoryState, onV2VentilatorChange }: {
+function EdumonMonitorVentilatorStrip({ patientState, onPatientStateChange, onVentilatorInput, v2RespiratoryState, onV2VentilatorChange }: {
   patientState: MonitorPatientState
   onPatientStateChange: (state: MonitorPatientState) => void
+  onVentilatorInput?: (change: CandidateSetting) => void
   v2RespiratoryState?: SessionV2RespiratoryRuntime
   onV2VentilatorChange?: (change: SessionV2VentilatorChange) => void
 }) {
   const view = useSimulationWorkspaceView()
   if (view !== 'monitor') return null
   return <EdumonVentilatorControl patientState={patientState} onPatientStateChange={onPatientStateChange}
-    v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
+    onVentilatorInput={onVentilatorInput} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
 }
 
 function EdumonLanding() {
@@ -469,9 +470,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   }, [])
 
   const candidateCount = teachingSession.members.filter((member) => member.role === 'candidate').length
-  const monitorLocked = following || Boolean(connection && !connection.ready)
-  const candidateLocked = teachingSession.role === 'candidate' || monitorLocked
-  const accountChangeLocked = teachingSession.role !== 'standalone' || Boolean(link)
+  const candidateLocked = teachingSession.role === 'candidate'
+  const accountChangeLocked = teachingSession.role !== 'standalone'
   const accountAuth = useInstructorAccountAuth({ locked: accountChangeLocked })
   const instructorAuthenticated = Boolean(accountAuth.account)
   const scenarioProduct = scenarioProductForEdumonModule(module.id)
@@ -588,8 +588,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   }, [patientState, patientTransitionSeconds, v2PreviewEnabled])
 
   useEffect(() => {
-    if (alarmController.candidateLocked || monitorLocked) setAlarmLimitsOpen(false)
-  }, [alarmController.candidateLocked, monitorLocked])
+    if (alarmController.candidateLocked) setAlarmLimitsOpen(false)
+  }, [alarmController.candidateLocked])
 
   const loadSavedScenario = async (id: string) => {
     const row = savedScenarios.find((item) => item.id === id)
@@ -601,7 +601,6 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (v2PreviewEnabled) return
-    if (link) return
     const requested = params.get('scenario')
     if (!requested || !instructorAuthenticated || teachingSession.role !== 'standalone' || launchedScenarioRef.current === requested) return
     if (!savedScenarios.some((row) => row.id === requested)) return
@@ -687,8 +686,6 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   }, [scenarioRuntime, elapsed, sharedTeachingState, measurements, scenarioQuestionState, scenarioMediaState, scenarioActionEvents])
 
   const lobby = lobbyPath + (following ? '&join=1' : '')
-  const candidateSettings = useCandidateVentilatorSettings(following ? connection : null)
-  const candidateVentilator = following && connection ? { settings: candidateSettings, patient: patientState } : null
   const sessionPanel = connection ? <section className="simulation-lobby">
     <strong>Simulation · {following ? 'Candidate' : 'Instructor'}</strong>
     <p role="status">{connection.message}</p>
@@ -831,10 +828,12 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         simulationControlsLocked={candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
         accountAction={<InstructorAccountButton auth={accountAuth} />}
-        connectedSimulation={Boolean(link)}
-        diagnosticsAction={connection ? <a className="top-about-button simulation-connection" href={lobby} title="Return to simulation lobby">
-          <span role="status">{connection.message}</span> · Lobby
-        </a> : <SimulationDiagnosticsMenu actions={edumonDiagnosticActions} />}
+        diagnosticsAction={<>
+          {connection && <a className="top-about-button simulation-connection" href={lobby} title="Return to simulation lobby">
+            <span role="status">{connection.message}</span> · Lobby
+          </a>}
+          <SimulationDiagnosticsMenu actions={edumonDiagnosticActions} />
+        </>}
         onAbout={() => setTopPanel('about')}
       />
       </Profiler>
@@ -842,9 +841,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       <SimulationWorkspaceShell
         // Temporarily disable the Anaesth Monitor/Instructor selector. The shared
         // shell also forces stale ?view=instructor links back to Monitor.
-        controlsVisible={Boolean(candidateVentilator) || !monitorLocked}
         instructorVisible={module.id !== 'ana'}
-        workspaceClassName={monitorLocked && !following ? "edumon-workspace simulation-monitor-only" : "edumon-workspace"}
+        workspaceClassName="edumon-workspace"
         switcherClassName="edumon-mobile-workspace-switcher"
         displayPageClassName="mobile-page-monitor"
         controlsPageClassName="mobile-page-controls"
@@ -861,12 +859,12 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             className="edumon-console-top-actions"
             laserActive={laserActive}
             onLaserToggle={toggleLaser}
-            laserDisabled={Boolean(link) || displayControls.laserDisabled}
+            laserDisabled={displayControls.laserDisabled}
             frozen={frozen}
             onFreezeToggle={toggleFreeze}
-            freezeDisabled={Boolean(link) || displayControls.freezeDisabled}
+            freezeDisabled={displayControls.freezeDisabled}
             alarmSilenced={Boolean(v2PreviewEnabled && v2AlarmState?.silenced) || alarmController.silenced}
-            alarmDisabled={monitorLocked || alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')}
+            alarmDisabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')}
             alarmLabel={v2PreviewEnabled ? v2SilenceLabel : alarmController.silenceLabel}
             onAlarmSilence={silenceAlarm}
             alarmTimerClassName="edumon-alarm-silence-timer"
@@ -883,14 +881,14 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
 
             <aside className="edumon-measurements metrics-panel" aria-label="Measured values">
               <div className="metrics-actions">
-                <button className="metrics-alarm-limits" type="button" disabled={monitorLocked || alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} onClick={() => setAlarmLimitsOpen(true)} title={alarmController.candidateLocked ? 'Alarm limits controlled by instructor' : 'Set alarm limits'}>Alarm limits</button>
+                <button className="metrics-alarm-limits" type="button" disabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} onClick={() => setAlarmLimitsOpen(true)} title={alarmController.candidateLocked ? 'Alarm limits controlled by instructor' : 'Set alarm limits'}>Alarm limits</button>
               </div>
               <ValuePanel label="HR" value={measurements.heartRate == null ? '—' : `${measurements.heartRate}`} unit="bpm" className="ecg" />
               <ValuePanel label="ART" value={measurements.systolicPressure == null ? '—/—' : `${measurements.systolicPressure}/${measurements.diastolicPressure}`} unit="mmHg" detail={measurements.meanPressure == null ? 'MAP —' : `MAP ${measurements.meanPressure}`} className="art" />
               <ValuePanel label="SpO₂" value={measurements.spo2 == null ? '—' : `${measurements.spo2}`} unit="%" className="spo2" />
             </aside>
             <TeachingLaserPointerSurface role={teachingSession.role} sessionId={teachingSession.session?.id ?? null} enabled={laserActive} onEnabledChange={setLaserActive} />
-            <EdumonAlarmLimitsDialog open={alarmLimitsOpen} limits={alarmLimits} disabled={monitorLocked || alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} contained onChange={next => {
+            <EdumonAlarmLimitsDialog open={alarmLimitsOpen} limits={alarmLimits} disabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} contained onChange={next => {
               if (v2PreviewEnabled) {
                 if (v2AlarmState?.role === 'instructor' && v2AlarmState.limits)
                   v2AlarmRequestRef.current?.('alarm.limits.set', { ...v2AlarmState.limits, ...next })
@@ -902,22 +900,15 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             {module.auxiliaryMonitors.map((item) => (
               <button key={item.id} type="button" className="edumon-control-tile" onClick={() => setAuxiliaryMonitor(item.id)}><span>Extra monitor</span><strong>{item.shortLabel}</strong><small>{item.description}</small></button>
             ))}
-            {candidateVentilator && <CandidateVentilatorSettings {...candidateVentilator} />}
-            {!monitorLocked ? <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
+            <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
+              onVentilatorInput={following ? connection?.requestSetting : undefined}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
-              onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} /> : null}
+              onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} />
           </div>}
         />
         </Profiler>
         )}
-        controls={candidateVentilator ? (
-          <aside className="edumon-side-panel candidate-controls" aria-label="Candidate controls">
-            <div className="edumon-side-panel-body">
-              <CandidateVentilatorSettings {...candidateVentilator} panel />
-              {sessionPanel}
-            </div>
-          </aside>
-        ) : (
+        controls={(
           <Profiler id="anaesth-v2-controls" onRender={onV2Profile}>
             <EdumonWorkspacePanel
               patientState={effectivePatientState}
@@ -929,8 +920,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               teachingSessionId={teachingSession.session?.id ?? null}
               candidateCount={candidateCount}
               patientControlsLocked={candidateLocked || v2PreviewEnabled}
-              connectedSimulation={Boolean(link)}
-              deviceControlsLocked={monitorLocked || (v2PreviewEnabled && !v2AlarmState?.role)}
+              deviceControlsLocked={v2PreviewEnabled && !v2AlarmState?.role}
               v2VolatileState={v2PreviewEnabled ? { etSevoPercent: v2EtSevo } : undefined}
               v2MonitorState={v2PreviewEnabled ? v2MonitorState : undefined}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}

@@ -200,7 +200,7 @@ export function CandidateLobby() {
 
   return <section className="session-launcher simulation-lobby" aria-label="Anaesth candidate session">
     <h2>Anaesth · Candidate</h2>
-    <p>Use Controls to request ventilator mode and setting changes. The instructor controls the patient, pause and speed.</p>
+    <p>Use the ventilator bar to change mode and settings. The instructor shares patient settings, pause and speed. Drugs and events run locally.</p>
     {error && <p role="alert">{error}</p>}
     {!candidate ? <>
       {!error && <p role="status">{left ? 'You left the session.' : 'There is no active invitation in this tab. Ask your instructor for a link.'}</p>}
