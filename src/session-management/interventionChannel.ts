@@ -26,6 +26,7 @@ export function createInterventionChannel(role: Role, adapter: InterventionAdapt
   let scope: Scope | undefined
   let applied = 0
   let ready = false
+  let generation: number | undefined
   let negotiate = true
   let next: Proposal | undefined
   let decision: Decision | undefined
@@ -156,6 +157,7 @@ export function createInterventionChannel(role: Role, adapter: InterventionAdapt
     }
     ready = applied === reply.head
     if (ready) {
+      generation = incoming.generation
       recovering = false
       if (protocolIssue) {
         protocolIssue = ''
@@ -198,6 +200,7 @@ export function createInterventionChannel(role: Role, adapter: InterventionAdapt
     suspend() { ready = false; lastCheckpoint = '' },
     close() { ready = false; clearPending('closed') },
     get ready() { return ready && !reset },
+    get generation() { return generation },
     get busy() { return Boolean(clinical && (reset || queue.length || decision || next || outstanding.size)) },
     get next() { return role === 'instructor' ? next : undefined },
     get applied() { return applied },

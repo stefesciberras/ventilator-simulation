@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { VentilatorMode } from '../simulation/types'
 import { InteractiveSettingControls, type InteractiveSettingSpec } from '../components/InteractiveSettingControls'
+import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
+import { applyEdumonActionPhysiology, currentAirwayObstruction } from './actionPhysiology'
+import { projectBronchospasmVentilation } from '../session-v2/adapters/bronchospasm.mjs'
 import { resolvedMonitorRespiratorySettings } from './respiratoryPhysiology'
 import type { MonitorPatientState, MonitorRespiratorySettings } from './types'
 import type { SessionV2RespiratoryRuntime, SessionV2VentilatorChange } from './AnaesthSessionV2Preview'
@@ -179,7 +182,28 @@ export function applyVentilatorRequest(patient: MonitorPatientState, change: Can
   return patientWithVentilator(patient, respiratory, next)
 }
 
+// Preserve the existing normal pressure estimate. Use the shared projection
+// only for the additional resistive load, never to change the set ventilation.
+function simulatedPeakPressure(ventilator: VentilatorState, patient: MonitorPatientState, baseline: number) {
+  if (!usesTidalVolume(ventilator.mode)) return baseline
+  const at = getActionRuntimeSimulationTime()
+  if (currentAirwayObstruction(at) <= 0) return baseline
+  const resting = resolvedMonitorRespiratorySettings(patient)
+  const effective = resolvedMonitorRespiratorySettings(applyEdumonActionPhysiology(patient, at))
+  const volume = {
+    ...resting, ventilatorMode: 'VC-AC', ventilatorSetTidalVolumeMl: ventilator.tidalVolume,
+    ventilatorInspiratoryFlowLMin: ventilator.inspiratoryFlow, peepCmH2O: ventilator.peep,
+  }
+  const normal = projectBronchospasmVentilation(volume)
+  const obstructed = projectBronchospasmVentilation({
+    ...volume, expiratoryResistanceCmH2OLs: effective.expiratoryResistanceCmH2OLs,
+  })
+  const peak = baseline + obstructed.peakAirwayPressureCmH2O - normal.peakAirwayPressureCmH2O
+  return ventilator.mode === 'VG-PC' ? Math.min(ventilator.volumeGuaranteePressureLimit, peak) : peak
+}
+
 interface EdumonVentilatorControlProps {
+  linkedSimulation?: boolean
   patientState: MonitorPatientState
   onPatientStateChange: (state: MonitorPatientState) => void
   // Observe direct user input only, not model updates, resets or incoming snapshots.
@@ -189,7 +213,7 @@ interface EdumonVentilatorControlProps {
   onV2VentilatorChange?: (change: SessionV2VentilatorChange) => void
 }
 
-export function EdumonVentilatorControl({ patientState, onPatientStateChange, onVentilatorInput, disabled = false, v2RespiratoryState, onV2VentilatorChange }: EdumonVentilatorControlProps) {
+export function EdumonVentilatorControl({ linkedSimulation, patientState, onPatientStateChange, onVentilatorInput, disabled = false, v2RespiratoryState, onV2VentilatorChange }: EdumonVentilatorControlProps) {
   const respiratory = resolvedMonitorRespiratorySettings(patientState)
   const patientRef = useRef(patientState)
   patientRef.current = patientState
@@ -331,7 +355,9 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, on
   const displayedRate = v2RespiratoryState === undefined ? monitoring.respiratoryRate : v2RespiratoryState.respiratoryRate
   const displayedVt = v2RespiratoryState === undefined ? monitoring.tidalVolumeMl : v2RespiratoryState.tidalVolumeMl
   const displayedMinVent = displayedRate == null || displayedVt == null ? null : displayedRate * displayedVt / 1000
-  const displayedPeakPressure = v2RespiratoryState === undefined ? monitoring.peakPressureCmH2O : v2RespiratoryState.peakAirwayPressureCmH2O
+  const displayedPeakPressure = v2RespiratoryState !== undefined ? v2RespiratoryState.peakAirwayPressureCmH2O
+    : linkedSimulation ? simulatedPeakPressure(ventilator, patientState, monitoring.peakPressureCmH2O)
+    : monitoring.peakPressureCmH2O
 
   return (
     <section className="edumon-ventilator-row" aria-label="Ventilator settings and monitoring">

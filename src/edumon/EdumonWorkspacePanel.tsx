@@ -27,6 +27,7 @@ import './edumon-rhythm-control.css'
 export type EdumonControlTab = 'actions' | 'patient' | 'physio' | 'teaching'
 interface EdumonWorkspacePanelProps {
   patientState: MonitorPatientState
+  heartRateTarget?: { value: number; set: (heartRate: number) => void }
   onPatientStateChange: (state: MonitorPatientState) => void
   transitionSeconds: number
   onTransitionSecondsChange: (seconds: number) => void
@@ -57,6 +58,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export function EdumonWorkspacePanel({
   patientState,
+  heartRateTarget,
   onPatientStateChange,
   transitionSeconds,
   onTransitionSecondsChange,
@@ -193,11 +195,14 @@ export function EdumonWorkspacePanel({
     onPatientStateChange({ ...patientState, respiratory: nextRespiratory })
   }
 
-  const updateModelledHeartRate = (value: number) => {
+  // A linked instructor edits the target, not a transient reading from the ramp.
+  const sliderHeartRate = heartRateTarget?.value ?? modelledPatientState.heartRate
+  const updateHeartRate = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 30, 220)
     override('haemodynamics.heartRate')
-    updatePatient({ heartRate: desired })
+    if (heartRateTarget) heartRateTarget.set(desired)
+    else updatePatient({ heartRate: desired })
   }
 
   const updateModelledRespiratoryRate = (value: number) => {
@@ -293,7 +298,7 @@ export function EdumonWorkspacePanel({
               <input disabled={patientControlsLocked} type="range" min="0" max="100" step="1" value={morphologySeverity} onChange={(event) => updatePatient({ morphologySeverity: Number(event.target.value) })} />
             </label>
           )}
-          <label className="edumon-signal-control edumon-signal-ecg"><span>Heart rate <b>{Math.round(modelledPatientState.heartRate)}</b></span><input disabled={patientControlsLocked} type="range" min="30" max="220" step="1" value={clamp(modelledPatientState.heartRate, 30, 220)} onChange={(event) => updateModelledHeartRate(Number(event.target.value))} /></label>
+          <label className="edumon-signal-control edumon-signal-ecg"><span>Heart rate <b>{Math.round(sliderHeartRate)}</b></span><input disabled={patientControlsLocked} type="range" min="30" max="220" step="1" value={clamp(sliderHeartRate, 30, 220)} onChange={(event) => updateHeartRate(Number(event.target.value))} /></label>
           <div className="edumon-art-options" aria-label="Arterial pressure options">
             <label className="edumon-inline-checkbox edumon-signal-control edumon-signal-art">
               <input disabled={patientControlsLocked} type="checkbox" checked={pressuresCoupled} onChange={(event) => setPressuresCoupled(event.target.checked)} />
@@ -353,15 +358,15 @@ export function EdumonWorkspacePanel({
   return (
     <>
       <EdumonNibpControl patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
-      <EdumonCapnographySurface patientState={patientState} v2RespiratoryState={v2RespiratoryState} />
+      <EdumonCapnographySurface patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
       <EdumonTemperatureSurface patientState={patientState} />
       {view === 'instructor' && (
         <div className="edumon-instructor-ventilator-host">
-          <EdumonVentilatorControl patientState={patientState} onPatientStateChange={onPatientStateChange} disabled={deviceControlsLocked} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
+          <EdumonVentilatorControl linkedSimulation={Boolean(simulation)} patientState={patientState} onPatientStateChange={onPatientStateChange} disabled={deviceControlsLocked} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
         </div>
       )}
       {teachingHost.appId === 'anaesth' && (
-        <EdumonAnaGasControl simulationFiSevo={simulationFiSevo} patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
+        <EdumonAnaGasControl simulation={simulation} simulationFiSevo={simulationFiSevo} patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
       )}
       {v2RespiratoryState ? <div className="edumon-side-panel">
         <p>Use Expand preview for Session v2 actions and controls.</p>

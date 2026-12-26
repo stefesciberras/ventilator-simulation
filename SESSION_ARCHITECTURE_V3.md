@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.16 — Anaesth Simulation: targeted Step 4b and refresh fixes
+
+The instructor HR control reads the patient target while the monitor continues to interpolate. The V3 capnogram uses the respiratory model's effective resistance at each step. The volume-mode pressure display adds the difference between the existing obstructed and unobstructed pressure projections, without changing the controls or delivered ventilation. Pressure-controlled modes retain their set pressure; VG-PC respects its limit.
+
+The candidate stores only its local monitor selections and last BIS index and displayed value in tab session storage. The initial recovery waits for the validated intervention generation and matches the room and generation. No monitor activation is replayed, no claim or history is stored, and the instructor's monitor is unaffected. A new room or reset starts fresh. This is not a shared monitor policy or a full physiology checkpoint.
+
 ## 1.3.1.15 — Anaesth Simulation FiSevo only
 
 The footer and instructor Physio control use the same `patient.anaestheticGases.fiSevoPercent` setpoint. The candidate footer proposes `{ setting: 'fiSevo', value }` via the existing settings exchange. The room validates 0–8% in 0.1% increments in every ventilation mode. The instructor retains priority. The latest pending request is only a slider preview, not a model input. Refresh restores the confirmed setpoint, not EtSevo or MAC history. A FiSevo-only edit does not restart a patient transition.

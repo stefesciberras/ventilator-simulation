@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Targeted Step 4b and refresh fixes · 26 December 2026 · v1.3.1.16** — Instructor HR shows the target. Bronchospasm feeds the capnogram and volume-mode pressure display. Candidate monitor selections and latest BIS survive a same-tab refresh in the same room and reset generation. Shared visibility and full recovery remain separate work.
+
 **FiSevo only · 26 December 2026 · v1.3.1.15** — The candidate footer now requests the same setpoint as the instructor. Only a confirmed snapshot drives local gas kinetics. The remaining rows retain their previous scope.
 
 **Step 3 · 26 December 2026 · v1.3.1.14 (untested branch)** — Based on [v1.3.1.13](https://github.com/stefesciberras/ventilator-simulation/tree/cc2d969c11e675b28794b83af53bcc069d7289db). The clinical rows below describe the proposed implementation, not verified or deployed behaviour. No automated or physical tests, build or preview were run. Other sections retain the earlier audit unless updated here.
@@ -68,7 +70,7 @@ Source keys in the tables refer to these entry points:
 | Rhythm: sinus, sinus brady/tachy, flutter, AF, SVT, VT, VF, asystole | Panel.updateRhythm | patient.rhythm and heartRate | Yes | No | I→C | I→C | Persistent + override | Publish resulting HR with rhythm; supersede HR effects once |
 | ECG morphology: nil, ischaemia, infarction, hyperkalaemia | Panel.updatePatient | patient.ecgMorphology | Yes | No | I→C | I→C | Persistent | Restore selection, keep waveform generation local |
 | Morphology severity 0–100% | Panel.updatePatient | patient.morphologySeverity | Cond | No | I→C | I→C | Persistent | Restore with morphology, display only for non-nil selection |
-| Heart rate 30–220 | Panel.updateModelledHeartRate | patient.heartRate / Runtime | Yes | No | I→C target only | I→C | Persistent + override | Order supersedeActionTarget(haemodynamics.heartRate) with edit; do not send measured HR |
+| Heart rate 30–220 | Panel.updateHeartRate | patient.heartRate / Runtime | Yes | No | I→C target only | I→C | Persistent + override | Order supersedeActionTarget(haemodynamics.heartRate) with edit; do not send measured HR |
 | Couple pressures | Panel | Panel.pressuresCoupled | Yes | No | Local | Local | Edit preference | Only final paired pressures travel, not the checkbox |
 | Systolic 40–220 | Panel.updateSystolicPressure | patient.systolicPressure / diastolicPressure | Yes | No | I→C | I→C | Persistent + override | Transmit coherent pair; supersede MAP effects once |
 | Diastolic 20–140 | Panel.updateDiastolicPressure | patient.diastolicPressure / systolicPressure | Yes | No | I→C | I→C | Persistent + override | Same pair and MAP ordering; never reapply coupling on replica |
@@ -172,7 +174,7 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | Show invasive BP checkbox | Panel / patient-control-cleanup.css | showInvasiveBloodPressure and DOM attribute | No | No | Hidden | Local | Legacy preference | Hidden by CSS in main.tsx; keep hidden, preserve its existing alarm gate |
 | Inv BP / BIS / Temp instructor-only copies | Actions.renderInstructorOnlyMonitors | Displays.INSTRUCTOR_ONLY_MONITORS | Teaching only | No | Legacy only | Local | Preference | Keep instructor-only overrides independent from shared switches; no new panel |
 | EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Injected separately; distinguish instructor-only copy from shared scenario setting. Never broadcast pointer or waveform samples |
-| BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Restore shared visibility and necessary model state; no continuous samples. BIS reset is local today |
+| BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Candidate refresh restores local visibility and latest BIS only; new trend segment, no continuous samples. Shared visibility remains separate. |
 | TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | Local | Both | Measurement | Share one request and result with measurement ID and time. Restore last reading and pending status, not a second stimulation |
 | NIBP display / start short press, dismiss | Cuff | open and long-press timer | Yes | Yes | Local | Local | Preference | Open menu only; outside dismiss local. Legacy inactive tile removed by Bar |
 | NIBP STAT / hold start | Cuff.runStat | measuringRef, cycle index, pressure, reading | Yes | Yes | Local | Both | Measurement | One cuff cycle, cancel auto schedule, publish completed reading once; no repeated measurement on refresh |

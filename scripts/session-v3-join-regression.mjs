@@ -369,16 +369,48 @@ const controls = await build({
     import { renderToStaticMarkup } from 'react-dom/server'
     import { EdumonApp } from './src/edumon/EdumonApp.tsx'
     import { EdumonVentilatorControl } from './src/edumon/EdumonVentilatorControl.tsx'
+    import { candidateMonitor } from './src/session-management/candidateMonitor.ts'
+    import { EdumonWorkspacePanel } from './src/edumon/EdumonWorkspacePanel.tsx'
+    import { edumonAnaTeachingHost } from './src/teaching/hosts/edumon.ts'
+    import { DEFAULT_MONITOR_STATE } from './src/edumon/types.ts'
+    import { FALLBACK_ANA_ACTIONS } from './src/edumon/EdumonActionsPanel.tsx'
+    import { createEdumonRespiratoryRuntime, resolvedMonitorRespiratorySettings } from './src/edumon/respiratoryPhysiology.ts'
+    import { capnogramSourceValue } from './src/edumon/EdumonCapnographySurface.tsx'
+    import { activateAction, clearActionRuntime, getActionRuntimeLog, isActionToggleRunning, setActionIntensity,
+      deactivateAction, setActionRuntimeSimulationTime } from './src/edusim/actions/ActionRuntime.ts'
+    import { setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled } from './src/edumon/monitorDisplayActions.ts'
+    export const monitorTools = { candidateMonitor, FALLBACK_ANA_ACTIONS, activateAction, clearActionRuntime,
+      isActionToggleRunning, setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled, getActionRuntimeLog }
+    export const heartRatePanel = (heartRate, target) => renderToStaticMarkup(createElement(EdumonWorkspacePanel, {
+      patientState: { ...DEFAULT_MONITOR_STATE, heartRate }, heartRateTarget: { value: target, set() {} },
+      onPatientStateChange() {}, transitionSeconds: 30, onTransitionSecondsChange() {},
+      teachingHost: edumonAnaTeachingHost, meanPressure: 80,
+    }))
+    export const bronchospasm = (patientState, duration, level, stop) => {
+      const action = FALLBACK_ANA_ACTIONS.find(d => d.id === 'bronchospasm')
+      if (level != null) {
+        if (isActionToggleRunning(action.id)) setActionIntensity(action.id, level)
+        else activateAction(action, 0, level)
+      }
+      setActionRuntimeSimulationTime(duration)
+      if (stop) deactivateAction(action.id)
+      const runtime = createEdumonRespiratoryRuntime(patientState, duration)
+      const respiratory = resolvedMonitorRespiratorySettings(patientState)
+      const trace = capnogramSourceValue(true, 0.6,
+        { ...respiratory, expiratoryResistanceCmH2OLs: runtime.expiratoryResistanceCmH2OLs }, 40)
+      const panel = render(patientState, true)
+      return { trace, pressure: Number(panel.split('Peak Press</span><strong>')[1].split('</strong>')[0]) }
+    }
     export const workspace = () => renderToStaticMarkup(createElement(EdumonApp))
-    export const render = patientState => renderToStaticMarkup(createElement(EdumonVentilatorControl, {
-      patientState, onPatientStateChange() {}, onVentilatorInput() {},
+    export const render = (patientState, linkedSimulation = false) => renderToStaticMarkup(createElement(EdumonVentilatorControl, {
+      linkedSimulation, patientState, onPatientStateChange() {}, onVentilatorInput() {},
     }))
   ` },
   format: 'esm', bundle: true, write: false, platform: 'node', define: { 'import.meta.env': '{}' }, jsx: 'automatic', loader: { '.css': 'empty', '.webp': 'dataurl', '.png': 'dataurl' },
   banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)})` },
 })
 globalThis.window = { location, history, sessionStorage, localStorage: { getItem: () => null, setItem() {} } }
-const { render, workspace } = await import('data:text/javascript;base64,' + Buffer.from(controls.outputFiles[0].contents).toString('base64'))
+const { render, workspace, heartRatePanel, bronchospasm, monitorTools } = await import('data:text/javascript;base64,' + Buffer.from(controls.outputFiles[0].contents).toString('base64'))
 location.search = ''
 const standalone = workspace()
 browser.openMonitor(opened)
@@ -405,6 +437,12 @@ for (const screen of [standalone, instructor, candidate]) {
 }
 assert.match(instructor, /Lobby/)
 assert.match(candidate, /Lobby/)
+// The instructor target stays fixed even as the measured value moves.
+for (const hr of [80, 65, 50]) {
+  const panel = heartRatePanel(hr, 50)
+  assert.match(panel, /Heart rate <b>50<\/b>.*?min="30" max="220" step="1" value="50"/)
+}
+assert.match(heartRatePanel(65, 90), /Heart rate <b>90<\/b>.*?min="30" max="220" step="1" value="90"/)
 delete globalThis.window
 const patient = { respiratory: { fio2: 0.45, peepCmH2O: 8 } }
 const buttons = render(patient)
@@ -418,6 +456,53 @@ for (const [mode, labels] of [['VC-AC', ['RR', 'VT', 'I:E', 'Flow', 'Plateau']],
   for (const label of labels) assert.ok(panel.includes('>' + label + '<'), mode + ' missing ' + label)
 }
 console.log('Anaesth instructor and standalone tabs, candidate Actions-only workspace and shared controls passed.')
+
+const { candidateMonitor, FALLBACK_ANA_ACTIONS: defs, activateAction, clearActionRuntime, isActionToggleRunning,
+  setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled, getActionRuntimeLog } = monitorTools
+const vc = { ...snapshot.patient, respiratory: { ventilatorMode: 'VC-AC', ventilatorSetTidalVolumeMl: 500,
+  ventilatorInspiratoryFlowLMin: 30, peepCmH2O: 5 } }
+const pc = { ...vc, respiratory: { ...vc.respiratory, ventilatorMode: 'PC-AC' } }
+const normal = bronchospasm(vc, 0)
+const pressureControl = bronchospasm(pc, 0).pressure
+const low = bronchospasm(vc, 10, 0.65)
+const high = bronchospasm(vc, 12, 1.35)
+assert.ok(normal.pressure < low.pressure && low.pressure < high.pressure)
+assert.ok(normal.trace > low.trace && low.trace > high.trace)
+assert.equal(bronchospasm(pc, 12).pressure, pressureControl)
+assert.equal(bronchospasm({ ...vc, respiratory: { ...vc.respiratory, ventilatorMode: 'VG-PC',
+  ventilatorVolumeGuaranteePressureLimitCmH2O: 20 } }, 12).pressure, 20)
+assert.equal(bronchospasm(vc, 12, null, true).pressure, high.pressure)
+const recovery = bronchospasm(vc, 32)
+assert.ok(normal.pressure < recovery.pressure && recovery.pressure < high.pressure)
+assert.deepEqual(bronchospasm(vc, 58), normal)
+clearActionRuntime()
+
+// A candidate refresh restores only its local displays and last BIS sample.
+const display = candidateMonitor(guest.room, 0)
+const stopDisplay = display.attach(defs)
+activateAction(defs.find(d => d.id === 'monitor-bis'))
+setInstructorMonitorDisplay('monitor-capnography', true)
+display.saveBis(43.6, 45)
+stopDisplay()
+clearActionRuntime()
+setInstructorMonitorDisplay('monitor-capnography', false)
+const beforeRefresh = getActionRuntimeLog()
+const refresh = candidateMonitor(guest.room, 0)
+assert.deepEqual(refresh.initialBis, { index: 43.6, displayed: 45 })
+const stopRefresh = refresh.attach(defs)
+assert.equal(isActionToggleRunning('monitor-bis'), true)
+assert.equal(isInstructorMonitorDisplayEnabled('monitor-capnography'), true)
+assert.deepEqual(getActionRuntimeLog(), beforeRefresh)
+assert.equal(candidateMonitor(guest.room, 1).initialBis, undefined)
+assert.equal(candidateMonitor(key(), 0).initialBis, undefined)
+setInstructorMonitorDisplay('monitor-capnography', false)
+activateAction(defs.find(d => d.id === 'monitor-bis'))
+stopRefresh()
+const hidden = candidateMonitor(guest.room, 0).attach(defs)
+assert.equal(isActionToggleRunning('monitor-bis'), false)
+assert.equal(isInstructorMonitorDisplayEnabled('monitor-capnography'), false)
+hidden()
+console.log('V3 HR targets, airway obstruction feedback and candidate display recovery checks passed.')
 
 // Exercise the actual connection loops against the room, including a lost
 // acknowledgement, an interrupted link and a late candidate reconnect.

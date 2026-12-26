@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type AnaesthSnapshot, type SimulationSetting, validSnapshot, validSetting, settingValue, withFiSevo } from './anaesthSnapshot.mjs'
 import type { MonitorPatientState } from '../edumon/types'
 import { applyVentilatorRequest } from '../edumon/EdumonVentilatorControl'
@@ -10,7 +10,11 @@ import { listEdusimActions } from '../edumon/actionLibrary'
 import type { EdusimActionDefinition } from '../edumon/actionLibrary'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
+import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
+
 export type SimulationActions = {
+  generation?: number
+  candidateMonitor?: CandidateMonitor
   role: SimulationLink['role']
   actions?: AnaesthActions
   send: (command: ClinicalCommand) => void
@@ -21,7 +25,7 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
   return change.setting === 'fiSevo' ? withFiSevo(patient, change.value) : applyVentilatorRequest(patient, change)
 }
 
-type Status = { pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
+type Status = { generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
 type Update = { sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
@@ -41,7 +45,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     if (!link) return
     const connection = connectAnaesth(link, () => current.current, next => {
       setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
-        previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
+        previous.generation === next.generation && previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
     const releaseDepth = bindSimulationDepthOverride(() => {
@@ -90,8 +94,15 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     else setActionMessage('')
     return Boolean(ok)
   }, [link])
+  const localMonitor = useMemo(() => link?.role === 'candidate' && status.generation !== undefined
+    ? candidateMonitor(link.room, status.generation) : undefined, [link, status.generation])
+  useEffect(() => {
+    if (localMonitor && actions) return localMonitor.attach(actions.definitions)
+  }, [localMonitor, actions])
   if (!link) return null
-  const simulation: SimulationActions = { role: link.role, actions, send, reset }
+  const simulation: SimulationActions = {
+    role: link.role, actions, send, reset, generation: status.generation, candidateMonitor: localMonitor,
+  }
   return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, simulation }
 }
 
@@ -123,7 +134,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   const update = (message: string, ready = false, ended = false) => {
     const latest = queued.get('fiSevo') ?? proposal?.change
     const pendingFiSevo = latest?.setting === 'fiSevo' ? latest.value : undefined
-    onStatus({ message, ready, ended, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence })
+    onStatus({ message, ready, ended, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence })
   }
   const stop = () => {
     running = false
