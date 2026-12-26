@@ -40,6 +40,7 @@ export type ActionRuntimeLogType = 'activate' | 'deactivate' | 'intensity' | 'su
 
 export interface ActionRuntimeLogEntry {
   sequence: number
+  interventionId?: string
   simulationTime: number
   type: ActionRuntimeLogType
   actionId?: string
@@ -73,6 +74,7 @@ const releaseBehaviour = (active: ActiveEffect) => active.effect.releaseBehaviou
 const effectPriority = (effect: EdusimActionEffect) => Number.isFinite(effect.priority) ? Number(effect.priority) : DEFAULT_EDUSIM_ACTION_PRIORITY
 
 function notifyActionRuntime(): void {
+  if (intervention?.recovering) return
   for (const listener of runtimeListeners) listener()
 }
 
@@ -81,7 +83,11 @@ export function subscribeToActionRuntime(listener: () => void): () => void {
   return () => runtimeListeners.delete(listener)
 }
 
+let intervention: { id: string; recovering: boolean } | undefined
+
 function appendActionLog(entry: Omit<ActionRuntimeLogEntry, 'sequence'>): void {
+  if (intervention?.recovering) return
+  if (intervention) entry.interventionId = intervention.id
   actionLog = [...actionLog, { ...entry, sequence: ++logSequence }].slice(-MAX_ACTION_LOG_ENTRIES)
 
   if (!entry.actionKind || !entry.actionId || !['activate', 'deactivate', 'intensity'].includes(entry.type)) return
@@ -100,6 +106,7 @@ function appendActionLog(entry: Omit<ActionRuntimeLogEntry, 'sequence'>): void {
     simulationTimeSeconds: entry.simulationTime,
     details: {
       actionId: entry.actionId,
+      ...(entry.interventionId ? { interventionId: entry.interventionId } : {}),
       mode: entry.mode ?? null,
       intensity: entry.intensity ?? null,
       effectIds: entry.effectIds ?? [],
@@ -342,6 +349,36 @@ export function getActionRuntimeSnapshot(atSimulationTime = simulationTime): Act
     activeEffects: getActiveEffects(atSimulationTime),
     activeToggleActions: getActiveToggleActions(),
   }
+}
+
+// V3 recovery imports the already-active instances. It never calls activateAction
+// for a checkpoint, emits a session event, or groups simultaneous administrations.
+export function exportActionRuntimeState() {
+  return { ...getActionRuntimeSnapshot(), counter: sequence }
+}
+
+export function importActionRuntimeState(state: ActionRuntimeSnapshot & { counter: number }): void {
+  simulationTime = state.simulationTime
+  sequence = state.counter
+  activeEffects = state.activeEffects.map(active => ({ ...active, effect: { ...active.effect } }))
+  activeToggleActions = state.activeToggleActions.map(toggle => ({ ...toggle, effectIds: [...toggle.effectIds] }))
+  notifyActionRuntime()
+}
+
+// A committed suffix can be newer than the last stored checkpoint. Apply it
+// without emitting historical events on a fresh page. The normal live path
+// still uses the original action methods and produces exactly one log entry.
+export function applyAcceptedAction(id: string, at: number, recovering: boolean, apply: () => void): void {
+  const localTime = simulationTime
+  intervention = { id, recovering }
+  try {
+    setActionRuntimeSimulationTime(at)
+    apply()
+    setActionRuntimeSimulationTime(Math.max(at, localTime))
+  } finally {
+    intervention = undefined
+  }
+  if (recovering) notifyActionRuntime()
 }
 
 export function getActionRuntimeDiagnostics(atSimulationTime = simulationTime): Record<string, unknown> {

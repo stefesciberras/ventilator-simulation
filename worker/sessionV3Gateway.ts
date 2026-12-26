@@ -29,7 +29,7 @@ async function readBody(request: Request, action: string) {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > (action === 'publish' ? 4096 : 2048)) {
+    if (size > (action === 'publish' ? 54000 : 2048)) {
       await reader.cancel()
       return null
     }
@@ -72,6 +72,9 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'JSON required')
   const input = await readBody(request, action).catch(() => null)
   if (!input) return fail(400, 'Invalid request')
+  // Only an instructor checkpoint needs the larger body allowance.
+  if (action === 'publish' && input.interventions?.v !== 2 &&
+      new TextEncoder().encode(JSON.stringify(input)).length > 4096) return fail(400, 'Invalid request')
   if (input.interventions !== undefined) {
     const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions']
       : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions'] : []

@@ -1,5 +1,6 @@
 // Optional, versioned exchange inside the existing V3 publish/follow transaction.
-// Only an inert probe is supported. Never accept clinical data or an actor from a client.
+// v1 remains probe-only. v2 carries catalogue references, never client-supplied
+// effects, arbitrary patches or a claimed role. The instructor decides each head.
 const version = 1
 const maxRecords = 512
 const maxPending = 32
@@ -9,15 +10,51 @@ const count = n => Number.isSafeInteger(n) && n >= 0
 const fields = (obj, allowed) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
   Object.keys(obj).every(k => allowed.includes(k))
 
+const time = value => Number.isFinite(value) && value >= 0
+const level = value => [0.65, 1, 1.35].includes(value)
+const targets = ['haemodynamics.heartRate', 'haemodynamics.meanArterialPressure', 'respiration.drive', 'anaesthesia.hypnoticEffect']
+
+function validClinical(command, instructor) {
+  if (!command || !id(command.id) || command.kind !== 'clinical' || !count(command.base)) return false
+  const keys = ['kind', 'id', 'base', 'op']
+  if (command.op === 'override') return instructor && fields(command, [...keys, 'target']) && targets.includes(command.target)
+  if (typeof command.action !== 'string' || !command.action.length || command.action.length > 160) return false
+  if (command.op === 'grant') return instructor && fields(command, [...keys, 'action', 'allowed']) && typeof command.allowed === 'boolean'
+  if (!fields(command, [...keys, 'action', 'intensity', 'instance', 'version']) || !level(command.intensity)) return false
+  if (['start', 'pulse', 'select'].includes(command.op)) return command.instance === null && command.version === 0
+  return ['stop', 'level'].includes(command.op) && id(command.instance) && count(command.version) && command.version > 0
+}
+
+function validCheckpoint(state, after) {
+  if (!fields(state, ['position', 'at', 'effects', 'toggles', 'counter', 'selections', 'grants']) ||
+      state.position !== after || !time(state.at) || !count(state.counter)) return false
+  const rows = (items, size, check) => Array.isArray(items) && items.length <= 2048 &&
+    items.every(row => Array.isArray(row) && row.length === size && count(row[0]) && check(row))
+  return rows(state.effects, 6, ([, effect, serial, intensity, start, stop]) =>
+    count(effect) && count(serial) && serial > 0 && serial <= state.counter && level(intensity) &&
+    time(start) && start <= state.at && (stop === null || (time(stop) && stop >= start && stop <= state.at))) &&
+    rows(state.toggles, 5, ([, intensity, start, instance, revision]) =>
+      level(intensity) && time(start) && start <= state.at && id(instance) && count(revision) && revision > 0) &&
+    rows(state.selections, 2, ([, intensity]) => level(intensity)) &&
+    Array.isArray(state.grants) && state.grants.length <= 2048 && state.grants.every(count) &&
+    new TextEncoder().encode(JSON.stringify(state)).length <= 48000
+}
+
 export function validExchange(input, instructor) {
-  if (!fields(input, ['v', 'scope', 'after', 'submit', 'decide', 'reset', 'watch']) || input.v !== version ||
-      !count(input.after)) return false
+  const clinical = input?.v === 2
+  const keys = ['v', 'scope', 'after', 'submit', 'decide', 'reset', 'watch']
+  if (!fields(input, clinical ? [...keys, 'catalogue', 'checkpoint'] : keys) ||
+      (!clinical && input.v !== version) || !count(input.after)) return false
+  if (clinical && (typeof input.catalogue !== 'string' || !/^[a-f0-9]{64}$/.test(input.catalogue))) return false
   const { scope, submit, decide, reset } = input
-  if (scope === undefined) return input.after === 0 && !submit && !decide && !reset && Object.keys(input).length === 2
+  if (scope === undefined) return input.after === 0 && Object.keys(input).length === (clinical ? 3 : 2)
+  if (clinical && (input.checkpoint !== undefined && (!instructor || !validCheckpoint(input.checkpoint, input.after)) ||
+      (decide?.accept && !input.checkpoint))) return false
   if (!fields(scope, ['session', 'epoch', 'generation', 'device']) || !id(scope.session) ||
       !count(scope.epoch) || !count(scope.generation) || !id(scope.device)) return false
-  if (submit !== undefined && (!fields(submit, ['id', 'kind', 'value', 'base']) ||
-      !id(submit.id) || submit.kind !== 'probe' || !count(submit.value) || submit.value > 255 || !count(submit.base))) return false
+  if (submit !== undefined && (clinical ? !validClinical(submit, instructor) :
+      (!fields(submit, ['id', 'kind', 'value', 'base']) || !id(submit.id) || submit.kind !== 'probe' ||
+        !count(submit.value) || submit.value > 255 || !count(submit.base)))) return false
   if (decide !== undefined && (!instructor || !fields(decide, ['id', 'accept', 'at']) ||
       !id(decide.id) || typeof decide.accept !== 'boolean' || !Number.isFinite(decide.at) || decide.at < 0)) return false
   if (input.watch !== undefined && !id(input.watch)) return false
@@ -61,7 +98,9 @@ function decideHead(log, decision, settingsRevision) {
   if (entry.rejection) return receipt(entry)
   if (entry.sequence) return decision.accept && decision.at === entry.at ? receipt(entry) : { error: 'decision-conflict' }
   if (entry !== pending(log)[0]) return { error: 'out-of-order' }
-  if (entry.base !== settingsRevision) entry.rejection = 'stale-settings'
+  // Clinical gestures have their own instance/version checks. A concurrent
+  // ventilator edit must not consume or invalidate a real button press.
+  if (entry.kind === 'probe' && entry.base !== settingsRevision) entry.rejection = 'stale-settings'
   else if (!decision.accept) entry.rejection = 'declined'
   else {
     entry.sequence = ++log.head
@@ -70,18 +109,19 @@ function decideHead(log, decision, settingsRevision) {
   return receipt(entry)
 }
 
-function submitProbe(log, scope, actor, command, revision) {
+function submitCommand(log, scope, actor, command, revision) {
   const prior = log.records.find(e => e.id === command.id)
   if (prior) {
     if (prior.device !== scope.device || prior.epoch !== scope.epoch || prior.generation !== scope.generation ||
-        prior.base !== command.base || prior.value !== command.value) return { error: 'id-conflict' }
+        prior.actor !== actor || prior.kind !== command.kind ||
+        Object.keys(command).some(key => prior[key] !== command[key]) || prior.op !== command.op) return { error: 'id-conflict' }
     return receipt(prior)
   }
   if (log.resets.includes(command.id)) return { error: 'id-conflict' }
   if (log.records.length + log.resets.length >= maxRecords) return { error: 'journal-full' }
   if (pending(log).length >= maxPending) return { error: 'queue-full' }
   const record = { ...command, actor, device: scope.device, epoch: scope.epoch, generation: scope.generation }
-  if (command.base !== revision) record.rejection = 'stale-settings'
+  if (command.kind === 'probe' && command.base !== revision) record.rejection = 'stale-settings'
   log.records.push(record)
   return receipt(record)
 }
@@ -91,9 +131,17 @@ export function exchange(room, request, actor) {
   const host = actor === 'instructor'
   const peer = host ? room.controller : room.candidate
   const log = room.interventions ??= { session: crypto.randomUUID(), epoch: 1, generation: 0, head: 0, records: [], resets: [] }
+  const clinical = request.v === 2
+  if (clinical && host && !log.catalogue && log.records.length === 0 && log.resets.length === 0)
+    log.catalogue = request.catalogue
   const cursor = peer.interventions ??= { device: crypto.randomUUID(), acknowledged: 0, delivered: 0 }
   const scope = { session: log.session, epoch: log.epoch, generation: log.generation, device: cursor.device }
   const { submit, decide, reset, after } = request
+  if (clinical && !log.catalogue) return { v: request.v, scope, error: 'waiting-for-catalogue' }
+  if (clinical ? log.catalogue !== request.catalogue : Boolean(log.catalogue)) {
+    delete cursor.catalogue
+    return { v: request.v, scope, error: 'catalogue-mismatch' }
+  }
   const fresh = request.scope === undefined
   if (fresh) {
     cursor.acknowledged = cursor.delivered = 0
@@ -101,13 +149,32 @@ export function exchange(room, request, actor) {
     // A lost reset reply may be retried with exactly the original scope and ID.
     if (reset && log.lastReset?.id === reset && sameScope(log.lastReset.scope, request.scope) &&
         scope.device === request.scope.device && scope.epoch === request.scope.epoch) {
-      return { v: version, scope, reset, head: log.head, entries: [] }
+      return { v: request.v, scope, reset, head: log.head, entries: [], checkpoint: log.checkpoint, catalogue: log.catalogue }
     }
-    return { v: version, scope, error: 'stale-scope' }
+    return { v: request.v, scope, error: 'stale-scope' }
   }
-  if (after > cursor.delivered || after < cursor.acknowledged) return { v: version, scope, error: 'invalid-cursor' }
+  if (after > cursor.delivered || after < cursor.acknowledged) return { v: request.v, scope, error: 'invalid-cursor' }
   cursor.acknowledged = after
-  const reply = { v: version, scope }
+  const reply = { v: request.v, scope }
+  if (clinical) {
+    cursor.catalogue = log.catalogue
+    reply.catalogue = log.catalogue
+  }
+  if (clinical && request.checkpoint) {
+    const checkpoint = request.checkpoint
+    const retry = request.decide && log.records.some(e => e.id === request.decide.id && e.sequence === log.head &&
+      e.generation === log.generation && e.at === request.decide.at && request.decide.accept)
+    if (retry && after === log.head - 1) {
+      // The write won but the response was lost. Keep the durable checkpoint.
+    } else if (after !== log.head || checkpoint.at < (log.checkpoint?.at ?? 0) ||
+        checkpoint.at < (log.lastAt ?? 0)) return { ...reply, error: 'stale-checkpoint' }
+    else log.checkpoint = checkpoint
+  }
+  if (clinical && fresh) {
+    if (log.head && !log.checkpoint) return { ...reply, error: 'missing-checkpoint' }
+    reply.checkpoint = log.checkpoint
+    cursor.acknowledged = cursor.delivered = log.checkpoint?.position ?? 0
+  }
   if (reset) {
     if (log.resets.includes(reset) || log.records.some(e => e.id === reset)) return { ...reply, error: 'id-conflict' }
     if (log.records.length + log.resets.length >= maxRecords) return { ...reply, error: 'journal-full' }
@@ -116,6 +183,8 @@ export function exchange(room, request, actor) {
     log.lastReset = { id: reset, scope: { ...scope } }
     scope.generation = ++log.generation
     log.head = 0
+    delete log.lastAt
+    if (log.checkpoint) log.checkpoint = { ...log.checkpoint, position: 0, counter: 0, effects: [], toggles: [], selections: [] }
     for (const participant of [room.controller, room.candidate]) {
       if (participant?.interventions) {
         participant.interventions.acknowledged = participant.interventions.delivered = 0
@@ -123,8 +192,27 @@ export function exchange(room, request, actor) {
     }
     reply.reset = reset
   } else {
-    if (decide) reply.decision = decideHead(log, decide, room.sequence)
-    if (submit) reply.submission = submitProbe(log, scope, actor, submit, room.sequence)
+    if (decide) {
+      const other = room.candidate
+      const incompatible = clinical && other?.monitorUntil > Date.now() && other.interventions?.catalogue !== log.catalogue
+      const proposal = pending(log)[0]
+      if (clinical && decide.accept && decide.at !== request.checkpoint.at)
+        reply.decision = { error: 'stale-decision' }
+      else if (incompatible && proposal?.id === decide.id) {
+        proposal.rejection = 'candidate-library-not-verified'
+        reply.decision = receipt(proposal)
+      } else {
+        reply.decision = decideHead(log, decide, room.sequence)
+        if (clinical && reply.decision.sequence === log.head) log.lastAt = decide.at
+      }
+    }
+    if (submit) {
+      // Keep the durable value below its storage bound without evicting retry IDs.
+      const bytes = clinical ? new TextEncoder().encode(JSON.stringify(log.records)).length : 0
+      if (clinical && bytes > 68000 && !log.records.some(e => e.id === submit.id))
+        reply.submission = { error: 'journal-full' }
+      else reply.submission = submitCommand(log, scope, actor, submit, room.sequence)
+    }
   }
   if (request.watch) {
     const watched = log.records.find(e => e.id === request.watch && e.device === scope.device)

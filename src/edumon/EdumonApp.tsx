@@ -1,5 +1,6 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
 import type { CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
+import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useMemo, useRef, useState } from 'react'
@@ -411,7 +412,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       patientTransitionRef.current = null
       effectivePatientRef.current = next.patient
     }
-  }, () => setSimulationPaused(true))
+  }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, setElapsed)
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
   const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
@@ -824,6 +825,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         simulationSpeed={v2PreviewEnabled ? v2RespiratoryState.clockSpeed as EdumonSimulationSpeed : simulationSpeed}
         elapsedSeconds={v2PreviewEnabled ? v2RespiratoryState.simulationTime ?? 0 : elapsed}
         onPausedChange={setSimulationPaused}
+        beforeReset={connection?.simulation.reset}
         onSpeedChange={setSimulationSpeed}
         simulationControlsLocked={candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
@@ -917,6 +919,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               onTransitionSecondsChange={setPatientTransitionSeconds}
               teachingHost={teachingHost}
               actionsOnly={following}
+              simulation={connection?.simulation}
               teachingRole={teachingSession.role}
               teachingSessionId={teachingSession.session?.id ?? null}
               candidateCount={candidateCount}

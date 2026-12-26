@@ -36,6 +36,7 @@ interface SimulationTopBarProps {
   simulationSpeed: SharedSimulationSpeed
   elapsedSeconds: number
   onPausedChange: (paused: boolean) => void
+  beforeReset?: () => Promise<boolean>
   onSpeedChange: (speed: SharedSimulationSpeed) => void
   speedOptions?: readonly SharedSimulationSpeed[]
   controlsControlledByInstructor?: boolean
@@ -81,6 +82,7 @@ export function SimulationTopBar({
   simulationSpeed,
   elapsedSeconds,
   onPausedChange,
+  beforeReset,
   onSpeedChange,
   speedOptions = DEFAULT_SPEED_OPTIONS,
   controlsControlledByInstructor = false,
@@ -162,6 +164,7 @@ export function SimulationTopBar({
       // Restart is deliberately a clean clinical run inside the same live session: stop the
       // old runtime, clear ActionEffects/transient state, restore product defaults, then apply
       // Stage 1 again. Session identity, key and participants are left untouched.
+      if (beforeReset && !await beforeReset()) return
       await resetSimulation(publicBrandKicker)
       onPausedChange(false)
       onSpeedChange(1)
@@ -194,6 +197,7 @@ export function SimulationTopBar({
     if (resetting || restarting) return
     setResetting(true)
     try {
+      if (beforeReset && !await beforeReset()) return
       await resetSimulation(publicBrandKicker)
       // Pause/speed are shared top-bar controls across all products. Restore their neutral
       // values here so product reset handlers only need to own clinical/device state.
@@ -229,6 +233,7 @@ export function SimulationTopBar({
         setRecoveryError('Unable to end the previous session. It has not been replaced.')
         return
       }
+      if (beforeReset && !await beforeReset()) return
       await resetSimulation(publicBrandKicker)
       onPausedChange(false)
       onSpeedChange(1)
