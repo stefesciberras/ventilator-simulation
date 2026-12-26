@@ -17,6 +17,7 @@ import {
 export interface EdumonRespiratoryRuntime {
   state: RespiratoryPhysiologyState
   output: RespiratoryPhysiologyOutput
+  expiratoryResistanceCmH2OLs: number
   simulationTime: number
 }
 
@@ -79,9 +80,10 @@ export function createEdumonRespiratoryRuntime(
 ): EdumonRespiratoryRuntime {
   setActionRuntimeSimulationTime(simulationTime)
   const initialState = createRespiratoryPhysiologyState({ spo2Percent: patientState.spo2 })
-  const { state, output } = stepRespiratoryPhysiology(initialState, monitorRespiratoryInput(patientState, simulationTime), 0)
+  const input = monitorRespiratoryInput(patientState, simulationTime)
+  const { state, output } = stepRespiratoryPhysiology(initialState, input, 0)
   latestRespiratoryOutput = output
-  return { state, output, simulationTime }
+  return { state, output, expiratoryResistanceCmH2OLs: input.expiratoryResistanceCmH2OLs, simulationTime }
 }
 
 export function stepEdumonRespiratoryRuntime(
@@ -92,11 +94,13 @@ export function stepEdumonRespiratoryRuntime(
   if (simulationTime < runtime.simulationTime) return createEdumonRespiratoryRuntime(patientState, simulationTime)
   setActionRuntimeSimulationTime(simulationTime)
   const deltaTime = Math.max(0, simulationTime - runtime.simulationTime)
-  const next = stepRespiratoryPhysiology(runtime.state, monitorRespiratoryInput(patientState, simulationTime), deltaTime)
+  const input = monitorRespiratoryInput(patientState, simulationTime)
+  const next = stepRespiratoryPhysiology(runtime.state, input, deltaTime)
   latestRespiratoryOutput = next.output
   return {
     state: next.state,
     output: next.output,
+    expiratoryResistanceCmH2OLs: input.expiratoryResistanceCmH2OLs,
     simulationTime,
   }
 }

@@ -8,6 +8,7 @@ import { applyAnaestheticDepthEffects, depthFromMac, resolvedAnaestheticPhysiolo
 import { advanceEndTidalSevo, estimatedAlveolarVentilationLMin, SEVO_MAC_PERCENT } from './sharedVolatilePhysiology.mjs'
 import { currentNeuromuscularBlock, currentTofMinimumCount } from './actionPhysiology'
 import { tofReadingFromBlock } from './sharedAnaestheticMeasurements.mjs'
+import type { SimulationActions } from '../session-management/useAnaesthConnection'
 import { EdumonBisTrend } from './EdumonBisTrend'
 import {
   DEFAULT_MONITOR_ANAESTHETIC_GAS_SETTINGS,
@@ -27,6 +28,7 @@ export interface SimulationFiSevo {
 }
 
 interface EdumonAnaGasControlProps {
+  simulation?: SimulationActions
   simulationFiSevo?: SimulationFiSevo
   patientState: MonitorPatientState
   onPatientStateChange: (state: MonitorPatientState) => void
@@ -66,7 +68,7 @@ function resolvedAnaestheticGases(state: MonitorPatientState): MonitorAnaestheti
 }
 
 
-export function EdumonAnaGasControl({ simulationFiSevo, patientState, onPatientStateChange, sideControlsLocked = false, v2VolatileState, v2MonitorState, onV2TofMeasure }: EdumonAnaGasControlProps) {
+export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState, onPatientStateChange, sideControlsLocked = false, v2VolatileState, v2MonitorState, onV2TofMeasure }: EdumonAnaGasControlProps) {
   const patientRef = useRef(patientState)
   const settleTimerRef = useRef<number | null>(null)
   const sevoLogTimerRef = useRef<number | null>(null)
@@ -93,6 +95,7 @@ export function EdumonAnaGasControl({ simulationFiSevo, patientState, onPatientS
   const fio2Percent = Math.round(respiratory.fio2 * 100)
   const fiSevo = clamp(simulationFiSevo?.pending ?? simulationFiSevo?.value ?? anaesthetic.fiSevoPercent, 0, 8)
   const externalV2Gas = v2VolatileState !== undefined
+  const following = simulation?.role === 'candidate'
   const displayedEtSevo = externalV2Gas ? v2VolatileState.etSevoPercent : etSevo
   const displayedMac = displayedEtSevo == null ? null : displayedEtSevo / SEVO_MAC_PERCENT
   const tofValue = v2MonitorState !== undefined ? v2MonitorState.tofReading : tofReading
@@ -164,7 +167,9 @@ export function EdumonAnaGasControl({ simulationFiSevo, patientState, onPatientS
         const nextDepth = depthFromMac(nextEtSevo / SEVO_MAC_PERCENT, physiology.anaestheticSensitivity)
         if (lastAutoDepthRef.current !== nextDepth) {
           lastAutoDepthRef.current = nextDepth
-          if (physiology.depthOfAnaesthesia !== nextDepth) {
+          // On refresh, local EtSevo starts at zero. It must not replace the
+          // instructor's restored depth with "awake" and reset BIS to 100.
+          if (!following && physiology.depthOfAnaesthesia !== nextDepth) {
             const nextState = applyAnaestheticDepthEffects(current, nextDepth, physiology.anaestheticResponse)
             markSessionLogModelState(nextState)
             patientRef.current = nextState
@@ -176,7 +181,7 @@ export function EdumonAnaGasControl({ simulationFiSevo, patientState, onPatientS
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [onPatientStateChange, externalV2Gas])
+  }, [onPatientStateChange, externalV2Gas, following])
 
   useEffect(() => () => {
     if (settleTimerRef.current != null) window.clearTimeout(settleTimerRef.current)
@@ -295,5 +300,6 @@ export function EdumonAnaGasControl({ simulationFiSevo, patientState, onPatientS
     </>, physioHost,
   ) : null
 
-  return <><EdumonBisTrend key={bisResetEpoch} patientState={patientState} v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />{footer}{overlay}{sideControl}</>
+  return <><EdumonBisTrend key={bisResetEpoch + ':' + (simulation?.role === 'candidate' ? simulation.generation : 'local')}
+    candidateMonitor={simulation?.role === 'candidate' ? simulation.candidateMonitor ?? null : undefined} patientState={patientState} v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />{footer}{overlay}{sideControl}</>
 }

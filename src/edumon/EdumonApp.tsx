@@ -174,7 +174,8 @@ function ValuePanel({ label, value, unit, detail, className }: { label: string; 
 /** The monitor footer is still mounted as display state in Instructor View.
  * Do not mount two live ventilator controllers against one patient runtime.
  */
-function EdumonMonitorVentilatorStrip({ patientState, onPatientStateChange, onVentilatorInput, v2RespiratoryState, onV2VentilatorChange }: {
+function EdumonMonitorVentilatorStrip({ linkedSimulation, patientState, onPatientStateChange, onVentilatorInput, v2RespiratoryState, onV2VentilatorChange }: {
+  linkedSimulation: boolean
   patientState: MonitorPatientState
   onPatientStateChange: (state: MonitorPatientState) => void
   onVentilatorInput?: (change: CandidateSetting) => void
@@ -183,7 +184,7 @@ function EdumonMonitorVentilatorStrip({ patientState, onPatientStateChange, onVe
 }) {
   const view = useSimulationWorkspaceView()
   if (view !== 'monitor') return null
-  return <EdumonVentilatorControl patientState={patientState} onPatientStateChange={onPatientStateChange}
+  return <EdumonVentilatorControl linkedSimulation={linkedSimulation} patientState={patientState} onPatientStateChange={onPatientStateChange}
     onVentilatorInput={onVentilatorInput} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
 }
 
@@ -371,7 +372,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     const transition = patientTransitionRef.current
     if (!transition) { effectivePatientRef.current = { ...patientState }; return patientState }
     const progress = (elapsed - transition.start) / Math.max(transition.duration, 0.001)
-    const next = interpolateMonitorPatientState(transition.from, transition.to, progress)
+    const ramp = interpolateMonitorPatientState(transition.from, transition.to, progress)
+    // The ramp contains six vital signs only. Keep linked device settings and
+    // anaesthetic state available while HR and the other vitals are changing.
+    const next = link ? { ...transition.to, ...ramp } : ramp
     effectivePatientRef.current = next
     if (progress >= 1) { effectivePatientRef.current = { ...transition.to }; patientTransitionRef.current = null; return transition.to }
     return next
@@ -910,7 +914,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             {module.auxiliaryMonitors.map((item) => (
               <button key={item.id} type="button" className="edumon-control-tile" onClick={() => setAuxiliaryMonitor(item.id)}><span>Extra monitor</span><strong>{item.shortLabel}</strong><small>{item.description}</small></button>
             ))}
-            <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
+            <EdumonMonitorVentilatorStrip linkedSimulation={Boolean(link)} patientState={effectivePatientState} onPatientStateChange={setPatientState}
               onVentilatorInput={following ? connection?.requestSetting : undefined}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
               onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} />
@@ -922,6 +926,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
           <Profiler id="anaesth-v2-controls" onRender={onV2Profile}>
             <EdumonWorkspacePanel
               patientState={effectivePatientState}
+              heartRateTarget={link?.role === 'instructor' ? {
+                value: patientState.heartRate,
+                set: heartRate => setPatientState(previous => ({ ...previous, heartRate })),
+              } : undefined}
               onPatientStateChange={setPatientState}
               transitionSeconds={patientTransitionSeconds}
               onTransitionSecondsChange={setPatientTransitionSeconds}

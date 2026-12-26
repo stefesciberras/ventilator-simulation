@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import type { SimulationActions } from '../session-management/useAnaesthConnection'
+import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
 import { RollingSignalHistory } from '../core/RollingSignalHistory'
@@ -35,7 +37,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value))
 }
 
-function capnogramSourceValue(
+export function capnogramSourceValue(
   expiratory: boolean,
   elapsedExpiration: number,
   respiratory: MonitorRespiratorySettings,
@@ -189,12 +191,15 @@ function CapnographyCanvas({ samples, etCo2 }: { samples: CapnographySample[]; e
   )
 }
 
-export function EdumonCapnographySurface({ patientState, v2RespiratoryState }: {
+export function EdumonCapnographySurface({ simulation, patientState, v2RespiratoryState }: {
+  simulation?: SimulationActions
   patientState: MonitorPatientState; v2RespiratoryState?: SessionV2RespiratoryRuntime
 }) {
   const patientRef = useRef(patientState)
+  const linked = Boolean(simulation)
+  const generation = simulation?.generation
   const runtimeRef = useRef<EdumonRespiratoryRuntime | null>(null)
-  if (v2RespiratoryState === undefined && runtimeRef.current == null) runtimeRef.current = createEdumonRespiratoryRuntime(patientState, 0)
+  if (!linked && v2RespiratoryState === undefined && runtimeRef.current == null) runtimeRef.current = createEdumonRespiratoryRuntime(patientState, 0)
   const capnogramRef = useRef<CapnogramRuntime>({ breathPhase: 0, elapsedExpiration: 0, airwayCo2: 0, expiratory: false })
   const historyRef = useRef(new RollingSignalHistory<CapnographySample>(TRACE_WINDOW_SECONDS))
   const simulationTimeRef = useRef(0)
@@ -244,6 +249,17 @@ export function EdumonCapnographySurface({ patientState, v2RespiratoryState }: {
     // In v2, render only from canonical respiratory snapshots. Never start
     // the local v1 gas-exchange runtime or a competing simulation clock.
     if (v2RespiratoryState !== undefined) return
+    if (linked) {
+      // A refreshed candidate must not rewind the restored action clock to zero.
+      if (generation === undefined) return
+      const time = getActionRuntimeSimulationTime()
+      runtimeRef.current = createEdumonRespiratoryRuntime(patientRef.current, time)
+      simulationTimeRef.current = time
+      lastSampleTimeRef.current = time
+      historyRef.current = new RollingSignalHistory<CapnographySample>(TRACE_WINDOW_SECONDS)
+      capnogramRef.current = { breathPhase: 0, elapsedExpiration: 0, airwayCo2: 0, expiratory: false }
+      setSamples([])
+    }
     let frame = 0
     let previousWallTime = performance.now()
     let lastPublishWallTime = 0
@@ -267,6 +283,7 @@ export function EdumonCapnographySurface({ patientState, v2RespiratoryState }: {
         runtimeRef.current = stepEdumonRespiratoryRuntime(currentRuntime, patientRef.current, nextSampleTime)
         const output = runtimeRef.current.output
         const respiratory = resolvedMonitorRespiratorySettings(patientRef.current)
+        if (linked) respiratory.expiratoryResistanceCmH2OLs = runtimeRef.current.expiratoryResistanceCmH2OLs
         const co2 = advanceCapnogram(
           capnogramRef.current,
           SAMPLE_INTERVAL,
@@ -291,7 +308,7 @@ export function EdumonCapnographySurface({ patientState, v2RespiratoryState }: {
 
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [v2RespiratoryState !== undefined])
+  }, [v2RespiratoryState !== undefined, linked, generation])
 
   useEffect(() => {
     if (v2RespiratoryState === undefined) return

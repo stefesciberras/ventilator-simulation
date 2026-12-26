@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.16 — Anaesth Simulation: HR target, bronchospasm and candidate refresh (26 December 2026)
+
+- Keep the instructor HR dial on its target during a transition. Preserve nested patient settings and edit the target without copying interpolated values back into the room.
+- Use effective expiratory resistance for capnogram shape and the existing resistive pressure projection for the additional volume-mode peak pressure. Retain the normal baseline, pressure-controlled settings and VG limit. No changes to the intervention relay or core physiology.
+- Restore candidate monitoring choices and the most recent BIS sample in the same tab, room and reset generation. Start a new trend segment; do not replay actions or restore old waveforms. Keep local EtSevo startup from overwriting the instructor's depth.
+- Add V3 regression cases for the target display, obstruction response and local recovery.
+
 ## 1.3.1.15 — Anaesth Simulation FiSevo only (26 December 2026)
 
 - Share inspired sevoflurane (0–8% in 0.1% increments) through the existing instructor-approved settings relay. The candidate slider previews the last request; only the confirmed setpoint drives the local model. Rejoining restores the confirmed FiSevo.
