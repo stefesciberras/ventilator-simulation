@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## Release 1.3.1.13 — Anaesth Simulation, Step 2: transport only
+
+The [connection](src/session-management/useAnaesthConnection.ts) can carry an optional version-1 intervention exchange in its existing publish/follow cycle. The [channel](src/session-management/interventionChannel.ts) requires an explicit adapter. The live monitor supplies none. Only the regression harness opts in, using a numeric probe (integer 0–255). No drug, event, engine reset or waveform data is transmitted. Settings-only clients continue to omit the exchange.
+
+1. A handshake returns a non-secret room ID, instructor epoch, reset generation and participant device ID. The [room](worker/sessionV3Room.mjs) derives the actor from the verified writer or active claim, not a supplied role. The [exchange](worker/sessionV3Interventions.mjs) validates the version, scope and fields. Each gesture has a new UUID, retained on retry.
+2. Both roles can propose. Only the instructor can accept or decline the first pending proposal and supply the simulation timestamp. The room checks the settings revision at submission and decision. The durable room write precedes a successful reply. The ordered command sequence is independent of settings and does not coalesce repeated gestures.
+3. Each participant reports its last applied sequence. The room returns up to 16 accepted entries per exchange. The channel buffers gaps and applies a contiguous sequence once, including on the originating device. A fresh channel starts at zero and replays the current generation into a fresh adapter. This is not a clinical checkpoint.
+4. Candidate replacement or loss invalidates that candidate's pending work. Instructor reattachment or lease loss fences the old epoch and all pending proposals. Accepted records survive either change. An instructor-only test reset advances the generation and clears delivery cursors; previous records are not replayed. A retry of the same reset cannot advance the generation twice.
+5. The room retains up to 32 pending proposals and 512 total records and reset IDs until room expiry or end. Full queues reject new work rather than evicting retry receipts. No new polling loop, connection or preview deployment is required.
+
+Before any clinical integration, define how the runtime restores active effects, time and history without repeating a dose. Probe replay alone cannot provide this guarantee. See the [regression fixtures](scripts/session-v3-intervention-regression.mjs) and [matrix](SESSION_SYNCHRONISATION_MATRIX.md).
+
 ## Release 1.3.1.12 — Direct Anaesth Simulation invitations
 
 Open the Simulation link or scan the QR code to go directly to the candidate monitor. No name or confirmation is required. The same link can be opened repeatedly until the original two-hour expiry. The last successful join occupies the single candidate slot and disconnects the previous claim. Replacing the invitation or ending the session revokes the link and all associated claims.

@@ -4,6 +4,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFile } from 'node:fs/promises'
 import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
 import { validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
+import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
@@ -261,6 +262,7 @@ try {
   assert.notEqual(newRoom.session, session)
   await host('end', { session }, 410)
   await host('end', { session: newRoom.session })
+  await testInterventions(request, host, settings)
 } finally {
   await mf.dispose()
 }
@@ -269,7 +271,7 @@ try {
 let stored
 const storage = {
   get: async () => stored, put: async (_, value) => { stored = value },
-  delete: async () => { stored = null }, setAlarm: async () => {},
+  delete: async () => { stored = null }, setAlarm: async () => {}, deleteAlarm: async () => {},
 }
 const local = new SessionV3Room({ id: key(), storage, blockConcurrencyWhile: fn => fn() })
 const call = (action, body) => local.fetch(new Request(origin + '/' + action, { method: 'POST', body: JSON.stringify(body) }))
@@ -303,7 +305,8 @@ console.log('V3 instructor verification, single candidate, replacement, expiry a
 const client = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     export * from './src/session-management/simulationRoom.ts'
-    export * from './src/session-management/useAnaesthConnection.ts'` },
+    export * from './src/session-management/useAnaesthConnection.ts'
+    export * from './src/session-management/interventionChannel.ts'` },
   define: { setTimeout: 'globalThis.schedulePoll', clearTimeout: 'globalThis.cancelPoll' },
   bundle: true, write: false, format: 'esm', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' },
   plugins: [{
@@ -440,13 +443,13 @@ globalThis.fetch = async (url, opts) => {
   }
   return response
 }
-function monitor(link, settings) {
+function monitor(link, settings, adapter) {
   const screen = {
     settings, applications: 0,
     apply(next) { screen.settings = next; screen.applications++ },
     pause() { screen.settings = { ...screen.settings, paused: true } },
   }
-  Object.assign(screen, browser.connectAnaesth(link, () => screen, status => { screen.status = status }))
+  Object.assign(screen, browser.connectAnaesth(link, () => screen, status => { screen.status = status }, adapter))
   return screen
 }
 const ownerLink = { role: 'instructor', session: activeRoom.session, room: activeRoom.room }
@@ -550,6 +553,28 @@ async function requestVentilator(change) {
   assert.match(learner.status.message, /applied/)
   assert.equal(learner.status.requested, undefined)
 }
+// Exercise the mode-specific allowlist and boundaries without changing the engine.
+const modes = ['MANUAL', 'VC-AC', 'PC-AC', 'PSV', 'SIMV-VC', 'SIMV-PC', 'VG-PC']
+const mandatory = ['VC-AC', 'PC-AC', 'SIMV-VC', 'SIMV-PC', 'VG-PC']
+const volume = ['VC-AC', 'SIMV-VC']
+const support = ['PSV', 'SIMV-VC', 'SIMV-PC']
+for (const ventilatorMode of modes) {
+  const view = { patient: { respiratory: { ventilatorMode } } }
+  assert.ok(validSetting({ setting: 'mode', value: ventilatorMode }, view))
+  for (const [setting, min, max, step, allowed] of [
+    ['fio2', 21, 100, 1, modes], ['peep', 0, 20, 1, modes],
+    ['rate', 5, 40, 1, mandatory], ['tidalVolume', 250, 800, 10, [...volume, 'VG-PC']],
+    ['ieRatio', 0.5, 8, 0.1, mandatory], ['inspiratoryFlow', 10, 140, 1, volume],
+    ['plateauPercent', 0, 20, 1, volume], ['pressureControl', 5, 30, 1, ['PC-AC', 'SIMV-PC']],
+    ['volumeGuaranteePressureLimit', 20, 60, 1, ['VG-PC']], ['pressureSupport', 0, 25, 1, support],
+    ['terminationSensitivity', 5, 80, 5, support], ['simvSyncWindowPercent', 5, 75, 5, ['SIMV-VC', 'SIMV-PC']],
+  ]) {
+    for (const value of [min, max, min + step])
+      assert.equal(validSetting({ setting, value }, view), allowed.includes(ventilatorMode), setting + ' ' + ventilatorMode)
+    for (const value of [min - step, max + step, min + step / 2])
+      assert.equal(validSetting({ setting, value }, view), false, setting + ' ' + value)
+  }
+}
 await requestVentilator({ setting: 'mode', value: 'VC-AC' })
 for (const change of [
   { setting: 'tidalVolume', value: 551 }, { setting: 'rate', value: 41 },
@@ -594,3 +619,7 @@ assert.equal(learner.settings.paused, true)
 restored.disconnect()
 assert.equal(timers.size, 0)
 console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')
+
+await call('end', { session: activeRoom.session })
+await testInterventionClients({ browser, monitor, tick, call, snapshot, key, loseReply: action => { lose = action } })
+await testInterventionStorage(snapshot)

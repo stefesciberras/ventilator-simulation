@@ -72,6 +72,11 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'JSON required')
   const input = await readBody(request, action).catch(() => null)
   if (!input) return fail(400, 'Invalid request')
+  if (input.interventions !== undefined) {
+    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions']
+      : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions'] : []
+    if (Object.keys(input).some(key => !allowed.includes(key))) return fail(400, 'Invalid intervention request')
+  }
   let id: RoomId
   if (hostActions.has(action)) {
     const instructor = await verifiedInstructor(request).catch(() => undefined)
@@ -92,7 +97,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     const fields = {
       session: input.session, revision: input.revision, ticket: input.ticket,
       claim: input.claim, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
-      change: input.change, base: input.base,
+      change: input.change, base: input.base, interventions: input.interventions,
     }
     const response = await rooms.get(id).fetch(new Request('https://room.internal/' + action, {
       method: 'POST', body: JSON.stringify(fields),

@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 2 · 26 December 2026 · v1.3.1.13** — Transport implemented for inert test probes only. The Step 1 control inventory below is still the live baseline. No clinical control has changed its direction or availability.
+
 **Step 1 · 26 December 2026 · v1.3.1.12** · [Audited main](https://github.com/stefesciberras/ventilator-simulation/tree/5829b90067a0810bbee874a65cf0024393ece8d6) · [Architecture](SESSION_ARCHITECTURE_V3.md) · [Release history](LOPPJUSIM_CHANGELOG.md)
 
 This is a source audit, not a live two-device test. It covers the online Anaesth Simulation lobby, monitor, Controls panel, portals, shared hardware, contextual menus and conditional scenario controls. It does not audit the separate Studio/editor screens, MV, ICU, Classroom, Remote or the experimental V2 preview as if they were V3. The live Supabase catalogue and saved patient profiles were not read. Dynamic rows are covered by definition and handler, not by guessing the current database contents.
@@ -210,9 +212,16 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | [V2 catalogue](src/session-v2/adapters/anaesthLibrary.mjs) and [V2 adapter](src/session-v2/adapters/anaesth.mjs) | Validate a pinned, versioned catalogue and typed commands; use existing measurement, alarm and bronchospasm test cases | V2's narrower definition projection, pilot effects and limits. It omits long-press mode; its alarm silence clock and cap differ. Validate the complete current Anaesth definition instead. |
 | [V3 regression](scripts/session-v3-join-regression.mjs) | Real Worker/room requests, mocked transport, static route rendering and ventilator assertions | Do not interpret static markup, the settings test harness or a passing build as evidence of live drug synchronisation. |
 
-## 8. Proposed sequence — no implementation in this audit
+## 8. Implementation sequence
 
 ### Step 2 · v1.3.1.13 — transport only
+
+| Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
+|---|---|---|---|---|---|---|---|---|
+| Inert probe (no GUI) | [Channel](src/session-management/interventionChannel.ts) / [exchange](worker/sessionV3Interventions.mjs) | V3 room journal, per-device applied cursor | Propose, decide | Propose | Opt-in test adapter only | Both via instructor | Ordered command | Deduplicate by ID, replay current generation, fence unapproved work on replacement |
+| Probe reset (no GUI) | Channel / room | Room generation | Yes | Receive | Test barrier only | I→C | Lifecycle | Old generation cannot replay; no clinical reset wired |
+
+**Evidence:** [Worker and two-client fixtures](scripts/session-v3-intervention-regression.mjs) cover acceptance, rejection, same-time presses, lost replies, storage failure, restart, replacement, expiry, reset, bounded delivery and gap recovery. [V3 regression](scripts/session-v3-join-regression.mjs) also checks mode/setting boundaries and existing role layouts. These are automated tests, not live clinical validation. The original implementation plan follows.
 
 1. **Freeze the baseline.** Keep current settings traffic and add tests first for two links, lost responses, simultaneous edits, old claims, reattachment and expiry. Capture standalone and both linked routes with the same GUI assertions. No changes to the clinical component tree.
 2. **Define a small transport contract.** Keep the existing Cloudflare gateway and room. Use an additive, versioned intervention exchange behind a V3 Anaesth capability check, not a second connection or a change to the setting mailbox. Carry a unique ID per gesture, device identity bound to verified writer/claim, role derived by the room, session, writer generation, reset generation, action kind, validated payload, relevant base revision and instructor simulation timestamp. Keep secrets out of the accepted event and the logs. Reject wrong versions and unknown fields. Bound payload size and queue depth; current gateway limits are 2 KiB for non-publish and 4 KiB for publish.
