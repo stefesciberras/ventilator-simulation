@@ -363,11 +363,16 @@ browser.openMonitor(opened)
 const instructor = workspace()
 browser.openMonitor({ room: guest.room, claim: guest.claim })
 const candidate = workspace()
+for (const screen of [standalone, instructor]) {
+  assert.match(screen, />ACTIONS<.*>PATIENT<.*>PHYSIO<.*>TEACHING</)
+  assert.match(screen, /Awake.*Asleep.*Paediatric/)
+}
+assert.match(candidate, /role="tab" aria-selected="true"[^>]*>ACTIONS</)
+assert.equal(candidate.match(/role="tab"/g)?.length, 1)
+assert.doesNotMatch(candidate, /aria-label="Patient profiles"|>PATIENT<|>PHYSIO<|>TEACHING</)
 for (const screen of [standalone, instructor, candidate]) {
   assert.match(screen, />Display<.*>Controls</)
-  assert.match(screen, />ACTIONS<.*>PATIENT<.*>PHYSIO<.*>TEACHING</)
   assert.match(screen, /Drugs.*Events/)
-  assert.match(screen, /Awake.*Asleep.*Paediatric/)
   assert.equal(screen.match(/aria-label="Ventilation mode"/g)?.length, 1)
   assert.doesNotMatch(screen, /simulation-monitor-only|candidate-ventilator-panel|candidate-ventilator-strip/)
   for (const control of ['freeze-button', 'teaching-laser-console-button', 'metrics-alarm-limits', 'edumon-ventilator-mode']) {
@@ -390,7 +395,7 @@ for (const [mode, labels] of [['VC-AC', ['RR', 'VT', 'I:E', 'Flow', 'Plateau']],
   assert.equal(panel.match(/<button/g)?.length, labels.length + 2)
   for (const label of labels) assert.ok(panel.includes('>' + label + '<'), mode + ' missing ' + label)
 }
-console.log('Anaesth standalone, instructor and candidate workspace parity passed.')
+console.log('Anaesth instructor and standalone tabs, candidate Actions-only workspace and shared controls passed.')
 
 // Exercise the actual connection loops against the room, including a lost
 // acknowledgement, an interrupted link and a late candidate reconnect.

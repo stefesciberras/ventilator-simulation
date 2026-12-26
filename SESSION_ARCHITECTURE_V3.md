@@ -1,6 +1,10 @@
 # loppjuSIM session management V3
 
-## Release 1.3.1.10 — Original Anaesth workspace with V3 connections
+## Release 1.3.1.11 — Anaesth Simulation candidate controls
+
+The connected V3 candidate sees only **Actions** (Drugs and Events) in the Controls panel. Patient, Physio, Teaching and the patient profile shortcuts are hidden. The original ventilator bar, monitor hardware and Lobby link are unchanged. Instructors and Standalone users retain all four tabs and profiles. This is a presentation rule, not a change to the session protocol or action permissions.
+
+## Release 1.3.1.10 — Original Anaesth workspace with V3 connections (historical)
 
 Use the [Simulation lobby](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation) to open the two monitors. The GUI follows v1.3.1.00 (d7a63fc) with a connection status and Lobby link. The original workspace is shared across Standalone and both V3 roles. Do not filter its tabs or impose additional control locks for a V3 connection.
 

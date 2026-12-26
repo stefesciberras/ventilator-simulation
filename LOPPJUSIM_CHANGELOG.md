@@ -1,5 +1,9 @@
 # loppjuSIM development change log
 
+## 1.3.1.11 — Actions-only Anaesth Simulation candidate panel (2026-12-26)
+
+- Show only Actions in the connected candidate's Controls panel. Hide Patient, Physio, Teaching and profile shortcuts. Keep the instructor and Standalone workspaces, ventilator bar, engines and connection behaviour unchanged.
+
 ## 1.3.1.10 — Restore the v1.3.1.00 Anaesth interface (2026-12-26)
 
 - Removed the alternate candidate controls, duplicated ventilator, instructor tab filtering and V3-only locks. Restored the original shared workspace, ventilator layout, top bar and hardware controls. The connection retains its status and Lobby link.

@@ -916,6 +916,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               transitionSeconds={patientTransitionSeconds}
               onTransitionSecondsChange={setPatientTransitionSeconds}
               teachingHost={teachingHost}
+              actionsOnly={following}
               teachingRole={teachingSession.role}
               teachingSessionId={teachingSession.session?.id ?? null}
               candidateCount={candidateCount}
