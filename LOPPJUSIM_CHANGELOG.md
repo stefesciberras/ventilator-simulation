@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.10 — Restore the v1.3.1.00 Anaesth interface (2026-12-26)
+
+- Removed the alternate candidate controls, duplicated ventilator, instructor tab filtering and V3-only locks. Restored the original shared workspace, ventilator layout, top bar and hardware controls. The connection retains its status and Lobby link.
+- The original controls relay candidate ventilator input through V3 without disabling the slider. Rapid input is coalesced; the instructor remains authoritative. Drugs and Events work locally, without new network commands.
+- Added real route render checks for all three roles and rapid input regression tests. No changes to simulation engines, physiology, drug effects, ventilation calculations, alarms or offline infrastructure.
+
 ## 1.3.1.09 — Anaesth candidate ventilator and Controls (2026-12-26)
 
 - Restored the full mode-dependent ventilator bar and candidate Controls on mobile and desktop. The compact strip scrolls on narrow screens. Both views share a single pending request.

@@ -206,10 +206,6 @@
   }
 }
 
-.edumon-app-shell .edumon-workspace.simulation-monitor-only {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .simulation-connection {
   display: inline-flex;
   align-items: center;

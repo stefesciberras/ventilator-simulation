@@ -1,6 +1,14 @@
 # loppjuSIM session management V3
 
-## Release 1.3.1.09 — Anaesth candidate controls
+## Release 1.3.1.10 — Original Anaesth workspace with V3 connections
+
+Use the [Simulation lobby](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation) to open the two monitors. The GUI follows v1.3.1.00 (d7a63fc) with a connection status and Lobby link. The original workspace is shared across Standalone and both V3 roles. Do not filter its tabs or impose additional control locks for a V3 connection.
+
+- Verify Actions (Drugs and Events), Patient, Physio and Teaching. On a narrow screen use Display and Controls; on desktop check the side panel. Check Freeze, Laser and alarm controls against Standalone.
+- Use the single ventilator bar under the monitor. Change mode and drag a setting as in Standalone. Candidate input updates the local controls immediately. The connection coalesces rapid edits and relays validated settings to the instructor, who remains the only publisher. A conflicting instructor update takes priority.
+- Drugs, events, laser and alarms are local, not synchronised over V3. Restoring the Teaching tab does not turn the Simulation room into a Teaching session.
+
+## Release 1.3.1.09 — Anaesth candidate controls (historical)
 
 Open both simulators as below. On a phone, switch between **Display** and **Controls**. On a PC, the controls are beside the monitor. The full ventilator strip scrolls horizontally when needed. Both views share one pending edit. Manual mode has FiO₂ and PEEP only; the mode selector stays available.
 
