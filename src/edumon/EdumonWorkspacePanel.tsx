@@ -27,6 +27,8 @@ import './edumon-rhythm-control.css'
 export type EdumonControlTab = 'actions' | 'patient' | 'physio' | 'teaching'
 interface EdumonWorkspacePanelProps {
   patientState: MonitorPatientState
+  /** Device edits must preserve the linked target, not publish ramp readings. */
+  devicePatientState?: MonitorPatientState
   heartRateTarget?: { value: number; set: (heartRate: number) => void }
   onPatientStateChange: (state: MonitorPatientState) => void
   transitionSeconds: number
@@ -58,6 +60,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export function EdumonWorkspacePanel({
   patientState,
+  devicePatientState = patientState,
   heartRateTarget,
   onPatientStateChange,
   transitionSeconds,
@@ -362,7 +365,7 @@ export function EdumonWorkspacePanel({
       <EdumonTemperatureSurface patientState={patientState} />
       {view === 'instructor' && (
         <div className="edumon-instructor-ventilator-host">
-          <EdumonVentilatorControl linkedSimulation={Boolean(simulation)} patientState={patientState} onPatientStateChange={onPatientStateChange} disabled={deviceControlsLocked} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
+          <EdumonVentilatorControl linkedSimulation={Boolean(simulation)} patientState={devicePatientState} onPatientStateChange={onPatientStateChange} disabled={deviceControlsLocked} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />
         </div>
       )}
       {teachingHost.appId === 'anaesth' && (

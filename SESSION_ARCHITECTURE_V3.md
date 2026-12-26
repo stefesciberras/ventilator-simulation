@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.17 — Anaesth Simulation: linked transitions and candidate BIS
+
+The existing snapshot carries the target and transition duration. Each monitor starts from its previous value, or its current interpolated value on retargeting. The ramp uses local simulation time, so pause and speed still apply. The initial snapshot establishes a baseline, not a transition from the default patient. Neither elapsed ramp progress nor waveform history is transferred.
+
+A candidate starts a new BIS trend with the same-tab reading for the verified room and reset generation. Without a saved sample it uses the existing BIS target for the effective depth. On recovery a provisional awake frame cannot replace a saved non-awake index before the first normal sample. A confirmed awake state and deliberate reset still return to 100.
+
 ## 1.3.1.16 — Anaesth Simulation: targeted Step 4b and refresh fixes
 
 The instructor HR control reads the patient target while the monitor continues to interpolate. The V3 capnogram uses the respiratory model's effective resistance at each step. The volume-mode pressure display adds the difference between the existing obstructed and unobstructed pressure projections, without changing the controls or delivered ventilation. Pressure-controlled modes retain their set pressure; VG-PC respects its limit.

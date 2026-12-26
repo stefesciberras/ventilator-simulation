@@ -4,7 +4,7 @@ import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
 import { effectiveAnaestheticDepth } from './anaestheticPhysiology'
 import type { CandidateMonitor } from '../session-management/candidateMonitor'
-import { advanceBisIndex } from './sharedAnaestheticMeasurements.mjs'
+import { advanceBisIndex, bisTargetForDepth } from './sharedAnaestheticMeasurements.mjs'
 import type { MonitorPatientState } from './types'
 import { EDUMON_MONITOR_DISPLAY_ACTION_IDS, useMonitorDisplayEnabled } from './monitorDisplayActions'
 import './edumon-bis.css'
@@ -127,16 +127,27 @@ function BisTrendCanvas({ points }: { points: BisPoint[] }) {
 export function EdumonBisTrend({ candidateMonitor, patientState, v2BisState }: EdumonBisTrendProps) {
   const ownerRef = useRef(Symbol('edumon-bis-surface'))
   const patientRef = useRef(patientState)
-  const restored = candidateMonitor?.initialBis
-  const currentBisRef = useRef(restored?.index ?? 100)
+  // A candidate mounts for the verified room generation, after the patient
+  // snapshot and clinical checkpoint have been applied. Do not seed an
+  // already anaesthetised patient with the standalone awake default.
+  const [initial] = useState(() => {
+    const saved = candidateMonitor?.initialBis
+    if (saved) return saved
+    const index = candidateMonitor
+      ? bisTargetForDepth(effectiveAnaestheticDepth(patientState, getActionRuntimeSimulationTime()))
+      : 100
+    return { index, displayed: Math.round(index) }
+  })
+  const currentBisRef = useRef(initial.index)
+  const recoveringRef = useRef(Boolean(candidateMonitor?.initialBis && initial.index < 100))
   const simulationTimeRef = useRef(0)
   const sampleAccumulatorRef = useRef(0)
   const jitterTargetRef = useRef(0)
   const [ownsSurface, setOwnsSurface] = useState(false)
   const [waveformHost, setWaveformHost] = useState<HTMLElement | null>(null)
   const [measurementHost, setMeasurementHost] = useState<HTMLElement | null>(null)
-  const [bis, setBis] = useState(restored?.displayed ?? 100)
-  const [points, setPoints] = useState<BisPoint[]>([{ time: 0, value: restored?.displayed ?? 100 }])
+  const [bis, setBis] = useState(initial.displayed)
+  const [points, setPoints] = useState<BisPoint[]>([{ time: 0, value: initial.displayed }])
   const bisEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.bis)
 
   patientRef.current = patientState
@@ -159,6 +170,7 @@ export function EdumonBisTrend({ candidateMonitor, patientState, v2BisState }: E
 
   useEffect(() => {
     const resetBisRuntime = () => {
+      recoveringRef.current = false
       currentBisRef.current = 100
       simulationTimeRef.current = 0
       sampleAccumulatorRef.current = 0
@@ -228,6 +240,14 @@ export function EdumonBisTrend({ candidateMonitor, patientState, v2BisState }: E
         const depth = effectiveAnaestheticDepth(patientRef.current, getActionRuntimeSimulationTime())
         const awake = depth === 5
 
+        // A provisional awake frame during recovery must not overwrite the
+        // saved index. Resume immediately for a non-awake depth, or confirm
+        // awake at the first normal sample. Never hold a later live change.
+        if (recoveringRef.current && awake && sampleAccumulatorRef.current < BIS_SAMPLE_INTERVAL_SECONDS) {
+          frame = requestAnimationFrame(tick)
+          return
+        }
+        recoveringRef.current = false
         if (awake) {
           currentBisRef.current = 100
           jitterTargetRef.current = 0

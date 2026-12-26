@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.17 — Anaesth Simulation: candidate transitions and BIS recovery (26 December 2026)
+
+- Start linked vital-sign transitions before rendering the new target. Retarget from the current interpolated value. Keep the instructor HR dial on its target and avoid restarting a transition for unrelated settings.
+- Restore the candidate's last BIS index and display in the same tab, room and reset generation. Protect a recovered reading from a provisional awake frame until the first normal sample. If a candidate has no saved reading, initialise BIS from the current effective depth.
+- No changes to the relay, physiology or monitor selections. Testing and build deferred at the user's request.
+
 ## 1.3.1.16 — Anaesth Simulation: HR target, bronchospasm and candidate refresh (26 December 2026)
 
 - Keep the instructor HR dial on its target during a transition. Preserve nested patient settings and edit the target without copying interpolated values back into the room.
