@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFile } from 'node:fs/promises'
 import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
+import { validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
@@ -199,6 +200,8 @@ try {
   assert.equal((await request('observe', check, 200)).snapshot, undefined)
   const propose = { ...member, sequence: 1, base: 1, change: { setting: 'fio2', value: 45 } }
   for (const change of [
+    { setting: 'mode', value: 'APRV' }, { setting: 'mode', value: 'unknown' },
+    { setting: 'rate', value: 16 }, { setting: 'pressureSupport', value: 10 },
     { setting: 'heartRate', value: 60 }, { setting: 'paused', value: true },
     { setting: 'fio2', value: 20 }, { setting: 'fio2', value: 101 }, { setting: 'fio2', value: 60.5 },
     { setting: 'peep', value: -1 }, { setting: 'peep', value: 21 }, { setting: 'peep', value: 8, speed: 4 },
@@ -284,7 +287,7 @@ const client = await build({
     export * from './src/session-management/simulationRoom.ts'
     export * from './src/session-management/useAnaesthConnection.ts'` },
   define: { setTimeout: 'globalThis.schedulePoll', clearTimeout: 'globalThis.cancelPoll' },
-  bundle: true, write: false, format: 'esm', platform: 'browser',
+  bundle: true, write: false, format: 'esm', platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' },
   plugins: [{
     name: 'stub-session',
     setup(build) {
@@ -338,27 +341,47 @@ assert.equal(sent.options.body, '{}')
 console.log('V3 browser invitation, tab recovery and request isolation checks passed.')
 
 // Render the same control component used on the candidate monitor. Only the
-// two permitted settings should appear, including while waiting for the host.
+// active mode determines which settings are available.
 const controls = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     import { createElement } from 'react'
     import { renderToStaticMarkup } from 'react-dom/server'
-    import { CandidateVentilatorSettings } from './src/session-management/CandidateVentilatorSettings.tsx'
-    export const render = props => renderToStaticMarkup(createElement(CandidateVentilatorSettings, props))
+    import { CandidateVentilatorSettings, useCandidateVentilatorSettings } from './src/session-management/CandidateVentilatorSettings.tsx'
+    import { SimulationWorkspaceShell } from './src/components/SimulationWorkspaceShell.tsx'
+    function Candidate(props) {
+      const settings = useCandidateVentilatorSettings(props)
+      return createElement(CandidateVentilatorSettings, { ...props, settings })
+    }
+    export const render = props => renderToStaticMarkup(createElement(Candidate, props))
+    export const workspace = props => renderToStaticMarkup(createElement(SimulationWorkspaceShell, {
+      controlsVisible: true, instructorVisible: false, displayLabel: 'Display',
+      display: createElement(Candidate, props),
+      controls: createElement(Candidate, { ...props, panel: true }),
+    }))
   ` },
-  format: 'esm', bundle: true, write: false, platform: 'node', jsx: 'automatic', loader: { '.css': 'empty' },
+  format: 'esm', bundle: true, write: false, platform: 'node', define: { 'import.meta.env': '{}' }, jsx: 'automatic', loader: { '.css': 'empty' },
   banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)})` },
 })
-const { render } = await import('data:text/javascript;base64,' + Buffer.from(controls.outputFiles[0].contents).toString('base64'))
+const { render, workspace } = await import('data:text/javascript;base64,' + Buffer.from(controls.outputFiles[0].contents).toString('base64'))
 const props = { patient: { respiratory: { fio2: 0.45, peepCmH2O: 8 } }, ready: true }
+const pages = workspace(props)
+assert.match(pages, />Display<.*>Controls<.*candidate-ventilator-strip.*candidate-ventilator-panel/)
+assert.doesNotMatch(pages, />Instructor<|>Patient<|>Physio<|>Teaching</)
 const buttons = render(props)
 assert.equal(buttons.match(/<button/g)?.length, 2)
 assert.match(buttons, /FiO₂.*45.*%.*PEEP.*8.*cmH₂O/)
-assert.doesNotMatch(buttons, /disabled|Ventilation mode|Heart rate/)
-assert.equal(render({ ...props, ready: false }).match(/disabled=""/g)?.length, 2)
+assert.match(buttons, /Ventilation mode.*Manual.*VC-AC.*PSV.*SIMV-PC/)
+assert.doesNotMatch(buttons, /disabled|Heart rate/)
+assert.equal(render({ ...props, ready: false }).match(/disabled=""/g)?.length, 3)
 const waiting = render({ ...props, requested: { setting: 'peep', value: 10 } })
-assert.equal(waiting.match(/disabled=""/g)?.length, 2)
+assert.equal(waiting.match(/disabled=""/g)?.length, 3)
 assert.match(waiting, /PEEP.*10.*cmH₂O/)
+for (const [mode, labels] of [['VC-AC', ['RR', 'VT', 'I:E', 'Flow', 'Plateau']], ['PSV', ['PS', 'ETS']], ['SIMV-PC', ['SIMV RR', 'I:E', 'Pinsp', 'PS', 'ETS', 'Sync']], ['VG-PC', ['RR', 'VT target', 'I:E', 'Pmax']]]) {
+  const panel = render({ ...props, panel: true, patient: { respiratory: { ...props.patient.respiratory, ventilatorMode: mode } } })
+  assert.match(panel, /candidate-ventilator-panel/)
+  assert.equal(panel.match(/<button/g)?.length, labels.length + 2)
+  for (const label of labels) assert.ok(panel.includes('>' + label + '<'), mode + ' missing ' + label)
+}
 console.log('Anaesth candidate setting controls, units and locked states passed.')
 
 // Exercise the actual connection loops against the room, including a lost
@@ -476,6 +499,45 @@ assert.equal(learner.settings.patient.heartRate, 84)
 assert.equal(learner.settings.patient.respiratory.fio2, 0.45)
 assert.equal(stored.candidate.change, undefined)
 assert.equal(stored.sequence, 7)
+// The real instructor must apply a mode change before its settings become writable.
+async function requestVentilator(change) {
+  const prior = learner.settings
+  learner.requestSetting(change)
+  assert.deepEqual(learner.status.requested, change)
+  await cycle()
+  assert.deepEqual(learner.settings, prior)
+  await cycle()
+  assert.deepEqual(learner.settings, prior)
+  assert.equal(settingValue(restored.settings, change.setting), change.value)
+  await cycle()
+  assert.deepEqual(learner.settings, restored.settings)
+  assert.match(learner.status.message, /applied/)
+  assert.equal(learner.status.requested, undefined)
+}
+await requestVentilator({ setting: 'mode', value: 'VC-AC' })
+for (const change of [
+  { setting: 'tidalVolume', value: 551 }, { setting: 'rate', value: 41 },
+  { setting: 'ieRatio', value: 2.25 }, { setting: 'ieRatio', value: 8.1 },
+  { setting: 'pressureControl', value: 20 }, { setting: 'terminationSensitivity', value: 25 },
+  { setting: 'mode', value: ['PSV'] }, { setting: 'speed', value: 1 },
+  { setting: 'constructor', value: 1 },
+]) {
+  assert.equal(validSetting(change, restored.settings), false)
+  learner.requestSetting(change)
+  assert.equal(learner.status.requested, undefined)
+  assert.equal((await call('follow', { claim: activeClaim, base: stored.sequence, sequence: stored.sequence, change })).status, 400)
+}
+await requestVentilator({ setting: 'tidalVolume', value: 550 })
+await requestVentilator({ setting: 'ieRatio', value: 2.5 })
+await requestVentilator({ setting: 'rate', value: 16 })
+assert.equal(settingValue(learner.settings, 'ieRatio'), 2.5)
+await requestVentilator({ setting: 'mode', value: 'PSV' })
+await requestVentilator({ setting: 'pressureSupport', value: 15 })
+assert.equal(learner.settings.patient.heartRate, 84)
+assert.equal(learner.settings.patient.respiratory.fio2, 0.45)
+assert.equal(learner.settings.patient.respiratory.peepCmH2O, 8)
+assert.equal(learner.settings.speed, 2)
+assert.equal(learner.settings.paused, false)
 await call('replace', { session: activeRoom.session, revision: activeRoom.revision })
 await tick()
 await tick()

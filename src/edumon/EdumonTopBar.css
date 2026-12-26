@@ -218,27 +218,3 @@
   max-width: min(100%, 22rem);
   gap: .3rem;
 }
-
-.edumon-control-strip > .simulation-candidate-settings {
-  order: 100;
-  flex: 0 0 100%;
-  min-width: 0;
-  max-width: 19rem;
-}
-
-.simulation-candidate-settings .interactive-setting-button {
-  min-height: 44px;
-  padding: 3px 6px;
-}
-
-.simulation-candidate-settings .interactive-setting-button > strong {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 4px;
-}
-
-.simulation-candidate-settings .interactive-setting-button > span,
-.simulation-candidate-settings .interactive-setting-button > strong > small {
-  color: #b6cbd6;
-  font-size: 11px;
-}

@@ -36,22 +36,45 @@ export function validSnapshot(value) {
     ['heartRate', 'systolicPressure', 'diastolicPressure', 'rhythm', 'spo2', 'peripheralPerfusion'].every(k => Object.hasOwn(value.patient, k))
 }
 
-// Candidate requests use the same integer units as the existing controls.
-export function validSetting(change) {
-  return change && typeof change === 'object' && !Array.isArray(change) &&
-    Object.keys(change).length === 2 && Number.isInteger(change.value) &&
-    (change.setting === 'fio2' ? change.value >= 21 && change.value <= 100 :
-      change.setting === 'peep' && change.value >= 0 && change.value <= 20)
+// Only controls exposed by the active Anaesth ventilator mode are writable.
+// Bounds use the units of the control, not the underlying patient model.
+const mandatory = ['VC-AC', 'PC-AC', 'SIMV-VC', 'SIMV-PC', 'VG-PC']
+const volume = ['VC-AC', 'SIMV-VC']
+const support = ['PSV', 'SIMV-VC', 'SIMV-PC']
+const settings = {
+  fio2: [21, 100, 1, 'fio2'],
+  peep: [0, 20, 1, 'peepCmH2O'],
+  rate: [5, 40, 1, 'ventilatorSetRate', mandatory],
+  tidalVolume: [250, 800, 10, 'ventilatorSetTidalVolumeMl', [...volume, 'VG-PC']],
+  ieRatio: [0.5, 8, 0.1, 'ventilatorInspiratoryTimeSeconds', mandatory],
+  inspiratoryFlow: [10, 140, 1, 'ventilatorInspiratoryFlowLMin', volume],
+  plateauPercent: [0, 20, 1, 'ventilatorPlateauPercent', volume],
+  pressureControl: [5, 30, 1, 'ventilatorPressureControlCmH2O', ['PC-AC', 'SIMV-PC']],
+  volumeGuaranteePressureLimit: [20, 60, 1, 'ventilatorVolumeGuaranteePressureLimitCmH2O', ['VG-PC']],
+  pressureSupport: [0, 25, 1, 'ventilatorPressureSupportCmH2O', support],
+  terminationSensitivity: [5, 80, 5, 'ventilatorTerminationSensitivityPercent', support],
+  simvSyncWindowPercent: [5, 75, 5, 'ventilatorSimvSyncWindowPercent', ['SIMV-VC', 'SIMV-PC']],
+}
+
+export function validSetting(change, snapshot) {
+  if (!change || typeof change !== 'object' || Array.isArray(change) ||
+    Object.keys(change).length !== 2 || !Object.hasOwn(change, 'value') || !Object.hasOwn(change, 'setting')) return false
+  const { setting, value } = change
+  if (setting === 'mode') return fields.respiratory.ventilatorMode.includes(value)
+  if (typeof setting !== 'string' || !Object.hasOwn(settings, setting) || !Number.isFinite(value)) return false
+  const [min, max, step, , modes] = settings[setting]
+  return value >= min && value <= max && Number.isInteger(value * 10) && (value * 10) % (step * 10) === 0 &&
+    (!modes || modes.includes(snapshot?.patient.respiratory?.ventilatorMode))
 }
 
 export function settingValue(snapshot, setting) {
   const respiratory = snapshot.patient.respiratory
-  return setting === 'fio2' ? Math.round((respiratory?.fio2 ?? 0.21) * 100) : respiratory?.peepCmH2O ?? 0
-}
-
-export function withSetting(snapshot, change) {
-  const respiratory = { ...snapshot.patient.respiratory }
-  if (change.setting === 'fio2') respiratory.fio2 = change.value / 100
-  else respiratory.peepCmH2O = change.value
-  return { ...snapshot, patient: { ...snapshot.patient, respiratory } }
+  if (setting === 'mode') return respiratory?.ventilatorMode ?? 'MANUAL'
+  if (setting === 'fio2') return Math.round((respiratory?.fio2 ?? 0.21) * 100)
+  if (setting === 'peep') return respiratory?.peepCmH2O ?? 0
+  if (setting === 'ieRatio') {
+    const ratio = 60 / respiratory.ventilatorSetRate / Math.max(0.2, respiratory.ventilatorInspiratoryTimeSeconds) - 1
+    return Number(Math.max(0.5, Math.min(8, ratio)).toFixed(1))
+  }
+  return respiratory?.[settings[setting][3]]
 }

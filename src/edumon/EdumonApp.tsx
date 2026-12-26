@@ -1,5 +1,5 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
-import { CandidateVentilatorSettings } from '../session-management/CandidateVentilatorSettings'
+import { CandidateVentilatorSettings, useCandidateVentilatorSettings } from '../session-management/CandidateVentilatorSettings'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useMemo, useRef, useState } from 'react'
@@ -687,6 +687,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   }, [scenarioRuntime, elapsed, sharedTeachingState, measurements, scenarioQuestionState, scenarioMediaState, scenarioActionEvents])
 
   const lobby = lobbyPath + (following ? '&join=1' : '')
+  const candidateSettings = useCandidateVentilatorSettings(following ? connection : null)
+  const candidateVentilator = following && connection ? { settings: candidateSettings, patient: patientState } : null
   const sessionPanel = connection ? <section className="simulation-lobby">
     <strong>Simulation · {following ? 'Candidate' : 'Instructor'}</strong>
     <p role="status">{connection.message}</p>
@@ -840,9 +842,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       <SimulationWorkspaceShell
         // Temporarily disable the Anaesth Monitor/Instructor selector. The shared
         // shell also forces stale ?view=instructor links back to Monitor.
-        controlsVisible={!monitorLocked}
+        controlsVisible={Boolean(candidateVentilator) || !monitorLocked}
         instructorVisible={module.id !== 'ana'}
-        workspaceClassName={monitorLocked ? "edumon-workspace simulation-monitor-only" : "edumon-workspace"}
+        workspaceClassName={monitorLocked && !following ? "edumon-workspace simulation-monitor-only" : "edumon-workspace"}
         switcherClassName="edumon-mobile-workspace-switcher"
         displayPageClassName="mobile-page-monitor"
         controlsPageClassName="mobile-page-controls"
@@ -900,9 +902,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             {module.auxiliaryMonitors.map((item) => (
               <button key={item.id} type="button" className="edumon-control-tile" onClick={() => setAuxiliaryMonitor(item.id)}><span>Extra monitor</span><strong>{item.shortLabel}</strong><small>{item.description}</small></button>
             ))}
-            {following && connection && <CandidateVentilatorSettings patient={patientState}
-              ready={connection.ready} revision={connection.revision} requested={connection.requested}
-              requestSetting={connection.requestSetting} />}
+            {candidateVentilator && <CandidateVentilatorSettings {...candidateVentilator} />}
             {!monitorLocked ? <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
               onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined} /> : null}
@@ -910,7 +910,14 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         />
         </Profiler>
         )}
-        controls={(
+        controls={candidateVentilator ? (
+          <aside className="edumon-side-panel candidate-controls" aria-label="Candidate controls">
+            <div className="edumon-side-panel-body">
+              <CandidateVentilatorSettings {...candidateVentilator} panel />
+              {sessionPanel}
+            </div>
+          </aside>
+        ) : (
           <Profiler id="anaesth-v2-controls" onRender={onV2Profile}>
             <EdumonWorkspacePanel
               patientState={effectivePatientState}

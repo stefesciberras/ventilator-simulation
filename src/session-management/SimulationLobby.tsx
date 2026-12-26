@@ -91,7 +91,7 @@ export function InstructorLobby() {
   const link = room ? inviteUrl(room) : ''
   return <section className="simulation-lobby" aria-label="Anaesth simulation session">
     <h2>Anaesth · Instructor</h2>
-    <p>Open the simulator on both devices. Candidate FiO₂ and PEEP changes are applied here and shared back. Drugs, events and the laser pointer are not linked.</p>
+    <p>Open the simulator on both devices. Candidate ventilator changes are applied here and shared back. Drugs, events and the laser pointer are not linked.</p>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     {!room ? <button className="lobby-primary" disabled={busy} onClick={() => void act('start')}>
@@ -200,7 +200,7 @@ export function CandidateLobby() {
 
   return <section className="session-launcher simulation-lobby" aria-label="Anaesth candidate session">
     <h2>Anaesth · Candidate</h2>
-    <p>You can request FiO₂ and PEEP changes. The instructor controls the patient, pause and speed.</p>
+    <p>Use Controls to request ventilator mode and setting changes. The instructor controls the patient, pause and speed.</p>
     {error && <p role="alert">{error}</p>}
     {!candidate ? <>
       {!error && <p role="status">{left ? 'You left the session.' : 'There is no active invitation in this tab. Ask your instructor for a link.'}</p>}
