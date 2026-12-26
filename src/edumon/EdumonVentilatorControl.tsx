@@ -6,10 +6,11 @@ import type { MonitorPatientState, MonitorRespiratorySettings } from './types'
 import type { SessionV2RespiratoryRuntime, SessionV2VentilatorChange } from './AnaesthSessionV2Preview'
 import { EDUMON_PATIENT_PROFILES } from './patientProfiles'
 import { registerSimulationResetHandler } from '../core/simulationReset'
+import type { CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import './edumon-ventilator.css'
 
-type EdumonVentilatorMode = 'MANUAL' | Exclude<VentilatorMode, 'APRV' | 'BIPAP'>
-type VentilatorSettingKey =
+export type EdumonVentilatorMode = 'MANUAL' | Exclude<VentilatorMode, 'APRV' | 'BIPAP'>
+export type VentilatorSettingKey =
   | 'fio2'
   | 'peep'
   | 'rate'
@@ -134,22 +135,68 @@ function deriveEffectiveVentilation(ventilator: VentilatorState, respiratory: Mo
   }
 }
 
+// Local edits and instructor-approved requests use the same control conversions.
+function changeVentilator(ventilator: VentilatorState, key: VentilatorSettingKey, rawValue: number) {
+  const next = { ...ventilator }
+  if (key === 'ieRatio') next.inspiratoryTime = cycleTime(ventilator.rate) / (1 + clamp(rawValue, MIN_IE, MAX_IE))
+  else (next as unknown as Record<VentilatorSettingKey, number>)[key] = rawValue
+  if (key === 'rate' && hasConventionalMandatoryTiming(ventilator.mode)) {
+    const currentRatio = ieRatioFrom(ventilator)
+    next.inspiratoryTime = cycleTime(rawValue) / (1 + currentRatio)
+  }
+  return next
+}
+
+function patientWithVentilator(currentPatient: MonitorPatientState, currentRespiratory: MonitorRespiratorySettings, next: VentilatorState) {
+  const effective = deriveEffectiveVentilation(next, currentRespiratory)
+  const nextRespiratory: MonitorRespiratorySettings = {
+    ...currentRespiratory,
+    respiratoryRate: effective.respiratoryRate,
+    tidalVolumeMl: effective.tidalVolumeMl,
+    ventilatorMode: next.mode,
+    ventilatorSetRate: next.rate,
+    ventilatorSetTidalVolumeMl: next.tidalVolume,
+    ventilatorInspiratoryTimeSeconds: next.inspiratoryTime,
+    ventilatorInspiratoryFlowLMin: next.inspiratoryFlow,
+    ventilatorPlateauPercent: next.plateauPercent,
+    ventilatorPressureControlCmH2O: next.pressureControl,
+    ventilatorVolumeGuaranteePressureLimitCmH2O: next.volumeGuaranteePressureLimit,
+    ventilatorPressureSupportCmH2O: next.pressureSupport,
+    ventilatorTerminationSensitivityPercent: next.terminationSensitivity,
+    ventilatorSimvSyncWindowPercent: next.simvSyncWindowPercent,
+    peepCmH2O: next.peep,
+    fio2: next.fio2 / 100,
+  }
+  return { ...currentPatient, respiratory: nextRespiratory }
+}
+
+export function applyVentilatorRequest(patient: MonitorPatientState, change: CandidateSetting) {
+  const respiratory = resolvedMonitorRespiratorySettings(patient)
+  const current = ventilatorFromRespiratory(respiratory)
+  const next = change.setting === 'mode'
+    ? { ...current, mode: change.value }
+    : changeVentilator(current, change.setting, change.value)
+  return patientWithVentilator(patient, respiratory, next)
+}
+
 interface EdumonVentilatorControlProps {
   patientState: MonitorPatientState
-  onPatientStateChange: (state: MonitorPatientState) => void
+  onPatientStateChange?: (state: MonitorPatientState) => void
+  candidate?: { request: (change: CandidateSetting) => void; preview?: CandidateSetting; panel?: boolean }
   disabled?: boolean
   v2RespiratoryState?: SessionV2RespiratoryRuntime
   onV2VentilatorChange?: (change: SessionV2VentilatorChange) => void
 }
 
-export function EdumonVentilatorControl({ patientState, onPatientStateChange, disabled = false, v2RespiratoryState, onV2VentilatorChange }: EdumonVentilatorControlProps) {
+export function EdumonVentilatorControl({ patientState, onPatientStateChange, candidate, disabled = false, v2RespiratoryState, onV2VentilatorChange }: EdumonVentilatorControlProps) {
+  const isCandidate = Boolean(candidate)
   const respiratory = resolvedMonitorRespiratorySettings(patientState)
   const patientRef = useRef(patientState)
   patientRef.current = patientState
 
   const [ventilator, setVentilator] = useState<VentilatorState>(() => ventilatorFromRespiratory(respiratory))
 
-  useEffect(() => registerSimulationResetHandler(() => {
+  useEffect(() => isCandidate ? undefined : registerSimulationResetHandler(() => {
     if (typeof document !== 'undefined' && document.documentElement.dataset.loppjusimSessionRole === 'candidate') return
     const baseline = EDUMON_PATIENT_PROFILES.Awake
     const nextPatient: MonitorPatientState = {
@@ -161,8 +208,8 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, di
     patientRef.current = nextPatient
     const nextVentilator = ventilatorFromRespiratory(resolvedMonitorRespiratorySettings(nextPatient))
     setVentilator(nextVentilator)
-    onPatientStateChange(nextPatient)
-  }), [onPatientStateChange])
+    onPatientStateChange?.(nextPatient)
+  }), [onPatientStateChange, isCandidate])
 
   useEffect(() => {
     const next = ventilatorFromRespiratory(respiratory, ventilator)
@@ -216,32 +263,13 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, di
   const publishRespiratory = (next: VentilatorState) => {
     const currentPatient = patientRef.current
     const currentRespiratory = resolvedMonitorRespiratorySettings(currentPatient)
-    const effective = deriveEffectiveVentilation(next, currentRespiratory)
-    const nextRespiratory: MonitorRespiratorySettings = {
-      ...currentRespiratory,
-      respiratoryRate: effective.respiratoryRate,
-      tidalVolumeMl: effective.tidalVolumeMl,
-      ventilatorMode: next.mode,
-      ventilatorSetRate: next.rate,
-      ventilatorSetTidalVolumeMl: next.tidalVolume,
-      ventilatorInspiratoryTimeSeconds: next.inspiratoryTime,
-      ventilatorInspiratoryFlowLMin: next.inspiratoryFlow,
-      ventilatorPlateauPercent: next.plateauPercent,
-      ventilatorPressureControlCmH2O: next.pressureControl,
-      ventilatorVolumeGuaranteePressureLimitCmH2O: next.volumeGuaranteePressureLimit,
-      ventilatorPressureSupportCmH2O: next.pressureSupport,
-      ventilatorTerminationSensitivityPercent: next.terminationSensitivity,
-      ventilatorSimvSyncWindowPercent: next.simvSyncWindowPercent,
-      peepCmH2O: next.peep,
-      fio2: next.fio2 / 100,
-    }
-    onPatientStateChange({ ...currentPatient, respiratory: nextRespiratory })
+    onPatientStateChange?.(patientWithVentilator(currentPatient, currentRespiratory, next))
   }
 
   useEffect(() => {
     // V2 session is the authority for delivered ventilation and airway
     // pressure. Never let this v1 local control loop overwrite its state.
-    if (v2RespiratoryState !== undefined) return
+    if (isCandidate || v2RespiratoryState !== undefined) return
     const effective = deriveEffectiveVentilation(ventilator, respiratory)
     if (
       Math.abs(effective.respiratoryRate - respiratory.respiratoryRate) > 0.001
@@ -250,17 +278,12 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, di
     // Patient spontaneous breathing is intentionally the only external input
     // that changes effective ventilation without the ventilator itself changing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [respiratory.spontaneousRespiratoryRate, respiratory.spontaneousTidalVolumeMl, v2RespiratoryState !== undefined])
+  }, [respiratory.spontaneousRespiratoryRate, respiratory.spontaneousTidalVolumeMl, v2RespiratoryState !== undefined, isCandidate])
 
   const applyValue = (key: VentilatorSettingKey, rawValue: number) => {
     if (disabled || (v2RespiratoryState !== undefined && !onV2VentilatorChange)) return
-    const next = { ...ventilator }
-    if (key === 'ieRatio') next.inspiratoryTime = cycleTime(ventilator.rate) / (1 + clamp(rawValue, MIN_IE, MAX_IE))
-    else (next as unknown as Record<VentilatorSettingKey, number>)[key] = rawValue
-    if (key === 'rate' && hasConventionalMandatoryTiming(ventilator.mode)) {
-      const currentRatio = ieRatioFrom(ventilator)
-      next.inspiratoryTime = cycleTime(rawValue) / (1 + currentRatio)
-    }
+    if (candidate) return candidate.request({ setting: key, value: rawValue })
+    const next = changeVentilator(ventilator, key, rawValue)
     if (v2RespiratoryState !== undefined) {
       // Send only validated device-setting commands to the canonical v2 room.
       // Never publish a locally recomputed patient snapshot in v2.
@@ -290,6 +313,7 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, di
 
   const selectMode = (mode: EdumonVentilatorMode) => {
     if (disabled || (v2RespiratoryState !== undefined && !onV2VentilatorChange)) return
+    if (candidate) return candidate.request({ setting: 'mode', value: mode })
     if (v2RespiratoryState !== undefined) {
       onV2VentilatorChange?.({ type: 'mode', mode })
       return
@@ -298,6 +322,11 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, di
     setVentilator(next)
     publishRespiratory(next)
   }
+
+  const preview = candidate?.preview
+  const shownControls = preview && preview.setting !== 'mode' ? controls.map(item => item.key === preview.setting
+    ? { ...item, value: preview.value, display: item.key === 'ieRatio' ? `1:${preview.value.toFixed(1)}` : String(preview.value) }
+    : item) : controls
 
   const monitoring = useMemo(
     () => deriveEffectiveVentilation(ventilator, respiratory),
@@ -310,19 +339,19 @@ export function EdumonVentilatorControl({ patientState, onPatientStateChange, di
   const displayedPeakPressure = v2RespiratoryState === undefined ? monitoring.peakPressureCmH2O : v2RespiratoryState.peakAirwayPressureCmH2O
 
   return (
-    <section className="edumon-ventilator-row" aria-label="Ventilator settings and monitoring">
+    <section className={candidate?.panel ? "edumon-ventilator-row candidate-ventilator-panel" : candidate ? "edumon-ventilator-row candidate-ventilator-strip" : "edumon-ventilator-row"} aria-label="Ventilator settings and monitoring">
       <div className="edumon-ventilator-controls">
         <label className="edumon-ventilator-mode" title={disabled ? 'Ventilator controls locked' : 'Change ventilation mode'}>
           <span>VENT MODE</span>
-          <select disabled={disabled || (v2RespiratoryState !== undefined && !onV2VentilatorChange)} value={ventilator.mode} onChange={(event) => selectMode(event.target.value as EdumonVentilatorMode)} aria-label="Ventilation mode">
+          <select disabled={disabled || (v2RespiratoryState !== undefined && !onV2VentilatorChange)} value={preview?.setting === 'mode' ? preview.value : ventilator.mode} onChange={(event) => selectMode(event.target.value as EdumonVentilatorMode)} aria-label="Ventilation mode">
             {MODES.map((mode) => <option key={mode.value} value={mode.value}>{mode.label}</option>)}
           </select>
         </label>
 
         <InteractiveSettingControls
-          controls={controls}
+          controls={shownControls}
           onChange={applyValue}
-          overlayTargetSelector=".edumon-monitor-body"
+          overlayTargetSelector={candidate?.panel ? ".candidate-ventilator-panel" : ".edumon-monitor-body"}
           disabled={disabled || (v2RespiratoryState !== undefined && !onV2VentilatorChange)}
           className="edumon-ventilator-settings"
           ariaLabel="Ventilator settings"

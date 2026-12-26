@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.09 — Anaesth candidate ventilator and Controls (2026-12-26)
+
+- Restored the full mode-dependent ventilator bar and candidate Controls on mobile and desktop. The compact strip scrolls on narrow screens. Both views share a single pending request.
+- Candidate mode and setting requests now use the instructor's existing control conversions. The room rejects stale edits, invalid values and settings unavailable in the active mode.
+- Added workspace rendering, mode switching, two-client and invalid request tests. No changes to engines, physiology, drug effects, ventilation calculations, alarms, offline hosting or deployment configuration.
+
 ## 1.3.1.08 — Two-way Anaesth Simulation settings (2026-12-26)
 
 - A connected candidate can request FiO₂ and PEEP changes. The instructor applies a current request and sends the authoritative settings back to the candidate. A newer instructor edit takes precedence.

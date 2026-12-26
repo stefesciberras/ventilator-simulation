@@ -78,8 +78,8 @@ export class SessionV3Room {
           if (room.candidate.monitorUntil <= now || room.controller?.until <= now) delete room.candidate.change
           room.candidate.monitorUntil = now + instructorLease
           if (input.change !== undefined) {
-            if (!validSetting(input.change) || input.snapshot !== undefined || input.writer !== undefined)
-              return reply({ error: 'Only FiO₂ and PEEP settings can be requested.' }, 400)
+            if (!validSetting(input.change, room.snapshot) || input.snapshot !== undefined || input.writer !== undefined)
+              return reply({ error: 'Invalid ventilator setting for this mode.' }, 400)
             // A request is only valid for the exact patient revision shown on
             // the candidate monitor. The candidate never writes the snapshot.
             if (room.controller?.until > now && input.base === room.sequence &&

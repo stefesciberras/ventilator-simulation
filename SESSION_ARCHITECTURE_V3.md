@@ -1,6 +1,16 @@
 # loppjuSIM session management V3
 
-## Release 1.3.1.08 — Two-way Anaesth settings
+## Release 1.3.1.09 — Anaesth candidate controls
+
+Open both simulators as below. On a phone, switch between **Display** and **Controls**. On a PC, the controls are beside the monitor. The full ventilator strip scrolls horizontally when needed. Both views share one pending edit. Manual mode has FiO₂ and PEEP only; the mode selector stays available.
+
+1. Select **VC-AC** on the candidate. Confirm the mode on both devices, then request VT 550 mL and RR 16/min separately. Check that the I:E ratio is retained.
+2. Select **PSV**. Check that PS and ETS replace the mandatory settings. Change PS on the instructor and verify the candidate follows.
+3. Disconnect the instructor. Controls remain visible but disabled. Patient, Physio, Teaching, alarm limits and clock controls remain restricted. Drugs, events and laser are not linked.
+
+The Worker and instructor validate mode, range and step against the current snapshot. The instructor uses the same ventilator control conversions as its own edits. Only the instructor publishes snapshots. No new runtime or engine state is transmitted.
+
+## Release 1.3.1.08 — Two-way Anaesth settings (historical)
 
 Use [Simulation](https://ventilator-simulation.stephen-sciberras.workers.dev/?sessionMode=simulation) → Anaesth. Start a session and invite one candidate, then select **Open connected simulator** on both devices. Keep the two original tabs.
 
@@ -76,7 +86,7 @@ The home page uses `sessionMode` to select a workspace. Missing or unknown value
 | Workspace | Existing runtime ID | Available in this release |
 | --- | --- | --- |
 | Standalone | `standalone` | Open MV or Anaesth directly. No room is created. Instructor sign-in unlocks existing scenario tools. |
-| Simulation | `simulation` | Anaesth supports online joining, instructor settings and candidate FiO₂/PEEP requests. Display planning stays local. MV uses its existing controls. |
+| Simulation | `simulation` | Anaesth supports online joining, instructor settings and candidate mode and ventilator setting requests. Display planning stays local. MV uses its existing controls. |
 | Classroom | `teaching` | An instructor can select an eligible saved case and rehearse it in Standalone if the case supports it. Live distribution and roster updates are pending. |
 | Remote | `self-directed` | Enter a published assignment code, run the existing local scenario and see the MCQ score. An instructor can publish through Studio. |
 

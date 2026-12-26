@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type AnaesthSnapshot, type CandidateSetting, validSnapshot, validSetting, settingValue, withSetting } from './anaesthSnapshot.mjs'
+import { type AnaesthSnapshot, type CandidateSetting, validSnapshot, validSetting, settingValue } from './anaesthSnapshot.mjs'
+import { applyVentilatorRequest } from '../edumon/EdumonVentilatorControl'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
 type Status = { message: string; ready: boolean; ended?: boolean; requested?: CandidateSetting; revision?: number }
@@ -94,8 +95,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (reply.sequence !== next) throw new RoomError(409, 'Settings are out of date.')
         sequence = next
         // An instructor edit during the request wins over any earlier proposal.
-        if (!pending && validSetting(reply.change) && JSON.stringify(current().settings) === sent) {
-          current().apply(withSetting(current().settings, reply.change), false)
+        if (!pending && validSetting(reply.change, current().settings) && JSON.stringify(current().settings) === sent) {
+          const settings = current().settings
+          current().apply({ ...settings, patient: applyVentilatorRequest(settings.patient, reply.change) }, false)
         }
         if (pending) sent = JSON.stringify(pending)
         pending = undefined
@@ -123,7 +125,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (proposal && (proposal.base !== sequence || (outgoing === proposal && !result.pending))) {
           const { setting, value } = proposal.change
           const accepted = result.snapshot && settingValue(result.snapshot, setting) === value
-          notice = accepted ? (setting === 'fio2' ? 'FiO₂ ' + value + '%' : 'PEEP ' + value + ' cmH₂O') + ' applied'
+          notice = accepted ? (setting === 'fio2' ? 'FiO₂ ' + value + '%' : setting === 'peep' ? 'PEEP ' + value + ' cmH₂O' : 'Ventilator setting') + ' applied'
             : 'Settings changed · Try again'
           noticeUntil = Date.now() + 3000
           proposal = undefined
@@ -149,7 +151,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   return {
     disconnect() { controller.abort(); clearTimeout(timer) },
     requestSetting(change: CandidateSetting) {
-      if (instructor || signal.aborted || !running || proposal || !validSetting(change) ||
+      if (instructor || signal.aborted || !running || proposal || !validSetting(change, current().settings) ||
         settingValue(current().settings, change.setting) === change.value) return
       proposal = { change, base: sequence }
       update('Sending setting…', true)

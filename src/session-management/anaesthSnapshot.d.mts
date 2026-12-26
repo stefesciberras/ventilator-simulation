@@ -9,7 +9,7 @@ export interface AnaesthSnapshot {
 }
 export function validSnapshot(value: unknown): value is AnaesthSnapshot
 
-export type CandidateSetting = { setting: 'fio2' | 'peep'; value: number }
-export function validSetting(value: unknown): value is CandidateSetting
-export function settingValue(snapshot: Pick<AnaesthSnapshot, 'patient'>, setting: CandidateSetting['setting']): number
-export function withSetting(snapshot: AnaesthSnapshot, change: CandidateSetting): AnaesthSnapshot
+import type { EdumonVentilatorMode, VentilatorSettingKey } from '../edumon/EdumonVentilatorControl'
+export type CandidateSetting = { setting: 'mode'; value: EdumonVentilatorMode } | { setting: VentilatorSettingKey; value: number }
+export function validSetting(value: unknown, snapshot?: AnaesthSnapshot): value is CandidateSetting
+export function settingValue(snapshot: AnaesthSnapshot, setting: CandidateSetting['setting']): string | number | undefined
