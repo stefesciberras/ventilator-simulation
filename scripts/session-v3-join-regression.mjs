@@ -161,21 +161,22 @@ try {
   await request('replace', { room, session, revision }, 410, 'second')
   await request('end', { room, session }, 410, 'second')
   await request('end', { room, session }, 401)
-  await request('join', { room, ticket, claim: key(), name: ' ' }, 400)
-  const attempts = ['One', 'Two'].map(name => ({ room, ticket, name, claim: key() }))
-  const results = await Promise.all(attempts.map(async body => {
-    const response = await mf.dispatchFetch(origin + '/api/session-v3/join', {
-      method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body),
-    })
-    return response.status
-  }))
-  assert.deepEqual([...results].sort(), [200, 410])
-  const winner = attempts[results.indexOf(200)]
+  await request('join', { room, ticket, claim: 'invalid' }, 400)
+  await request('join', { room, ticket: key(), claim: key() }, 410)
+  const attempts = [key(), key()].map(claim => ({ room, ticket, claim }))
+  const results = await Promise.all(attempts.map(body => request('join', body, 200)))
+  assert.ok(results.every(result => result.joined))
+  const active = await Promise.all(attempts.map(({ claim }) => mf.dispatchFetch(origin + '/api/session-v3/heartbeat', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ room, claim }),
+  })))
+  assert.deepEqual(active.map(response => response.status).sort(), [200, 410])
+  const winner = attempts[active.findIndex(response => response.status === 200)]
   const member = { room, claim: winner.claim }
   const joined = await request('join', winner, 200)
-  assert.deepEqual(joined, { joined: true, name: winner.name })
+  assert.deepEqual(joined, { joined: true, name: 'Candidate' })
+  await request('join', { ...winner, ticket: key() }, 410)
   const presence = await request('observe', check, 200)
-  assert.equal(presence.candidate, winner.name)
+  assert.equal(presence.candidate, 'Candidate')
   assert.equal(presence.pending, false)
   assert.equal(presence.watch, undefined)
   assert.equal(presence.ticket, undefined)
@@ -193,7 +194,7 @@ try {
   await request('publish', { ...post, writer: winner.claim }, 410)
   await request('publish', { ...post, snapshot: { ...settings, actionCommand: {} } }, 400)
   await request('publish', { ...post, snapshot: { ...settings, patient: {} } }, 400)
-  assert.deepEqual(await request('publish', post, 200), { sequence: 1, candidate: winner.name })
+  assert.deepEqual(await request('publish', post, 200), { sequence: 1, candidate: 'Candidate' })
   assert.equal((await request('publish', post, 200)).sequence, 1)
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
@@ -230,21 +231,32 @@ try {
   assert.equal(resumed.change, undefined)
   assert.equal((await request('follow', { ...propose, base: 2 }, 200)).pending, false)
   assert.deepEqual((await follow(0)).snapshot, paused)
+  // Reopening never changes the expiry or the instructor's snapshot.
+  const reopened = { room, ticket, claim: key() }
+  await request('join', reopened, 200)
+  await follow(0, 410)
+  const reconnected = await request('follow', { room, claim: reopened.claim, sequence: 0 }, 200)
+  assert.deepEqual(reconnected.snapshot, paused)
+  assert.equal((await request('observe', check, 200)).expires, created.expires)
   const replacement = await host('replace', { session, revision })
+  await request('follow', { room, claim: reopened.claim, sequence: 0 }, 410)
+  await request('join', reopened, 410)
   await follow(0, 410)
   await host('replace', { session, revision }, 409)
   await request('heartbeat', member, 410)
   await request('join', winner, 410)
-  const next = { room, ticket: replacement.ticket, claim: key(), name: 'Candidate' }
+  const next = { room, ticket: replacement.ticket, claim: key() }
   await request('join', next, 200)
   await request('leave', { room, claim: next.claim }, 200)
-  await request('join', next, 410)
+  await request('heartbeat', { room, claim: next.claim }, 410)
   assert.equal((await request('observe', check, 200)).candidate, null)
+  await request('join', next, 200)
   const last = await host('replace', { session, revision: replacement.revision })
   await request('join', { ...next, ticket: last.ticket }, 200)
   await host('end', { session })
   await request('heartbeat', { room, claim: next.claim }, 410)
   await request('observe', check, 410)
+  await request('join', { ...next, ticket: last.ticket }, 410)
   const newRoom = await host('start')
   assert.notEqual(newRoom.session, session)
   await host('end', { session }, 410)
@@ -263,7 +275,7 @@ const local = new SessionV3Room({ id: key(), storage, blockConcurrencyWhile: fn 
 const call = (action, body) => local.fetch(new Request(origin + '/' + action, { method: 'POST', body: JSON.stringify(body) }))
 const opened = await (await call('start', {})).json()
 const claim = key()
-await call('join', { claim, name: 'Candidate', ticket: opened.ticket })
+await call('join', { claim, ticket: opened.ticket })
 const owner = await (await call('attach', { session: opened.session })).json()
 const snapshot = { patient: { heartRate: 80, rhythm: 'sinus', systolicPressure: 120, diastolicPressure: 80, peripheralPerfusion: 1, spo2: 99 }, speed: 1, paused: true, transition: 0 }
 await call('publish', { session: opened.session, writer: owner.writer, sequence: 1, snapshot })
@@ -276,9 +288,15 @@ assert.deepEqual(await (await call('follow', { claim })).json(), { online: false
 stored.candidate.until = Date.now() - 1
 assert.equal((await call('heartbeat', { claim })).status, 410)
 assert.equal(stored.candidate, null)
+assert.equal((await call('follow', { claim, sequence: 0 })).status, 200)
+assert.equal(stored.candidate.change, undefined)
+stored.candidate.until = Date.now() - 1
+await call('join', { claim: key(), ticket: opened.ticket })
+assert.equal((await call('follow', { claim, sequence: 0 })).status, 410)
 stored.expires = Date.now() - 1
 await local.alarm()
 assert.equal(stored, null)
+assert.equal((await call('join', { claim, ticket: opened.ticket })).status, 410)
 console.log('V3 instructor verification, single candidate, replacement, expiry and disconnect checks passed.')
 
 // Exercise the browser's real invitation and request helpers with a tab-local store.
@@ -313,10 +331,17 @@ assert.equal(guest.ticket, opened.ticket)
 assert.equal(location.hash, '')
 assert.equal(location.href.includes(opened.ticket), false)
 assert.deepEqual(browser.readCandidate(), guest)
-browser.saveCandidate({ room: guest.room, claim: guest.claim })
-assert.equal(browser.readCandidate().ticket, undefined)
+let sent
+globalThis.fetch = async (url, options) => {
+  sent = { url, options }
+  return Response.json({ joined: true })
+}
 globalThis.location.assign = url => { globalThis.location.href = new URL(url, origin).href }
-browser.openMonitor({ room: guest.room, claim: guest.claim })
+globalThis.location.replace = globalThis.location.assign
+await browser.joinInvitation(guest, new AbortController().signal)
+assert.deepEqual(JSON.parse(sent.options.body), guest)
+assert.equal(sent.url, '/api/session-v3/join')
+assert.equal(browser.readCandidate().ticket, undefined)
 assert.equal(location.search, '?simulation=candidate')
 assert.equal(location.href.includes(guest.claim), false)
 assert.deepEqual(browser.monitorLink(), { role: 'candidate', room: guest.room, claim: guest.claim })
@@ -326,12 +351,6 @@ assert.equal(location.href.includes(opened.session), false)
 assert.deepEqual(browser.monitorLink(), { role: 'instructor', room: opened.room, session: opened.session })
 browser.saveCandidate(null)
 assert.equal(browser.readCandidate(), null)
-let sent
-globalThis.fetch = async (url, options) => {
-  sent = { url, options }
-  return Response.json({ joined: true })
-}
-await browser.roomRequest('join', guest)
 assert.equal(sent.url, '/api/session-v3/join')
 assert.equal(sent.options.headers.authorization, undefined)
 assert.equal(sent.options.cache, 'no-store')
@@ -410,7 +429,7 @@ async function tick() {
 }
 const activeRoom = await (await call('start', {})).json()
 const activeClaim = key()
-await call('join', { claim: activeClaim, ticket: activeRoom.ticket, name: 'Learner' })
+await call('join', { claim: activeClaim, ticket: activeRoom.ticket })
 let lose = ''
 globalThis.fetch = async (url, opts) => {
   const action = url.split('/').pop()

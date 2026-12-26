@@ -11,7 +11,7 @@ export type HostRoom = {
   ticket?: string
 }
 export type Candidate = { room: string; claim: string; ticket?: string }
-export type Joined = { joined: true; name: string }
+export type Joined = { joined: true }
 
 export class RoomError extends Error {
   constructor(readonly status: number, message: string) { super(message) }
@@ -49,7 +49,7 @@ export function saveCandidate(candidate: Candidate | null) {
   } catch { /* Private browsing may prevent recovery after a reload. */ }
 }
 
-// Consume the URL once, before React Strict Mode can mount the form twice.
+// Strip the invitation from the address bar before React mounts.
 export function readCandidate(): Candidate | null {
   const match = /^#v3=([a-f0-9]{64})\.([a-f0-9]{64})$/.exec(location.hash)
   if (match) {
@@ -75,7 +75,16 @@ export type SimulationLink =
 export const lobbyPath = '/?sessionMode=simulation'
 const hostKey = 'loppjusim-v3-instructor'
 
-export function openMonitor(room: HostRoom | Candidate) {
+export async function joinInvitation(candidate: Candidate, signal: AbortSignal) {
+  const result = await roomRequest<Joined>('join', candidate, false,
+    AbortSignal.any([signal, AbortSignal.timeout(12000)]))
+  if (signal.aborted) return
+  if (result.joined !== true) throw new RoomError(503, 'Unable to join the simulation.')
+  // Keep only the tab claim, not the reusable invitation, after joining.
+  openMonitor({ room: candidate.room, claim: candidate.claim }, true)
+}
+
+export function openMonitor(room: HostRoom | Candidate, replace = false) {
   const role = 'session' in room ? 'instructor' : 'candidate'
   if ('session' in room) {
     sessionStorage.setItem(hostKey, JSON.stringify({ room: room.room, session: room.session }))
@@ -84,7 +93,9 @@ export function openMonitor(room: HostRoom | Candidate) {
     saveCandidate(room)
     if (readCandidate()?.claim !== room.claim) throw new Error('Storage unavailable')
   }
-  location.assign('/edumon/ana?simulation=' + role)
+  const url = '/edumon/ana?simulation=' + role
+  if (replace) location.replace(url)
+  else location.assign(url)
 }
 
 // The URL is only a navigation hint. Membership is verified by the Worker.

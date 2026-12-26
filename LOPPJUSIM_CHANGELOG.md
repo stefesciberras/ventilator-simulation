@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.12 — Direct Simulation candidate entry (2026-12-26)
+
+- Anaesth Simulation invitations open the candidate monitor without a name or confirmation. The same link works until expiry, replacement or session end. Only the most recent candidate connection remains active.
+- A refreshed monitor can resume after a presence timeout. Added checks for repeat entry, stale claims, revocation and expiry. No simulator or other mode changes.
+
 ## 1.3.1.11 — Actions-only Anaesth Simulation candidate panel (2026-12-26)
 
 - Show only Actions in the connected candidate's Controls panel. Hide Patient, Physio, Teaching and profile shortcuts. Keep the instructor and Standalone workspaces, ventilator bar, engines and connection behaviour unchanged.
