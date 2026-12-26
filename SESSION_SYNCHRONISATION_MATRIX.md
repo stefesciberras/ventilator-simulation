@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Candidate transitions and BIS recovery · 26 December 2026 · v1.3.1.17 (untested)** — Linked monitors interpolate from the previous value using the shared target and duration. A candidate refresh uses the local BIS sample for the same room and reset generation, or the effective depth if no sample exists. No shared timeline or history recovery is added.
+
 **Targeted Step 4b and refresh fixes · 26 December 2026 · v1.3.1.16** — Instructor HR shows the target. Bronchospasm feeds the capnogram and volume-mode pressure display. Candidate monitor selections and latest BIS survive a same-tab refresh in the same room and reset generation. Shared visibility and full recovery remain separate work.
 
 **FiSevo only · 26 December 2026 · v1.3.1.15** — The candidate footer now requests the same setpoint as the instructor. Only a confirmed snapshot drives local gas kinetics. The remaining rows retain their previous scope.

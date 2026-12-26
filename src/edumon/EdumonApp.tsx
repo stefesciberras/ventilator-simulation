@@ -1,9 +1,9 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
-import { isFiSevoOnlyChange, withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
+import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
-import { Profiler, useEffect, useMemo, useRef, useState } from 'react'
+import { Profiler, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { waveformDiagnosticsEnabled, recordWaveformDiagnostic } from './v2WaveformDiagnostics'
 import { EDUMON_APP_VERSION } from './appVersion'
 import { DEFAULT_MONITOR_STATE, type MonitorPatientState, type MonitorSample } from './types'
@@ -245,6 +245,27 @@ function interpolateMonitorPatientState(from: MonitorPatientState, to: MonitorPa
   return { rhythm: f < 0.5 ? from.rhythm : to.rhythm, heartRate: lerp(from.heartRate, to.heartRate), systolicPressure: lerp(from.systolicPressure, to.systolicPressure), diastolicPressure: lerp(from.diastolicPressure, to.diastolicPressure), spo2: lerp(from.spo2, to.spo2), peripheralPerfusion: lerp(from.peripheralPerfusion, to.peripheralPerfusion) }
 }
 
+type PatientRamp = { from: MonitorPatientState; to: MonitorPatientState; start: number; duration: number }
+
+// Resolve linked targets before generating the next frame. The previous target is
+// the starting point unless a running ramp has already moved the patient away from it.
+function linkedPatientRamp(previous: MonitorPatientState, current: PatientRamp | null,
+  target: MonitorPatientState, duration: number, time: number): PatientRamp | null {
+  if (duration <= 0) return null
+  const running = current && time < current.start + current.duration ? current : null
+  if (previous === target) return running
+  if (previous.heartRate === target.heartRate && previous.systolicPressure === target.systolicPressure &&
+      previous.diastolicPressure === target.diastolicPressure && previous.spo2 === target.spo2 &&
+      previous.peripheralPerfusion === target.peripheralPerfusion && previous.rhythm === target.rhythm) {
+    // Gas, respiratory and other settings apply immediately without restarting a ramp.
+    return running ? { ...running, to: target } : null
+  }
+  const from = running
+    ? interpolateMonitorPatientState(running.from, running.to, (time - running.start) / running.duration)
+    : previous
+  return { from, to: target, start: time, duration }
+}
+
 function TrendsPreview() {
   return (
     <div className="edumon-trends-preview">
@@ -292,8 +313,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 0
   })
   const effectivePatientRef = useRef<MonitorPatientState>({ ...DEFAULT_MONITOR_STATE })
-  const previousTarget = useRef({ patient: patientState, transition: patientTransitionSeconds })
-  const patientTransitionRef = useRef<{ from: MonitorPatientState; to: MonitorPatientState; start: number; duration: number } | null>(null)
+  const previousTarget = useRef(patientState)
+  const patientTransitionRef = useRef<PatientRamp | null>(null)
   const scenarioPatientBaselineRef = useRef<MonitorPatientState>({ ...DEFAULT_MONITOR_STATE })
   const scenarioActionBaselineRef = useRef<Record<string, number>>({})
   const simulationPausedRef = useRef(false)
@@ -361,6 +382,14 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     setElapsed(current => current === canonicalElapsed ? current : canonicalElapsed)
   }, [v2PreviewEnabled, v2RespiratoryState.simulationTime])
 
+  const linkedRamp = link ? linkedPatientRamp(previousTarget.current, patientTransitionRef.current,
+    patientState, patientTransitionSeconds, elapsed) : null
+  useLayoutEffect(() => {
+    if (!link) return
+    previousTarget.current = patientState
+    patientTransitionRef.current = linkedRamp
+  }, [link, patientState, linkedRamp])
+
   const effectivePatientState = (() => {
     const scenarioTransition = scenarioTransitionRef.current
     if (scenarioTransition) {
@@ -369,7 +398,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       if (!result.running) scenarioTransitionRef.current = null
       return result.patient
     }
-    const transition = patientTransitionRef.current
+    const transition = link ? linkedRamp : patientTransitionRef.current
     if (!transition) { effectivePatientRef.current = { ...patientState }; return patientState }
     const progress = (elapsed - transition.start) / Math.max(transition.duration, 0.001)
     const ramp = interpolateMonitorPatientState(transition.from, transition.to, progress)
@@ -414,6 +443,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     setSimulationPaused(next.paused)
     setSimulationSpeed(next.speed)
     if (initial) {
+      // The first complete snapshot is a baseline, not a change from the defaults.
+      previousTarget.current = next.patient
       patientTransitionRef.current = null
       effectivePatientRef.current = next.patient
     }
@@ -582,8 +613,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
 
   useEffect(() => { if (!link) persistence.writeNumber('patient-transition-seconds', patientTransitionSeconds) }, [patientTransitionSeconds, persistence, link])
   useEffect(() => {
-    const previous = previousTarget.current
-    previousTarget.current = { patient: patientState, transition: patientTransitionSeconds }
+    if (link) return
     if (v2PreviewEnabled) {
       // V2 owns the measured HR transition; never duplicate it in the browser.
       patientTransitionRef.current = null
@@ -591,11 +621,6 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       return
     }
     if (scenarioTransitionRef.current) return
-    // FiSevo is a setpoint, not a new patient transition.
-    if (link && previous.transition === patientTransitionSeconds && isFiSevoOnlyChange(previous.patient, patientState)) {
-      if (patientTransitionRef.current) patientTransitionRef.current.to = patientState
-      return
-    }
     if (patientTransitionSeconds <= 0) { effectivePatientRef.current = { ...patientState }; patientTransitionRef.current = null; return }
     patientTransitionRef.current = { from: { ...effectivePatientRef.current }, to: { ...patientState }, start: elapsed, duration: patientTransitionSeconds }
   }, [patientState, patientTransitionSeconds, v2PreviewEnabled, link])
@@ -914,7 +939,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             {module.auxiliaryMonitors.map((item) => (
               <button key={item.id} type="button" className="edumon-control-tile" onClick={() => setAuxiliaryMonitor(item.id)}><span>Extra monitor</span><strong>{item.shortLabel}</strong><small>{item.description}</small></button>
             ))}
-            <EdumonMonitorVentilatorStrip patientState={effectivePatientState} onPatientStateChange={setPatientState}
+            <EdumonMonitorVentilatorStrip patientState={link ? patientState : effectivePatientState} onPatientStateChange={setPatientState}
               linkedSimulation={Boolean(link)}
               onVentilatorInput={following ? connection?.requestSetting : undefined}
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
@@ -927,6 +952,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
           <Profiler id="anaesth-v2-controls" onRender={onV2Profile}>
             <EdumonWorkspacePanel
               patientState={effectivePatientState}
+              devicePatientState={link ? patientState : undefined}
               heartRateTarget={link?.role === 'instructor' ? {
                 value: patientState.heartRate,
                 set: heartRate => setPatientState(previous => ({ ...previous, heartRate })),
