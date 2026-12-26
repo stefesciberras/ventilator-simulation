@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { getInstructorAccount, subscribeToInstructorAccount } from '../teaching/account/InstructorAccountService'
 import { activateAction, getActiveEffects, getActionRuntimeSimulationTime, isActionToggleRunning, setActionIntensity, subscribeToActionRuntime } from '../edusim/actions/ActionRuntime'
+import type { SimulationActions } from '../session-management/useAnaesthConnection'
 import type { TeachingRole } from '../teaching/types'
 import { listEdusimActions, type EdusimActionDefinition, type EdusimActionEnvironment } from './actionLibrary'
 import { listCandidateActionPermissions, setCandidateActionPermission } from './sessionActionPermissions'
@@ -33,7 +34,7 @@ const CARDIOVASCULAR_EVENT_IDS = new Set(['hypertension', 'hypotension', 'tachyc
 const RESPIRATORY_EVENT_IDS = new Set(['apnoea', 'diaphragm-return', 'bronchospasm'])
 const MONITOR_EVENT_IDS = new Set(['monitor-inv-bp', 'monitor-bis', 'monitor-temp'])
 
-const FALLBACK_ANA_ACTIONS: EdusimActionDefinition[] = [
+export const FALLBACK_ANA_ACTIONS: EdusimActionDefinition[] = [
   { id: 'propofol', kind: 'drug', name: 'Propofol', short_press_action: 'momentary', long_press_action: null, duration_seconds: 0, description: 'Generic Propofol bolus: increases hypnotic effect, depresses spontaneous respiratory drive and lowers mean arterial pressure.', setting: 'ana', environments: ['edumon-ana'], effects: [
     { id: 'propofol-hypnotic-effect', target: 'anaesthesia.hypnoticEffect', operation: 'offset', value: 0.65, onsetSeconds: 25, durationSeconds: 180, recoverySeconds: 240 },
     { id: 'propofol-respiratory-drive', target: 'respiration.drive', operation: 'multiplier', value: 0.4, onsetSeconds: 20, durationSeconds: 150, recoverySeconds: 180 },
@@ -223,7 +224,7 @@ function EdumonActionButton({ definition, active, level, menuOpen, candidateEnab
   )
 }
 
-export function EdumonActionsPanel({ role = 'standalone' }: { role?: TeachingRole }) {
+export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?: TeachingRole; simulation?: SimulationActions }) {
   const environment = currentEnvironment()
   const productId = productIdForEnvironment(environment)
   const fallback = environment === 'edumon-ana' ? FALLBACK_ANA_ACTIONS : []
@@ -239,9 +240,10 @@ export function EdumonActionsPanel({ role = 'standalone' }: { role?: TeachingRol
 
   useEffect(() => {
     let active = true
+    if (simulation) return
     void listEdusimActions(environment).then((rows) => { if (active) setDefinitions(rows) }).catch(() => { if (active) setDefinitions(fallback) })
     return () => { active = false }
-  }, [environment])
+  }, [environment, Boolean(simulation)])
 
   useEffect(() => {
     let active = true
@@ -287,13 +289,22 @@ export function EdumonActionsPanel({ role = 'standalone' }: { role?: TeachingRol
   const currentLevel = (definition: EdusimActionDefinition): ActionLevel => {
     const running = runningToggleEffects(definition.id)[0]
     if (running) return levelFromIntensity(running.intensity)
+    if (simulation && !MONITOR_EVENT_IDS.has(definition.id))
+      return levelFromIntensity(simulation.actions?.level(definition.id) ?? 1)
     return ACTION_LEVEL_SELECTIONS.get(definition.id) ?? 'medium'
   }
 
   const trigger = (definition: EdusimActionDefinition) => {
     if (role === 'candidate' && !candidateCanUse(definition)) return
     const intensity = LEVEL_STEPS[currentLevel(definition)].scale
-    activateAction(definition, getActionRuntimeSimulationTime(), supportsLevel(definition) ? intensity : 1)
+    if (simulation && !MONITOR_EVENT_IDS.has(definition.id)) {
+      if (!simulation.actions) {
+        setPermissionStatus('Waiting for the action library')
+        return
+      }
+      setPermissionStatus(null)
+      simulation.send(simulation.actions.command(definition, supportsLevel(definition) ? intensity : 1, false))
+    } else activateAction(definition, getActionRuntimeSimulationTime(), supportsLevel(definition) ? intensity : 1)
     setLevelMenuActionId(null)
     if (definition.short_press_action === 'toggle') return
 
@@ -306,12 +317,22 @@ export function EdumonActionsPanel({ role = 'standalone' }: { role?: TeachingRol
 
   const selectLevel = (definition: EdusimActionDefinition, level: ActionLevel) => {
     if (role === 'candidate' && !candidateCanUse(definition)) return
+    if (simulation && !MONITOR_EVENT_IDS.has(definition.id)) {
+      if (simulation.actions) simulation.send(simulation.actions.command(definition, LEVEL_STEPS[level].scale, true))
+      setLevelMenuActionId(null)
+      return
+    }
     ACTION_LEVEL_SELECTIONS.set(definition.id, level)
     if (isRunningToggle(definition.id)) setActionIntensity(definition.id, LEVEL_STEPS[level].scale)
     setLevelMenuActionId(null)
   }
 
   const toggleCandidatePermission = async (definition: EdusimActionDefinition) => {
+    if (simulation) {
+      if (simulation.role === 'instructor' && simulation.actions)
+        simulation.send({ op: 'grant', action: definition.id, allowed: !simulation.actions.granted(definition.id) })
+      return
+    }
     if (role !== 'instructor' || definition.kind !== 'event' || definition.candidate_access === 'allowed') return
     const nextAllowed = !candidatePermissions.has(definition.id)
     setCandidatePermissions((current) => {
@@ -336,9 +357,11 @@ export function EdumonActionsPanel({ role = 'standalone' }: { role?: TeachingRol
   }
 
   const isActive = (definition: EdusimActionDefinition) => definition.short_press_action === 'toggle' ? isRunningToggle(definition.id) : flashing.has(definition.id)
-  const visibleDefinitions = role === 'candidate'
+  // Teaching filters the local list. V3 keeps the existing layout and
+  // authorises each clinical command against the pinned room catalogue.
+  const visibleDefinitions = role === 'candidate' && !simulation
     ? definitions.filter(candidateCanUse)
-    : definitions
+    : simulation?.actions?.definitions ?? definitions
   const drugs = visibleDefinitions.filter((definition) => definition.kind === 'drug')
   const events = visibleDefinitions.filter((definition) => definition.kind === 'event')
   const monitoring = events.filter((definition) => MONITOR_EVENT_IDS.has(definition.id))
@@ -352,8 +375,9 @@ export function EdumonActionsPanel({ role = 'standalone' }: { role?: TeachingRol
         active={isActive(definition)}
         level={currentLevel(definition)}
         menuOpen={levelMenuActionId === definition.id}
-        candidateEnabled={candidatePermissions.has(definition.id)}
-        permissionManaged={role === 'instructor' && definition.kind === 'event' && definition.candidate_access !== 'allowed'}
+        candidateEnabled={simulation ? Boolean(simulation.actions?.granted(definition.id)) : candidatePermissions.has(definition.id)}
+        permissionManaged={(simulation?.role ?? role) === 'instructor' && definition.kind === 'event' &&
+          definition.candidate_access !== 'allowed' && !(simulation && MONITOR_EVENT_IDS.has(definition.id))}
         onSelect={trigger}
         onLongPress={(action) => setLevelMenuActionId(action.id)}
         onPermissionToggle={toggleCandidatePermission}

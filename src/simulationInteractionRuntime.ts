@@ -5,6 +5,12 @@ const DOA_SLIDER_CLASS = 'loppjusim-doa-slider'
 
 let historyGuardInstalled = false
 let doaRuntimeInstalled = false
+let simulationOverride: (() => void) | undefined
+
+export function bindSimulationDepthOverride(handler: () => void) {
+  simulationOverride = handler
+  return () => { if (simulationOverride === handler) simulationOverride = undefined }
+}
 
 function isDepthOfAnaesthesiaSlider(target: EventTarget | null): target is HTMLInputElement {
   if (!(target instanceof HTMLInputElement) || target.type !== 'range') return false
@@ -56,6 +62,7 @@ export function installEdumonDoaInteractionRuntime(): void {
     if (!isDepthOfAnaesthesiaSlider(event.target)) return
     const slider = event.target
     slider.classList.add(DOA_SLIDER_CLASS)
-    supersedeActionTarget('anaesthesia.hypnoticEffect')
+    if (simulationOverride) simulationOverride()
+    else supersedeActionTarget('anaesthesia.hypnoticEffect')
   }, true)
 }

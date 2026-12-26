@@ -13,6 +13,8 @@ import { EdumonAnaGasControl } from './EdumonAnaGasControl'
 import type { SessionV2MonitorRuntime, SessionV2RespiratoryRuntime, SessionV2VentilatorChange } from './AnaesthSessionV2Preview'
 import { EdumonVentilatorControl } from './EdumonVentilatorControl'
 import { useSimulationWorkspaceView } from '../components/SimulationWorkspaceShell'
+import type { SimulationActions } from '../session-management/useAnaesthConnection'
+import type { ClinicalTarget } from '../session-management/clinicalTypes'
 import { EdumonActionsPanel } from './EdumonActionsPanel'
 import { SimulationControlFramework, type SimulationControlProfileDefinition, type SimulationControlTabDefinition } from '../components/SimulationControlFramework'
 import { SimulationTransitionTimeControl } from '../components/SimulationTransitionTimeControl'
@@ -30,6 +32,7 @@ interface EdumonWorkspacePanelProps {
   onTransitionSecondsChange: (seconds: number) => void
   teachingHost: TeachingHostAdapter
   actionsOnly?: boolean
+  simulation?: SimulationActions
   teachingRole?: TeachingRole
   teachingSessionId?: string | null
   candidateCount?: number
@@ -58,6 +61,7 @@ export function EdumonWorkspacePanel({
   onTransitionSecondsChange,
   teachingHost,
   actionsOnly = false,
+  simulation,
   teachingRole = 'standalone',
   teachingSessionId = null,
   candidateCount = 0,
@@ -132,13 +136,18 @@ export function EdumonWorkspacePanel({
     return () => window.clearInterval(timer)
   }, [patientState, teachingHost.appId])
 
+  const override = (target: ClinicalTarget) => {
+    if (simulation) simulation.send({ op: 'override', target })
+    else supersedeActionTarget(target)
+  }
+
   const applyProfile = (nextProfile: string) => {
     if (patientControlsLocked) return
     const values = resolvedProfiles[nextProfile]
     if (!values) return
     setProfile(nextProfile)
-    supersedeActionTarget('haemodynamics.heartRate')
-    supersedeActionTarget('haemodynamics.meanArterialPressure')
+    override('haemodynamics.heartRate')
+    override('haemodynamics.meanArterialPressure')
     onPatientStateChange({
       ...patientState,
       ...values,
@@ -162,7 +171,7 @@ export function EdumonWorkspacePanel({
     if (rhythm === 'svt' && heartRate < 140) heartRate = 180
     if (rhythm === 'ventricular-tachycardia' && heartRate < 110) heartRate = 160
     if (rhythm === 'sinus' && (heartRate < 60 || heartRate > 100)) heartRate = 78
-    supersedeActionTarget('haemodynamics.heartRate')
+    override('haemodynamics.heartRate')
     onPatientStateChange({ ...patientState, rhythm, heartRate })
   }
 
@@ -185,14 +194,14 @@ export function EdumonWorkspacePanel({
   const updateModelledHeartRate = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 30, 220)
-    supersedeActionTarget('haemodynamics.heartRate')
+    override('haemodynamics.heartRate')
     updatePatient({ heartRate: desired })
   }
 
   const updateModelledRespiratoryRate = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 0, 40)
-    supersedeActionTarget('respiration.drive')
+    override('respiration.drive')
     updateRespiratory({
       spontaneousRespiratoryRate: desired,
       respiratoryRate: respiratory.ventilatorMode === 'MANUAL' || respiratory.ventilatorMode === 'PSV' ? desired : respiratory.respiratoryRate,
@@ -223,7 +232,7 @@ export function EdumonWorkspacePanel({
     let diastolicPressure = modelledPatientState.diastolicPressure
     if (pressuresCoupled) diastolicPressure = clamp(modelledPatientState.diastolicPressure + (desired - modelledPatientState.systolicPressure) * 0.3, 20, 140)
     if (systolicPressure <= diastolicPressure) systolicPressure = Math.min(220, diastolicPressure + 1)
-    supersedeActionTarget('haemodynamics.meanArterialPressure')
+    override('haemodynamics.meanArterialPressure')
     onPatientStateChange({ ...patientState, systolicPressure, diastolicPressure })
   }
 
@@ -234,7 +243,7 @@ export function EdumonWorkspacePanel({
     let systolicPressure = modelledPatientState.systolicPressure
     if (pressuresCoupled) systolicPressure = clamp(modelledPatientState.systolicPressure + (desired - modelledPatientState.diastolicPressure) * 0.3, 40, 220)
     if (diastolicPressure >= systolicPressure) diastolicPressure = Math.max(20, systolicPressure - 1)
-    supersedeActionTarget('haemodynamics.meanArterialPressure')
+    override('haemodynamics.meanArterialPressure')
     onPatientStateChange({ ...patientState, systolicPressure, diastolicPressure })
   }
 
@@ -253,7 +262,7 @@ export function EdumonWorkspacePanel({
   }))
 
   const tabs: Array<SimulationControlTabDefinition<EdumonControlTab>> = [
-    { id: 'actions', label: 'ACTIONS', content: <EdumonActionsPanel role={teachingRole} /> },
+    { id: 'actions', label: 'ACTIONS', content: <EdumonActionsPanel role={teachingRole} simulation={simulation} /> },
     {
       id: 'patient',
       label: 'PATIENT',

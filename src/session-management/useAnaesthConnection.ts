@@ -2,14 +2,31 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { type AnaesthSnapshot, type CandidateSetting, validSnapshot, validSetting, settingValue } from './anaesthSnapshot.mjs'
 import { applyVentilatorRequest } from '../edumon/EdumonVentilatorControl'
 import { createInterventionChannel, type ExchangeReply, type InterventionAdapter } from './interventionChannel'
+import { bindSimulationDepthOverride } from '../simulationInteractionRuntime'
+import { createAnaesthActions, pinAnaesthCatalogue, type AnaesthActions } from './anaesthActions'
+import type { ClinicalCommand } from './clinicalTypes'
+import { listEdusimActions } from '../edumon/actionLibrary'
+import type { EdusimActionDefinition } from '../edumon/actionLibrary'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
+
+export type SimulationActions = {
+  role: SimulationLink['role']
+  actions?: AnaesthActions
+  send: (command: ClinicalCommand) => void
+  reset: () => Promise<boolean>
+}
 
 type Status = { message: string; ready: boolean; ended?: boolean; requested?: CandidateSetting; revision?: number }
 type Update = { sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
-  apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void) {
+  apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
+  fallback: EdusimActionDefinition[], restoreTime: (at: number) => void) {
   const [status, setStatus] = useState<Status>({ message: 'Connecting…', ready: false })
+  const [actions, setActions] = useState<AnaesthActions>()
+  const [actionMessage, setActionMessage] = useState('')
+  const [, refresh] = useState(0)
+  const active = useRef<ReturnType<typeof connectAnaesth> | null>(null)
   const submit = useRef<((change: CandidateSetting) => void) | null>(null)
   const requestSetting = useCallback((change: CandidateSetting) => submit.current?.(change), [])
   const current = useRef({ settings, apply, pause })
@@ -22,10 +39,55 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
         previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
+    const releaseDepth = bindSimulationDepthOverride(() => {
+      if (link.role === 'instructor') connection.send({ op: 'override', target: 'anaesthesia.hypnoticEffect' })
+    })
+    active.current = connection
     submit.current = connection.requestSetting
-    return () => { submit.current = null; connection.disconnect() }
+    let disposed = false
+    const load = async () => {
+      const library = await listEdusimActions('edumon-ana').catch(() => undefined)
+      if (disposed) return
+      const pinned = await pinAnaesthCatalogue(library ?? fallback, library ? 'library' : 'fallback')
+      if (disposed) return
+      const runtime = createAnaesthActions(pinned, restoreTime, setActionMessage, () => refresh(n => n + 1))
+      setActions(runtime)
+      connection.attachActions({
+        clinical: runtime.adapter,
+        onReset: runtime.adapter.reset,
+        apply: () => { throw new Error('Unsupported intervention') },
+        onReceipt: result => {
+          if (result.rejection || result.error) setActionMessage('Action not applied · ' + (result.rejection ?? result.error))
+          else if (result.sequence) setActionMessage('')
+        },
+      })
+    }
+    void load().catch(() => { if (!disposed) setActionMessage('Unable to verify action library') })
+    return () => {
+      disposed = true
+      releaseDepth()
+      active.current = null
+      submit.current = null
+      connection.disconnect()
+    }
+  }, [link, fallback, restoreTime])
+  const send = useCallback((command: ClinicalCommand) => {
+    if (!active.current?.send(command)) setActionMessage('Action not sent · Check connection')
+    else setActionMessage('')
+  }, [])
+  const reset = useCallback(async () => {
+    if (link?.role !== 'instructor') {
+      setActionMessage('Only the instructor can reset this simulation')
+      return false
+    }
+    const ok = await active.current?.reset()
+    if (!ok) setActionMessage('Reset not confirmed · Check connection')
+    else setActionMessage('')
+    return Boolean(ok)
   }, [link])
-  return link ? { ...status, requestSetting } : null
+  if (!link) return null
+  const simulation: SimulationActions = { role: link.role, actions, send, reset }
+  return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, simulation }
 }
 
 // Each connection owns a single request loop and one unacknowledged update.
@@ -34,8 +96,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   apply: (next: AnaesthSnapshot, initial: boolean) => void
   pause: () => void
 }, onStatus: (status: Status) => void, adapter?: InterventionAdapter) {
-  // Opt in only at the linked monitor boundary. No clinical adapter in this release.
-  const interventions = adapter && createInterventionChannel(link.role, adapter)
+  // Catalogue loading must not delay the existing settings/ventilator relay.
+  let interventions = adapter && createInterventionChannel(link.role, adapter)
   const controller = new AbortController()
   const { signal } = controller
   let timer: ReturnType<typeof setTimeout>
@@ -98,8 +160,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         // Keep the exact payload until acknowledged, including after a lost response.
         if (!pending && JSON.stringify(current().settings) !== sent) pending = current().settings
         const next = sequence + (pending ? 1 : 0)
+        const sentInterventions = interventions?.request()
         const reply = await request<Update & { candidate: string | null; change?: CandidateSetting }>('publish', {
-          room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: interventions?.request(),
+          room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions,
         })
         if (signal.aborted) return
         if (reply.sequence !== next) throw new RoomError(409, 'Settings are out of date.')
@@ -111,7 +174,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         if (pending) sent = JSON.stringify(pending)
         pending = undefined
-        interventions?.receive(reply.interventions)
+        if (sentInterventions) interventions?.receive(reply.interventions)
         update(reply.candidate ? 'Connected: ' + reply.candidate : 'Waiting for candidate monitor', true)
       } else {
         if (!proposal && received) {
@@ -123,8 +186,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           }
         }
         const outgoing = proposal
+        const sentInterventions = interventions?.request()
         const result = await request<Update & { online: boolean; pending?: boolean }>('follow', {
-          room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: interventions?.request(),
+          room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: sentInterventions,
         })
         if (signal.aborted) return
         if (!result.online) {
@@ -161,7 +225,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           initial = false
         }
         running = true
-        interventions?.receive(result.interventions)
+        if (sentInterventions) interventions?.receive(result.interventions)
         update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }
     } catch (cause) {
@@ -176,13 +240,20 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         delay = 1500
       }
     } finally {
-      if (!signal.aborted) timer = setTimeout(poll, delay)
+      if (!signal.aborted) timer = setTimeout(poll, delay === 700 && interventions?.busy ? 150 : delay)
     }
   }
   // A Strict Mode mount/unmount must not claim the instructor channel twice.
   timer = setTimeout(poll, 0)
   return {
-    interventions,
+    get interventions() { return interventions },
+    attachActions(next: InterventionAdapter) {
+      if (!signal.aborted && !interventions) interventions = createInterventionChannel(link.role, next)
+    },
+    send(command: ClinicalCommand) {
+      return interventions?.submitClinical(command, sequence)
+    },
+    reset() { return interventions?.resetClinical() ?? Promise.resolve(false) },
     disconnect() { controller.abort(); clearTimeout(timer); interventions?.close() },
     requestSetting(change: CandidateSetting) {
       if (instructor || signal.aborted || !running || !received || !validSetting(change, current().settings)) return

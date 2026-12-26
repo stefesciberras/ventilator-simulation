@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.14 — Anaesth Simulation Drugs and Events (26 December 2026, untested branch)
+
+- Step 3 connects the original Actions panel to the V3 room. The instructor checks the pinned Anaesth/all catalogue, candidate access and running instance before committing an intervention. Both local runtimes use the accepted simulation timestamp and unique press ID.
+- Add checkpoint import for active effects, overlapping doses, ongoing toggles, selected levels, release tails and room-specific event permissions. Keep a committed suffix for recovery after a lost response. Instructor reset fences old actions; manual overrides use the same queue.
+- Keep the existing transport, ventilator relay, layout, local clinical calculations and other modes. Display controls, scenario automation and full clock/physiology recovery are outside Step 3.
+- No tests, build, preview or deployment performed. See [V3 architecture](SESSION_ARCHITECTURE_V3.md) and [synchronisation matrix](SESSION_SYNCHRONISATION_MATRIX.md).
+
 ## 1.3.1.13 — Anaesth Simulation intervention transport (2026-12-26)
 
 - Added an opt-in V3 command exchange on the existing online room connection. Either participant can propose an inert test command. The instructor decides in order, and the room stores the result before acknowledgement. Each client applies accepted records in sequence, separately from ventilator settings.
