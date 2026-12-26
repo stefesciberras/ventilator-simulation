@@ -357,10 +357,11 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
   }
 
   const isActive = (definition: EdusimActionDefinition) => definition.short_press_action === 'toggle' ? isRunningToggle(definition.id) : flashing.has(definition.id)
-  const library = simulation?.actions?.definitions ?? definitions
-  const visibleDefinitions = role === 'candidate'
-    ? library.filter(candidateCanUse)
-    : library
+  // Teaching filters the local list. V3 keeps the existing layout and
+  // authorises each clinical command against the pinned room catalogue.
+  const visibleDefinitions = role === 'candidate' && !simulation
+    ? definitions.filter(candidateCanUse)
+    : simulation?.actions?.definitions ?? definitions
   const drugs = visibleDefinitions.filter((definition) => definition.kind === 'drug')
   const events = visibleDefinitions.filter((definition) => definition.kind === 'event')
   const monitoring = events.filter((definition) => MONITOR_EVENT_IDS.has(definition.id))
