@@ -29,6 +29,7 @@ interface EdumonWorkspacePanelProps {
   transitionSeconds: number
   onTransitionSecondsChange: (seconds: number) => void
   teachingHost: TeachingHostAdapter
+  actionsOnly?: boolean
   teachingRole?: TeachingRole
   teachingSessionId?: string | null
   candidateCount?: number
@@ -56,6 +57,7 @@ export function EdumonWorkspacePanel({
   transitionSeconds,
   onTransitionSecondsChange,
   teachingHost,
+  actionsOnly = false,
   teachingRole = 'standalone',
   teachingSessionId = null,
   candidateCount = 0,
@@ -353,10 +355,10 @@ export function EdumonWorkspacePanel({
       {v2RespiratoryState ? <div className="edumon-side-panel">
         <p>Use Expand preview for Session v2 actions and controls.</p>
       </div> : <SimulationControlFramework
-        activeTab={tab}
-        tabs={tabs}
+        activeTab={actionsOnly ? 'actions' : tab}
+        tabs={actionsOnly ? tabs.filter(item => item.id === 'actions') : tabs}
         onTabChange={setTab}
-        profiles={profiles}
+        profiles={actionsOnly ? [] : profiles}
         ariaLabel="EDUMON controls"
         className="edumon-side-panel"
         tabsClassName="edumon-control-tabs"
