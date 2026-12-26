@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type AnaesthSnapshot, type CandidateSetting, validSnapshot, validSetting, settingValue } from './anaesthSnapshot.mjs'
+import { type AnaesthSnapshot, type SimulationSetting, validSnapshot, validSetting, settingValue, withFiSevo } from './anaesthSnapshot.mjs'
+import type { MonitorPatientState } from '../edumon/types'
 import { applyVentilatorRequest } from '../edumon/EdumonVentilatorControl'
 import { createInterventionChannel, type ExchangeReply, type InterventionAdapter } from './interventionChannel'
 import { bindSimulationDepthOverride } from '../simulationInteractionRuntime'
@@ -16,7 +17,11 @@ export type SimulationActions = {
   reset: () => Promise<boolean>
 }
 
-type Status = { message: string; ready: boolean; ended?: boolean; requested?: CandidateSetting; revision?: number }
+function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
+  return change.setting === 'fiSevo' ? withFiSevo(patient, change.value) : applyVentilatorRequest(patient, change)
+}
+
+type Status = { pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
 type Update = { sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
@@ -27,8 +32,8 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const [actionMessage, setActionMessage] = useState('')
   const [, refresh] = useState(0)
   const active = useRef<ReturnType<typeof connectAnaesth> | null>(null)
-  const submit = useRef<((change: CandidateSetting) => void) | null>(null)
-  const requestSetting = useCallback((change: CandidateSetting) => submit.current?.(change), [])
+  const submit = useRef<((change: SimulationSetting) => void) | null>(null)
+  const requestSetting = useCallback((change: SimulationSetting) => submit.current?.(change), [])
   const current = useRef({ settings, apply, pause })
   current.current = { settings, apply, pause }
 
@@ -36,7 +41,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     if (!link) return
     const connection = connectAnaesth(link, () => current.current, next => {
       setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
-        previous.requested === next.requested && previous.revision === next.revision
+        previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
     const releaseDepth = bindSimulationDepthOverride(() => {
@@ -106,17 +111,19 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let sent = ''
   let pending: AnaesthSnapshot | undefined
   let received: AnaesthSnapshot | undefined
-  let proposal: { change: CandidateSetting; base: number } | undefined
+  let proposal: { change: SimulationSetting; base: number } | undefined
   // The native controls stay responsive. Coalesce successive slider inputs
   // before the next poll and retain only the latest value per setting.
-  const queued = new Map<CandidateSetting['setting'], CandidateSetting>()
+  const queued = new Map<SimulationSetting['setting'], SimulationSetting>()
   let notice = ''
   let noticeUntil = 0
   let initial = true
   let running = false
   const instructor = link.role === 'instructor'
   const update = (message: string, ready = false, ended = false) => {
-    onStatus({ message, ready, ended, requested: proposal?.change ?? queued.values().next().value, revision: sequence })
+    const latest = queued.get('fiSevo') ?? proposal?.change
+    const pendingFiSevo = latest?.setting === 'fiSevo' ? latest.value : undefined
+    onStatus({ message, ready, ended, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence })
   }
   const stop = () => {
     running = false
@@ -161,7 +168,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (!pending && JSON.stringify(current().settings) !== sent) pending = current().settings
         const next = sequence + (pending ? 1 : 0)
         const sentInterventions = interventions?.request()
-        const reply = await request<Update & { candidate: string | null; change?: CandidateSetting }>('publish', {
+        const reply = await request<Update & { candidate: string | null; change?: SimulationSetting }>('publish', {
           room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions,
         })
         if (signal.aborted) return
@@ -170,7 +177,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         // An instructor edit during the request wins over any earlier proposal.
         if (!pending && validSetting(reply.change, current().settings) && JSON.stringify(current().settings) === sent) {
           const settings = current().settings
-          current().apply({ ...settings, patient: applyVentilatorRequest(settings.patient, reply.change) }, false)
+          current().apply({ ...settings, patient: applySetting(settings.patient, reply.change) }, false)
         }
         if (pending) sent = JSON.stringify(pending)
         pending = undefined
@@ -209,7 +216,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           const accepted = result.snapshot && settingValue(result.snapshot, setting) === value
           rejected = !accepted
           if (rejected) queued.clear()
-          notice = accepted ? (setting === 'fio2' ? 'FiO₂ ' + value + '%' : setting === 'peep' ? 'PEEP ' + value + ' cmH₂O' : 'Ventilator setting') + ' applied'
+          notice = accepted ? (setting === 'fiSevo' ? 'FiSevo ' + value + '%' : setting === 'fio2' ? 'FiO₂ ' + value + '%' : setting === 'peep' ? 'PEEP ' + value + ' cmH₂O' : 'Ventilator setting') + ' applied'
             : 'Settings changed · Try again'
           noticeUntil = Date.now() + 3000
           proposal = undefined
@@ -219,7 +226,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           // proposal was rejected without another snapshot being returned.
           let next = received
           for (const change of queued.values()) {
-            if (validSetting(change, next)) next = { ...next, patient: applyVentilatorRequest(next.patient, change) }
+            // A pending FiSevo is a slider preview, never an input to the local gas model.
+            if (change.setting !== 'fiSevo' && validSetting(change, next)) next = { ...next, patient: applyVentilatorRequest(next.patient, change) }
           }
           current().apply(next, initial || !running)
           initial = false
@@ -255,7 +263,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
     },
     reset() { return interventions?.resetClinical() ?? Promise.resolve(false) },
     disconnect() { controller.abort(); clearTimeout(timer); interventions?.close() },
-    requestSetting(change: CandidateSetting) {
+    requestSetting(change: SimulationSetting) {
       if (instructor || signal.aborted || !running || !received || !validSetting(change, current().settings)) return
       if (!proposal && !queued.size && settingValue(received, change.setting) === change.value) return
       queued.set(change.setting, change)

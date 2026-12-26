@@ -3,7 +3,7 @@ import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFile } from 'node:fs/promises'
 import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
-import { validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
+import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../src/session-management/anaesthSnapshot.mjs'
 import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 
@@ -455,7 +455,7 @@ function monitor(link, settings, adapter) {
 const ownerLink = { role: 'instructor', session: activeRoom.session, room: activeRoom.room }
 const guestLink = { role: 'candidate', claim: activeClaim, room: activeRoom.room }
 const teacher = monitor(ownerLink, { ...snapshot, paused: false })
-const learner = monitor(guestLink, snapshot)
+let learner = monitor(guestLink, snapshot)
 await tick()
 await tick()
 assert.equal(learner.settings.paused, false)
@@ -562,6 +562,7 @@ for (const ventilatorMode of modes) {
   const view = { patient: { respiratory: { ventilatorMode } } }
   assert.ok(validSetting({ setting: 'mode', value: ventilatorMode }, view))
   for (const [setting, min, max, step, allowed] of [
+    ['fiSevo', 0, 8, 0.1, modes],
     ['fio2', 21, 100, 1, modes], ['peep', 0, 20, 1, modes],
     ['rate', 5, 40, 1, mandatory], ['tidalVolume', 250, 800, 10, [...volume, 'VG-PC']],
     ['ieRatio', 0.5, 8, 0.1, mandatory], ['inspiratoryFlow', 10, 140, 1, volume],
@@ -611,6 +612,42 @@ assert.equal(learner.settings.patient.respiratory.fio2, 0.45)
 assert.equal(learner.settings.patient.respiratory.peepCmH2O, 8)
 assert.equal(learner.settings.speed, 2)
 assert.equal(learner.settings.paused, false)
+// FiSevo alone is writable, in tenths of a percent, independently of ventilation.
+for (const value of ['2.3', null, NaN, Infinity, -0.1, 8.1, 2.35])
+  assert.equal(validSetting({ setting: 'fiSevo', value }, restored.settings), false)
+assert.equal(validSetting({ setting: 'fiSevo', value: 2, depth: 4 }, restored.settings), false)
+const beforeSevo = restored.settings
+const sevo = value => ({ setting: 'fiSevo', value })
+await requestVentilator(sevo(2.3))
+assert.deepEqual(restored.settings, { ...beforeSevo, patient: withFiSevo(beforeSevo.patient, 2.3) })
+assert.ok(isFiSevoOnlyChange(beforeSevo.patient, restored.settings.patient))
+assert.ok(!isFiSevoOnlyChange(beforeSevo.patient, { ...restored.settings.patient, heartRate: 90 }))
+learner.requestSetting(sevo(3.2))
+await cycle()
+learner.requestSetting(sevo(3.3))
+learner.requestSetting(sevo(3.4))
+assert.equal(learner.status.pendingFiSevo, 3.4)
+await cycle()
+lose = 'publish'
+await cycle()
+assert.equal(settingValue(learner.settings, 'fiSevo'), 3.2)
+assert.equal(learner.status.pendingFiSevo, 3.4)
+await cycle()
+await cycle()
+await cycle()
+assert.equal(learner.status.pendingFiSevo, undefined)
+assert.equal(settingValue(learner.settings, 'fiSevo'), 3.4)
+assert.deepEqual(learner.settings, restored.settings)
+learner.requestSetting(sevo(4))
+await cycle()
+restored.settings = { ...restored.settings, patient: withFiSevo(restored.settings.patient, 1.5) }
+await cycle()
+assert.equal(learner.status.pendingFiSevo, undefined)
+assert.equal(settingValue(learner.settings, 'fiSevo'), 1.5)
+learner.disconnect()
+learner = monitor(guestLink, snapshot)
+await cycle()
+assert.deepEqual(learner.settings, restored.settings)
 await call('replace', { session: activeRoom.session, revision: activeRoom.revision })
 await tick()
 await tick()

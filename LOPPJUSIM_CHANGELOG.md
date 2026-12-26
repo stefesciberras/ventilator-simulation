@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.15 — Anaesth Simulation FiSevo only (26 December 2026)
+
+- Share inspired sevoflurane (0–8% in 0.1% increments) through the existing instructor-approved settings relay. The candidate slider previews the last request; only the confirmed setpoint drives the local model. Rejoining restores the confirmed FiSevo.
+- Keep the setpoint separate from patient transitions. No changes to EtSevo, MAC, physiology, other controls or other modes.
+
 ## 1.3.1.14 — Anaesth Simulation Drugs and Events (26 December 2026, untested branch)
 
 - Step 3 connects the original Actions panel to the V3 room. The instructor checks the pinned Anaesth/all catalogue, candidate access and running instance before committing an intervention. Both local runtimes use the accepted simulation timestamp and unique press ID.

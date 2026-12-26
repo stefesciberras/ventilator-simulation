@@ -9,7 +9,7 @@ import { EdumonTeachingLibraries } from './EdumonTeachingLibraries'
 import { EdumonNibpControl } from './EdumonNibpControl'
 import { EdumonCapnographySurface } from './EdumonCapnographySurface'
 import { EdumonTemperatureSurface } from './EdumonTemperatureSurface'
-import { EdumonAnaGasControl } from './EdumonAnaGasControl'
+import { EdumonAnaGasControl, type SimulationFiSevo } from './EdumonAnaGasControl'
 import type { SessionV2MonitorRuntime, SessionV2RespiratoryRuntime, SessionV2VentilatorChange } from './AnaesthSessionV2Preview'
 import { EdumonVentilatorControl } from './EdumonVentilatorControl'
 import { useSimulationWorkspaceView } from '../components/SimulationWorkspaceShell'
@@ -33,6 +33,7 @@ interface EdumonWorkspacePanelProps {
   teachingHost: TeachingHostAdapter
   actionsOnly?: boolean
   simulation?: SimulationActions
+  simulationFiSevo?: SimulationFiSevo
   teachingRole?: TeachingRole
   teachingSessionId?: string | null
   candidateCount?: number
@@ -62,6 +63,7 @@ export function EdumonWorkspacePanel({
   teachingHost,
   actionsOnly = false,
   simulation,
+  simulationFiSevo,
   teachingRole = 'standalone',
   teachingSessionId = null,
   candidateCount = 0,
@@ -359,7 +361,7 @@ export function EdumonWorkspacePanel({
         </div>
       )}
       {teachingHost.appId === 'anaesth' && (
-        <EdumonAnaGasControl patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
+        <EdumonAnaGasControl simulationFiSevo={simulationFiSevo} patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
       )}
       {v2RespiratoryState ? <div className="edumon-side-panel">
         <p>Use Expand preview for Session v2 actions and controls.</p>

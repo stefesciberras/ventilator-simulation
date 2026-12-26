@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.15 — Anaesth Simulation FiSevo only
+
+The footer and instructor Physio control use the same `patient.anaestheticGases.fiSevoPercent` setpoint. The candidate footer proposes `{ setting: 'fiSevo', value }` via the existing settings exchange. The room validates 0–8% in 0.1% increments in every ventilation mode. The instructor retains priority. The latest pending request is only a slider preview, not a model input. Refresh restores the confirmed setpoint, not EtSevo or MAC history. A FiSevo-only edit does not restart a patient transition.
+
 ## Proposed 1.3.1.14 — Anaesth Simulation, Step 3 (not tested or deployed)
 
 The linked monitor adds a version-2 **intervention exchange inside V3**, not the separate Session Engine V2. The original probe path remains version 1. The [connection](src/session-management/useAnaesthConnection.ts) starts settings independently of the library load. Only the online Anaesth monitor attaches the [clinical adapter](src/session-management/anaesthActions.ts). Neither browser runs a second clinical model.
