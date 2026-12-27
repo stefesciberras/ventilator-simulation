@@ -49,6 +49,9 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
     if (!d || monitors.has(d.id)) throw new Error('Unknown clinical action')
     return d
   }
+  // A checkpoint carries one unjittered measurement, never waveform history.
+  // Only the instructor can publish checkpoints; a candidate only reads the seed.
+  let bisIndex: number | undefined
   let running = new Map<string, Running>()
   let selections = new Map<string, number>()
   let grants = new Set<string>()
@@ -71,7 +74,7 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
       if (!run) throw new Error('Untracked toggle')
       toggles.push([index(a.actionId), a.intensity, a.startedAtSimulationTime, run.instance, run.version])
     }
-    return { position, at: state.simulationTime, counter: state.counter, effects, toggles,
+    return { position, at: state.simulationTime, counter: state.counter, effects, toggles, bisIndex,
       selections: Array.from(selections, ([key, value]) => [index(key), value]),
       grants: Array.from(grants, index) }
   }
@@ -121,6 +124,7 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
     selections = nextSelections
     importActionRuntimeState({ simulationTime: state.at, counter: state.counter, activeEffects,
       activeToggleActions: [...activeToggleActions, ...local.activeToggleActions.filter(a => monitors.has(a.actionId))] })
+    bisIndex = state.bisIndex
     clock(state.at)
     changed()
   }
@@ -177,6 +181,7 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
   const adapter: ClinicalAdapter = {
     catalogue, checkpoint, restore, approve, apply, report, clock: getActionRuntimeSimulationTime,
     reset() {
+      bisIndex = undefined
       running.clear()
       selections.clear()
       clearActionRuntime()
@@ -192,7 +197,10 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
     return { op, action: d.id, intensity, instance: run?.instance ?? null, version: run?.version ?? 0 }
   }
 
-  return { adapter, command, definitions, level: (key: string) => selections.get(key),
+  return { adapter, command, definitions,
+    get bisIndex() { return bisIndex },
+    saveBisIndex: (index: number) => { bisIndex = index },
+    level: (key: string) => selections.get(key),
     granted: (key: string) => grants.has(key) }
 }
 

@@ -166,10 +166,11 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
         const physiology = resolvedAnaestheticPhysiology(current)
         const nextDepth = depthFromMac(nextEtSevo / SEVO_MAC_PERCENT, physiology.anaestheticSensitivity)
         if (lastAutoDepthRef.current !== nextDepth) {
+          const linkedStartup = Boolean(simulation) && lastAutoDepthRef.current === null
           lastAutoDepthRef.current = nextDepth
           // On refresh, local EtSevo starts at zero. It must not replace the
           // instructor's restored depth with "awake" and reset BIS to 100.
-          if (!following && physiology.depthOfAnaesthesia !== nextDepth) {
+          if (!following && !linkedStartup && physiology.depthOfAnaesthesia !== nextDepth) {
             const nextState = applyAnaestheticDepthEffects(current, nextDepth, physiology.anaestheticResponse)
             markSessionLogModelState(nextState)
             patientRef.current = nextState
@@ -181,7 +182,7 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [onPatientStateChange, externalV2Gas, following])
+  }, [onPatientStateChange, externalV2Gas, following, Boolean(simulation)])
 
   useEffect(() => () => {
     if (settleTimerRef.current != null) window.clearTimeout(settleTimerRef.current)
@@ -301,9 +302,9 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
   ) : null
 
   return <>
-    <Fragment key={simulation?.role === 'candidate' ? 'candidate-' + simulation.generation : 'local'}>
+    <Fragment key={simulation ? simulation.role + '-' + simulation.generation : 'local'}>
       <EdumonBisTrend key={bisResetEpoch} patientState={patientState}
-        candidateMonitor={simulation?.role === 'candidate' ? simulation.candidateMonitor ?? null : undefined}
+        simulation={simulation}
         v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />
     </Fragment>
     {footer}{overlay}{sideControl}

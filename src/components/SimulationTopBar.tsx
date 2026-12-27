@@ -106,6 +106,38 @@ export function SimulationTopBar({
   const publicBrandKicker = PUBLIC_PRODUCT_LABELS[brandKicker] ?? brandKicker
   const scenarioIndicator = useScenarioRuntimeIndicator()
   const sessionRecovery = useInstructorSessionRecovery()
+  const [availableVersion, setAvailableVersion] = useState<string | null>(null)
+  useEffect(() => {
+    if (!version || !import.meta.env.PROD) return
+    let request: AbortController | undefined
+    const check = async () => {
+      if (document.hidden || !navigator.onLine) return
+      request?.abort()
+      const current = new AbortController()
+      request = current
+      try {
+        const response = await fetch('/api/build', { cache: 'no-store', signal: current.signal })
+        if (!response.ok) return
+        const { version: latest } = await response.json()
+        if (!current.signal.aborted && typeof latest === 'string' && /^\d+\.\d+\.\d+\.\d+$/.test(latest)) {
+          setAvailableVersion(latest === version ? null : latest)
+        }
+      } catch { /* An offline or failed check must not interrupt a running session. */ }
+    }
+    void check()
+    window.addEventListener('pageshow', check)
+    window.addEventListener('online', check)
+    document.addEventListener('visibilitychange', check)
+    const timer = window.setInterval(check, 60_000)
+    return () => {
+      request?.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('pageshow', check)
+      window.removeEventListener('online', check)
+      document.removeEventListener('visibilitychange', check)
+    }
+  }, [version])
+
   const [resetOpen, setResetOpen] = useState(false)
   const [resetting, setResetting] = useState(false)
   const [restarting, setRestarting] = useState(false)
@@ -307,7 +339,10 @@ export function SimulationTopBar({
         {statusText && <span className={statusTextClassName || 'simulation-status-text'}>{statusText}</span>}
         {rightActions}
         {showPlatformMenu && <LoppjuSimPlatformMenu role={runMode} productLabel={publicBrandKicker} />}
-        {version && <span className="version">v{version}</span>}
+        {version && (availableVersion
+          ? <button type="button" className="top-about-button" onClick={() => window.location.reload()}
+              title={`Running v${version}. Reload when it is safe to interrupt the simulation.`}>Reload v{availableVersion}</button>
+          : <span className="version">v{version}</span>)}
         {onAbout && <button type="button" className="top-about-button" onClick={onAbout}>About</button>}
       </div>
     </header>

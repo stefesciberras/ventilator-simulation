@@ -26,7 +26,8 @@ function validClinical(command, instructor) {
 }
 
 function validCheckpoint(state, after) {
-  if (!fields(state, ['position', 'at', 'effects', 'toggles', 'counter', 'selections', 'grants']) ||
+  if (!fields(state, ['position', 'at', 'effects', 'toggles', 'counter', 'selections', 'grants', 'bisIndex']) ||
+      (state.bisIndex !== undefined && (!time(state.bisIndex) || state.bisIndex > 100)) ||
       state.position !== after || !time(state.at) || !count(state.counter)) return false
   const rows = (items, size, check) => Array.isArray(items) && items.length <= 2048 &&
     items.every(row => Array.isArray(row) && row.length === size && count(row[0]) && check(row))
@@ -184,7 +185,10 @@ export function exchange(room, request, actor) {
     scope.generation = ++log.generation
     log.head = 0
     delete log.lastAt
-    if (log.checkpoint) log.checkpoint = { ...log.checkpoint, position: 0, counter: 0, effects: [], toggles: [], selections: [] }
+    if (log.checkpoint) {
+      delete log.checkpoint.bisIndex
+      log.checkpoint = { ...log.checkpoint, position: 0, counter: 0, effects: [], toggles: [], selections: [] }
+    }
     for (const participant of [room.controller, room.candidate]) {
       if (participant?.interventions) {
         participant.interventions.acknowledged = participant.interventions.delivered = 0

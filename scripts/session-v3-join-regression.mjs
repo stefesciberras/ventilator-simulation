@@ -6,6 +6,7 @@ import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
 import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../src/session-management/anaesthSnapshot.mjs'
 import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
+import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
 
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
 assert.ok(config.durable_objects.bindings.some(b => b.name === 'SESSION_V3_ROOMS' && b.class_name === 'SessionV3Room'))
@@ -104,6 +105,14 @@ const production = new Miniflare(convertV4MiniflareOptions({
   durableObjects: { SESSION_V3_ROOMS: { className: 'SessionV3Room', useSQLite: true } },
 }))
 try {
+  const buildInfo = await production.dispatchFetch(origin + '/api/build')
+  assert.equal(buildInfo.status, 200)
+  assert.match(buildInfo.headers.get('cache-control'), /no-store/)
+  const { version } = await buildInfo.json()
+  for (const file of ['src/appVersion.ts', 'src/edumon/appVersion.ts']) {
+    assert.ok((await readFile(file, 'utf8')).includes("'" + version + "'"))
+  }
+  assert.match(await readFile('public/_headers', 'utf8'), /Cache-Control: no-store/)
   for (const [token, expected] of [[first, 200], [tokens.altered, 401], [tokens.anonymous, 401]]) {
     const response = await production.dispatchFetch(origin + '/api/session-v3/start', {
       method: 'POST', headers: { origin, authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-test-fault': 'network' },
@@ -369,7 +378,7 @@ const controls = await build({
     import { renderToStaticMarkup } from 'react-dom/server'
     import { EdumonApp } from './src/edumon/EdumonApp.tsx'
     import { EdumonVentilatorControl } from './src/edumon/EdumonVentilatorControl.tsx'
-    import { candidateMonitor } from './src/session-management/candidateMonitor.ts'
+    import { initialLinkedBis, candidateMonitor } from './src/session-management/candidateMonitor.ts'
     import { EdumonWorkspacePanel } from './src/edumon/EdumonWorkspacePanel.tsx'
     import { edumonAnaTeachingHost } from './src/teaching/hosts/edumon.ts'
     import { DEFAULT_MONITOR_STATE } from './src/edumon/types.ts'
@@ -379,7 +388,7 @@ const controls = await build({
     import { activateAction, clearActionRuntime, getActionRuntimeLog, isActionToggleRunning, setActionIntensity,
       deactivateAction, setActionRuntimeSimulationTime } from './src/edusim/actions/ActionRuntime.ts'
     import { setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled } from './src/edumon/monitorDisplayActions.ts'
-    export const monitorTools = { candidateMonitor, FALLBACK_ANA_ACTIONS, activateAction, clearActionRuntime,
+    export const monitorTools = { initialLinkedBis, candidateMonitor, FALLBACK_ANA_ACTIONS, activateAction, clearActionRuntime,
       isActionToggleRunning, setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled, getActionRuntimeLog }
     export const heartRatePanel = (heartRate, target) => renderToStaticMarkup(createElement(EdumonWorkspacePanel, {
       patientState: { ...DEFAULT_MONITOR_STATE, heartRate }, heartRateTarget: { value: target, set() {} },
@@ -457,7 +466,7 @@ for (const [mode, labels] of [['VC-AC', ['RR', 'VT', 'I:E', 'Flow', 'Plateau']],
 }
 console.log('Anaesth instructor and standalone tabs, candidate Actions-only workspace and shared controls passed.')
 
-const { candidateMonitor, FALLBACK_ANA_ACTIONS: defs, activateAction, clearActionRuntime, isActionToggleRunning,
+const { initialLinkedBis, candidateMonitor, FALLBACK_ANA_ACTIONS: defs, activateAction, clearActionRuntime, isActionToggleRunning,
   setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled, getActionRuntimeLog } = monitorTools
 const vc = { ...snapshot.patient, respiratory: { ventilatorMode: 'VC-AC', ventilatorSetTidalVolumeMl: 500,
   ventilatorInspiratoryFlowLMin: 30, peepCmH2O: 5 } }
@@ -476,6 +485,32 @@ const recovery = bronchospasm(vc, 32)
 assert.ok(normal.pressure < recovery.pressure && recovery.pressure < high.pressure)
 assert.deepEqual(bronchospasm(vc, 58), normal)
 clearActionRuntime()
+
+// A verified checkpoint seeds only recovery, never a setting or an action.
+const bisRoom = { controller: {}, candidate: {} }
+const bisHello = { v: 2, catalogue: key(), after: 0 }
+const bisScope = exchange(bisRoom, bisHello, 'instructor').scope
+const bisState = { position: 0, at: 20, effects: [], toggles: [], counter: 0, selections: [], grants: [], bisIndex: 43.6 }
+const bisRequest = { ...bisHello, scope: bisScope, checkpoint: bisState }
+assert.ok(validExchange(bisRequest, true))
+assert.equal(validExchange(bisRequest, false), false)
+for (const bisIndex of [101, -1, null, '43', NaN]) {
+  assert.equal(validExchange({ ...bisRequest, checkpoint: { ...bisState, bisIndex } }, true), false)
+}
+exchange(bisRoom, bisRequest, 'instructor')
+const bisRecovery = exchange(bisRoom, bisHello, 'candidate')
+assert.equal(bisRecovery.checkpoint.bisIndex, 43.6)
+assert.deepEqual(initialLinkedBis(3, undefined, bisRecovery.checkpoint.bisIndex), { index: 43.6, displayed: 44 })
+assert.deepEqual(initialLinkedBis(3, { index: 100, displayed: 100 }, 100), { index: 50, displayed: 50 })
+assert.deepEqual(initialLinkedBis(5), { index: 100, displayed: 100 })
+exchange(bisRoom, { ...bisHello, scope: bisScope, reset: crypto.randomUUID() }, 'instructor')
+assert.equal(exchange(bisRoom, bisHello, 'candidate').checkpoint.bisIndex, undefined)
+
+const instructorDisplay = candidateMonitor(guest.room, 0, 'instructor')
+instructorDisplay.saveBis(51.5, 54)
+assert.deepEqual(candidateMonitor(guest.room, 0, 'instructor').initialBis, { index: 51.5, displayed: 54 })
+assert.equal(candidateMonitor(guest.room, 1, 'instructor').initialBis, undefined)
+assert.equal(candidateMonitor(guest.room, 0).initialBis, undefined)
 
 // A candidate refresh restores only its local displays and last BIS sample.
 const display = candidateMonitor(guest.room, 0)

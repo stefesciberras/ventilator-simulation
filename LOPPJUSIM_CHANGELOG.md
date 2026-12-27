@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.18 — Online updates, BIS recovery and monitor alignment (27 December 2026)
+
+- Serve online pages and assets with no-store. Use the verified offline shell only on network failure. The version label offers a reload when a newer release is available, without interrupting an active simulation.
+- Wait for verified linked state before displaying BIS. Recover each role's local sample, with a bounded instructor index in the existing checkpoint for new tabs. Do not retain it across reset. Avoid an initial zero gas reading overwriting restored depth. No changes to the BIS model or HR transitions.
+- Align waveform and numeric rows using the same grid and padding, fit the display to the available width and preserve the full monitor height on tablet. Keep the existing minimum of three slots.
+
 ## 1.3.1.17 — Anaesth Simulation: candidate transitions and BIS recovery (26 December 2026)
 
 - Start linked vital-sign transitions before rendering the new target. Retarget from the current interpolated value. Keep the instructor HR dial on its target and avoid restarting a transition for unrelated settings.

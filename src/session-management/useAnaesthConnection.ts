@@ -14,7 +14,8 @@ import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
 
 export type SimulationActions = {
   generation?: number
-  candidateMonitor?: CandidateMonitor
+  localMonitor?: CandidateMonitor
+  ready: boolean
   role: SimulationLink['role']
   actions?: AnaesthActions
   send: (command: ClinicalCommand) => void
@@ -94,14 +95,14 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     else setActionMessage('')
     return Boolean(ok)
   }, [link])
-  const localMonitor = useMemo(() => link?.role === 'candidate' && status.generation !== undefined
-    ? candidateMonitor(link.room, status.generation) : undefined, [link, status.generation])
+  const localMonitor = useMemo(() => link && status.generation !== undefined
+    ? candidateMonitor(link.room, status.generation, link.role) : undefined, [link, status.generation])
   useEffect(() => {
     if (localMonitor && actions) return localMonitor.attach(actions.definitions)
   }, [localMonitor, actions])
   if (!link) return null
   const simulation: SimulationActions = {
-    role: link.role, actions, send, reset, generation: status.generation, candidateMonitor: localMonitor,
+    role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
   return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, simulation }
 }

@@ -1,4 +1,5 @@
 import type { EdusimActionDefinition } from '../edumon/actionLibrary'
+import { bisTargetForDepth } from '../edumon/sharedAnaestheticMeasurements.mjs'
 import { MONITOR_DISPLAY_ACTION_IDS as ids } from '../core/monitorDisplayCapabilities'
 import {
   isInstructorMonitorDisplayEnabled, setInstructorMonitorDisplay, subscribeToInstructorMonitorDisplays,
@@ -8,16 +9,27 @@ import {
 } from '../edusim/actions/ActionRuntime'
 
 const storageKey = 'loppjusim-v3-candidate-monitor'
-const toggles = [ids.bis, ids.invasiveBloodPressure, ids.temperature]
 type BisReading = { index: number; displayed: number }
-const inRange = (value: unknown) => typeof value === 'number' && value >= 0 && value <= 100
+const inRange = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 100
+
+export function initialLinkedBis(depth: number, saved?: BisReading, checkpoint?: number): BisReading {
+  // Ignore a default awake reading saved by an older client for a patient
+  // whose restored state already includes effective anaesthesia.
+  if (saved && (depth === 5 || saved.index < 100)) return saved
+  const index = inRange(checkpoint) && (depth === 5 || checkpoint < 100)
+    ? checkpoint : bisTargetForDepth(depth)
+  return { index, displayed: Math.round(index) }
+}
 
 // Only local presentation state belongs here. Never store a claim, replay a
 // clinical action or reuse a reading from an earlier simulation reset.
-export function candidateMonitor(room: string, generation: number) {
+export function candidateMonitor(room: string, generation: number, role: 'candidate' | 'instructor' = 'candidate') {
+  // Keep the existing candidate key and never mix the two roles in one tab.
+  const key = role === 'candidate' ? storageKey : storageKey + '-instructor'
+  const toggles = role === 'candidate' ? [ids.bis, ids.invasiveBloodPressure, ids.temperature] : [ids.bis]
   let saved: { room?: string; generation?: number; enabled?: unknown; bis?: BisReading } = {}
   try {
-    const data = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null')
+    const data = JSON.parse(sessionStorage.getItem(key) ?? 'null')
     if (data?.room === room && data.generation === generation) saved = data
   } catch { /* Storage may be blocked or malformed. */ }
   const enabled = Array.isArray(saved.enabled) ? saved.enabled : []
@@ -25,11 +37,11 @@ export function candidateMonitor(room: string, generation: number) {
   let bis = initialBis
   let visible: string[] = []
   const write = () => {
-    try { sessionStorage.setItem(storageKey, JSON.stringify({ room, generation, enabled: visible, bis })) }
+    try { sessionStorage.setItem(key, JSON.stringify({ room, generation, enabled: visible, bis })) }
     catch { /* Continue without tab recovery. */ }
   }
   return {
-    initialBis,
+    get initialBis() { return bis },
     saveBis(index: number, displayed: number) {
       bis = { index, displayed }
       write()
@@ -48,10 +60,10 @@ export function candidateMonitor(room: string, generation: number) {
         }))
         importActionRuntimeState({ ...state, activeToggleActions: [...state.activeToggleActions, ...local] })
       }
-      setInstructorMonitorDisplay(ids.capnography, enabled.includes(ids.capnography))
+      if (role === 'candidate') setInstructorMonitorDisplay(ids.capnography, enabled.includes(ids.capnography))
       const sync = () => {
         const next: string[] = toggles.filter(isActionToggleRunning)
-        if (isInstructorMonitorDisplayEnabled(ids.capnography)) next.push(ids.capnography)
+        if (role === 'candidate' && isInstructorMonitorDisplayEnabled(ids.capnography)) next.push(ids.capnography)
         if (next.join() !== visible.join()) {
           visible = next
           write()

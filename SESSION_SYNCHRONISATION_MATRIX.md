@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**BIS recovery and display · 27 December 2026 · v1.3.1.18** — Linked roles recover their local BIS sample or use the instructor checkpoint on initial negotiation. When neither exists, use the effective depth. Display selection and trend history remain local. The right-hand readings use the same grid tracks as the traces.
+
 **Candidate transitions and BIS recovery · 26 December 2026 · v1.3.1.17 (untested)** — Linked monitors interpolate from the previous value using the shared target and duration. A candidate refresh uses the local BIS sample for the same room and reset generation, or the effective depth if no sample exists. No shared timeline or history recovery is added.
 
 **Targeted Step 4b and refresh fixes · 26 December 2026 · v1.3.1.16** — Instructor HR shows the target. Bronchospasm feeds the capnogram and volume-mode pressure display. Candidate monitor selections and latest BIS survive a same-tab refresh in the same room and reset generation. Shared visibility and full recovery remain separate work.

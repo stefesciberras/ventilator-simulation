@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.18 — Linked BIS recovery
+
+The instructor can include a single optional unjittered BIS index (0–100) in the existing clinical checkpoint. The worker validates the value and removes it on reset. It is an initial measurement seed on verified recovery, not a live feed, a new command, or a display setting. No additional checkpoint is sent for BIS alone. Local tab samples are scoped to role, room and reset generation; without a usable local sample the verified index or the existing depth target seeds a new trend. No history is transferred. A linked monitor waits for the restored patient and actions before running BIS.
+
 ## 1.3.1.17 — Anaesth Simulation: linked transitions and candidate BIS
 
 The existing snapshot carries the target and transition duration. Each monitor starts from its previous value, or its current interpolated value on retargeting. The ramp uses local simulation time, so pause and speed still apply. The initial snapshot establishes a baseline, not a transition from the default patient. Neither elapsed ramp progress nor waveform history is transferred.

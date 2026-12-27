@@ -45,8 +45,15 @@ self.addEventListener('fetch', event => {
   const path = request.mode === 'navigate' && simulatorRoute ? manifest.shell : paths.has(url.pathname) ? url.pathname : null
   if (!path) return
   event.respondWith((async () => {
-    const cached = await (await caches.open(cacheName)).match(path)
-    return cached || fetch(request)
+    // Never serve an old deployment while online. The verified offline copy
+    // is a fallback for a network failure, not a substitute for an HTTP error.
+    try {
+      return await fetch(request, { cache: 'no-store' })
+    } catch (error) {
+      const cached = await (await caches.open(cacheName)).match(path)
+      if (cached) return cached
+      throw error
+    }
   })())
 })
 self.addEventListener('message', event => {

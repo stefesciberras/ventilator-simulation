@@ -1,3 +1,4 @@
+import { APP_VERSION } from '../src/appVersion'
 import { sessionV3Gateway } from './sessionV3Gateway'
 export { SessionV3Room } from './sessionV3Room.mjs'
 import { sessionV2Readiness } from './sessionV2Readiness.mjs'
@@ -38,6 +39,10 @@ export default {
       if (!env.LOCAL_PAIRING_ROOMS) return new Response('Automatic pairing unavailable', { status: 503 })
       const stub = env.LOCAL_PAIRING_ROOMS.get(env.LOCAL_PAIRING_ROOMS.idFromName(roomId))
       return stub.fetch(request)
+    }
+
+    if (url.pathname === '/api/build' && request.method === 'GET') {
+      return Response.json({ version: APP_VERSION }, { headers: { 'cache-control': 'no-store, max-age=0' } })
     }
 
     if (url.pathname === '/api/health') {
