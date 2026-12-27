@@ -11,6 +11,8 @@ export type NibpState = {
   nextAt?: number
   reading?: NibpSample & { measuredAt: number; cycle: number; interval: NibpInterval }
   now: number
+  cycleTime: number
+  rate: number
 }
 export type LinkedNibp = {
   instructor: boolean
@@ -38,9 +40,10 @@ export function createNibpChannel(sample?: (index: number) => NibpSample | undef
     },
     receive(reply?: NibpState) {
       if (!reply) return
-      // Only a new room revision changes the displayed time anchor. Normal
-      // polls must not restart the cuff animation or the countdown.
-      if (state?.revision !== reply.revision) state = { ...reply, receivedAt: performance.now() }
+      // A speed change updates the clock anchor, not the command revision.
+      if (state?.revision !== reply.revision || state.rate !== reply.rate) {
+        state = { ...reply, receivedAt: performance.now() }
+      }
       if (sent === pending || pending?.revision !== reply.revision) pending = undefined
     },
   }

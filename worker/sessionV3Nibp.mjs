@@ -23,22 +23,38 @@ export function exchangeNibp(room, input, now) {
   }
   if (!input) return
   const state = room.nibp ??= { generation, revision: 0, interval: 'off', cycle: 0 }
+  // Integrate the previous instructor speed up to this exchange. Keep the
+  // physical cuff on wall time, even while the automatic schedule is paused.
+  const rate = room.snapshot?.paused ? 0 : room.snapshot?.speed ?? 1
+  const previous = state.clock ?? { time: now, wall: now, rate }
+  const cycleTime = previous.time + Math.max(0, now - previous.wall) * previous.rate
+  state.clock = { wall: now, time: cycleTime, rate }
   const fresh = input.revision === state.revision
   if (state.active && now >= state.active.startedAt + duration) {
     const measuredAt = state.active.startedAt + duration
     state.reading = { ...state.active.sample, measuredAt, cycle: state.cycle, interval: state.interval }
     delete state.active
-    if (state.interval !== 'off') state.nextAt = measuredAt + intervals[state.interval]
+    // An extra reading retains its deadline. For a scheduled reading,
+    // account for the part of this poll interval after the cuff finished.
+    if (state.interval !== 'off' && state.nextAt === undefined) {
+      state.nextAt = cycleTime - (now - measuredAt) * previous.rate + intervals[state.interval]
+    }
     state.revision++
   }
   if (fresh && input.command) {
-    state.interval = input.command === 'stat' ? 'off' : input.command
-    delete state.nextAt
-    // Changing the interval or pressing STAT during inflation never overlaps it.
-    state.requested = !state.active && input.command !== 'off'
-    state.revision++
+    if (input.command !== 'stat') {
+      state.interval = input.command
+      delete state.nextAt
+      state.requested = !state.active && input.command !== 'off'
+      state.revision++
+    } else if (!state.active && !state.requested) {
+      state.requested = true
+      state.revision++
+    }
   }
-  if (state.nextAt !== undefined && now >= state.nextAt) {
+  // If a deadline falls inside a manual reading, wait for the cuff to
+  // finish, then request the due cycle once.
+  if (!state.active && state.nextAt !== undefined && cycleTime >= state.nextAt) {
     state.requested = true
     delete state.nextAt
     state.revision++
@@ -55,6 +71,6 @@ export function exchangeNibp(room, input, now) {
     startedAt: state.active.startedAt,
     peak: Math.min(220, Math.max(160, state.active.sample.systolic + 45)),
   }
-  return { now, generation, revision: state.revision, cycle: state.cycle, interval: state.interval,
+  return { now, cycleTime, rate, generation, revision: state.revision, cycle: state.cycle, interval: state.interval,
     requested: state.requested, nextAt: state.nextAt, reading: state.reading, active }
 }

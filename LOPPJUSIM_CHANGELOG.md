@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.20 — NIBP cycle timing and manual readings (27 December 2026)
+
+- Run the NIBP countdown and automatic interval on simulation time. Pause holds the countdown; speed changes affect only the remaining time. Keep the eight-second cuff measurement on real time.
+- Hold anywhere on the NIBP tile or select STAT for one reading without changing the interval or next deadline. If a cycle falls due during that reading, start it once the cuff is free.
+
 ## 1.3.1.19 — Anaesth V3 NIBP and candidate speed (27 December 2026)
 
 - Either linked monitor can request STAT, a 2/3/5-minute cycle or Off. One instructor sample drives both cuffs and the completed systolic, diastolic and MAP values. Reattachment restores the active cuff, last result and next due time. Only completed readings feed the local NIBP alarm source.

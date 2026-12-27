@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.20 — NIBP schedule
+
+The room advances the cycle clock at the last accepted instructor speed until the next exchange, using zero while paused. Both monitors use the returned clock and rate for the countdown. Standalone uses local simulation elapsed time. The eight-second cuff still runs on wall time. STAT and a hold on the tile request a single measurement without changing the interval or the existing deadline. A scheduled reading due during a manual one waits for the cuff to finish. Off still cancels the next cycle.
+
 ## 1.3.1.19 — NIBP and speed ownership
 
 The authenticated publish/follow exchange carries an optional NIBP request and room state, separate from the patient snapshot, ventilator proposal and intervention queue. Either role can select STAT, a 2/3/5-minute cycle or Off. The room accepts commands against its cuff revision; a retry cannot repeat a cycle. Only the instructor supplies a sample using the existing measurement function. The room shares the start and peak, then releases the same completed reading to both monitors after eight seconds. Changing a setting during a cycle does not restart the cuff. Off cancels the next cycle, not the current reading. STAT selects one reading and disables automatic repeats.

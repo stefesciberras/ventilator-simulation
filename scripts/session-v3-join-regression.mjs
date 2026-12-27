@@ -816,7 +816,7 @@ try {
     sampled.push(index)
     return { systolic: 120 + 3 * index, diastolic: 75, mean: 90 + index }
   }
-  let primary = monitor(host, snapshot, undefined, take)
+  let primary = monitor(host, { ...snapshot, paused: false }, undefined, take)
   let follower = monitor(guest, snapshot)
   const poll = async (count = 1) => {
     for (let i = 0; i < count; i++) await tick()
@@ -846,8 +846,23 @@ try {
   await poll(2)
   assert.equal(follower.status.nibp.nextAt, clock + 120000)
   assert.deepEqual(follower.status.nibp.reading, primary.status.nibp.reading)
+  // Speed and pause must reach both displays even without a cuff revision.
+  const due = follower.status.nibp.nextAt
+  primary.settings = { ...primary.settings, speed: 2 }
+  await poll(2)
+  assert.equal(follower.status.nibp.rate, 2)
+  clock += 5000
+  primary.settings = { ...primary.settings, paused: true }
+  await poll(2)
+  assert.equal(follower.status.nibp.rate, 0)
+  assert.equal(due - follower.status.nibp.cycleTime, 110000)
+  clock += 5000
+  primary.settings = { ...primary.settings, paused: false }
+  await poll(2)
+  assert.equal(follower.status.nibp.rate, 2)
+  assert.equal(due - follower.status.nibp.cycleTime, 110000)
   // Keep the normal lease alive and exercise the exact automatic deadline.
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 11; i++) {
     clock += 5000
     await poll(2)
   }
@@ -869,7 +884,7 @@ try {
   assert.deepEqual(sampled, [0, 1, 2])
   assert.equal(follower.status.nibp.cycle, 3)
   assert.deepEqual(follower.status.nibp.active, primary.status.nibp.active)
-  assert.equal(stored.sequence, 2) // only the instructor reattachment changed settings
+  assert.equal(stored.sequence, 5) // instructor reattachment and three clock updates
   primary.disconnect()
   follower.disconnect()
   assert.equal(timers.size, 0)
@@ -895,6 +910,36 @@ for (const [interval, delay] of [['2m', 120000], ['3m', 180000], ['5m', 300000]]
   assert.equal(reset.reading, undefined)
   assert.equal(reset.active, undefined)
 }
-console.log('V3 NIBP: role permissions, shared timing, retry, cycling and recovery passed.')
+// A manual reading never re-arms the automatic interval, even if the
+// original deadline falls during the manual cuff.
+for (const remaining of [60000, 3000]) {
+  const room = { snapshot: { speed: 1, paused: false } }
+  const sample = { systolic: 120, diastolic: 75, mean: 90 }
+  const at = (wall, request = {}) => exchangeNibp(room, { revision: room.nibp?.revision ?? 0, ...request }, wall)
+  at(0, { command: '2m', sample })
+  const due = at(8000).nextAt
+  const start = due - remaining
+  const extra = at(start, { command: 'stat', sample })
+  assert.equal(extra.interval, '2m')
+  assert.equal(extra.nextAt, due)
+  assert.equal(extra.cycle, 2)
+  assert.equal(at(start + 1000, { command: 'stat', sample }).cycle, 2)
+  const during = at(start + 7000)
+  assert.equal(during.nextAt, due)
+  assert.equal(during.requested, false)
+  const done = at(start + 8000)
+  assert.equal(done.reading.cycle, 2)
+  assert.equal(done.requested, remaining < 8000)
+  if (remaining > 8000) {
+    assert.equal(done.nextAt, due)
+    assert.equal(at(due - 1).requested, false)
+    assert.equal(at(due).requested, true)
+  }
+  const resumed = at(Math.max(due, start + 8000), { sample })
+  assert.equal(resumed.cycle, 3)
+  assert.equal(resumed.nextAt, undefined)
+  assert.equal(at(resumed.now + 8000).nextAt, resumed.now + 128000)
+}
+console.log('V3 NIBP: role permissions, speed, pause, STAT, retry, cycling and recovery passed.')
 await testInterventionClients({ browser, monitor, tick, call, snapshot, key, loseReply: action => { lose = action } })
 await testInterventionStorage(snapshot)

@@ -48,6 +48,7 @@ interface EdumonWorkspacePanelProps {
   v2RespiratoryState?: SessionV2RespiratoryRuntime
   onV2VentilatorChange?: (change: SessionV2VentilatorChange) => void
   onV2NibpMeasure?: () => void
+  nibpTimeMs?: number
   v2NibpReading?: { systolic: number; diastolic: number; mean: number; measuredAtSimulationTime: number } | null
   onV2TofMeasure?: () => void
   sessionPanel?: ReactNode
@@ -79,6 +80,7 @@ export function EdumonWorkspacePanel({
   v2RespiratoryState,
   onV2VentilatorChange,
   onV2NibpMeasure,
+  nibpTimeMs = 0,
   v2NibpReading,
   onV2TofMeasure,
   sessionPanel,
@@ -360,7 +362,7 @@ export function EdumonWorkspacePanel({
 
   return (
     <>
-      <EdumonNibpControl linked={simulation?.nibp} patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
+      <EdumonNibpControl timeMs={nibpTimeMs} linked={simulation?.nibp} patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
       <EdumonCapnographySurface patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
       <EdumonTemperatureSurface patientState={patientState} />
       {view === 'instructor' && (

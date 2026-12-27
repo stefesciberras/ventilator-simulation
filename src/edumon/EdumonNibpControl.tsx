@@ -106,7 +106,8 @@ function playNibpStartSound(audioContextRef: React.MutableRefObject<AudioContext
   pump.stop(now + 2.2)
 }
 
-export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure }: {
+export function EdumonNibpControl({ patientState, linked, timeMs, v2Reading, onV2Measure }: {
+  timeMs: number
   linked?: LinkedNibp
   patientState: MonitorPatientState
   v2Reading?: { systolic: number; diastolic: number; mean: number; measuredAtSimulationTime: number } | null
@@ -125,7 +126,8 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
   onV2MeasureRef.current = onV2Measure
   const cycleIndexRef = useRef(0)
   const timerRef = useRef<number | null>(null)
-  const scheduledRef = useRef<number | null>(null)
+  const timeRef = useRef(timeMs)
+  const nextAtRef = useRef(localNextAt)
   const longPressTimerRef = useRef<number | null>(null)
   const longPressTriggeredRef = useRef(false)
   const measuringRef = useRef(false)
@@ -134,7 +136,8 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
   const popoverRef = useRef<HTMLDivElement | null>(null)
 
   patientRef.current = patientState
-  intervalRef.current = localInterval
+  timeRef.current = timeMs
+  nextAtRef.current = localNextAt
 
   useEffect(() => {
     const findHost = () => {
@@ -169,9 +172,7 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
 
   const clearTimers = useCallback(() => {
     if (timerRef.current != null) window.clearInterval(timerRef.current)
-    if (scheduledRef.current != null) window.clearTimeout(scheduledRef.current)
     timerRef.current = null
-    scheduledRef.current = null
   }, [])
 
   const clearLongPressTimer = useCallback(() => {
@@ -182,7 +183,6 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
   const startMeasurement = useCallback(() => {
     if (measuringRef.current) return
     clearTimers()
-    setLocalNextAt(undefined)
     measuringRef.current = true
     setOpen(false)
     setPhase('inflating')
@@ -213,11 +213,19 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
       } else onV2MeasureRef.current?.()
       const selected = intervalRef.current
       logMeasurement(target, selected)
-      if (selected === 'off') return
-      setLocalNextAt(performance.now() + INTERVAL_MS[selected])
-      scheduledRef.current = window.setTimeout(startMeasurement, INTERVAL_MS[selected])
+      if (selected !== 'off' && nextAtRef.current === undefined) {
+        setLocalNextAt(timeRef.current + INTERVAL_MS[selected])
+      }
     }, 80)
   }, [clearTimers, v2Reading !== undefined])
+
+  // Standalone uses the existing simulation clock. A manual cuff can
+  // finish without moving the next automatic deadline.
+  useEffect(() => {
+    if (linked || localNextAt === undefined || timeMs < localNextAt || measuringRef.current) return
+    setLocalNextAt(undefined)
+    startMeasurement()
+  }, [linked, localNextAt, timeMs, localPhase, startMeasurement])
 
   useEffect(() => () => {
     clearTimers()
@@ -248,15 +256,16 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
   const nextAt = linked ? shared?.nextAt : localNextAt
   const [, setTick] = useState(0)
   useEffect(() => {
-    if (!shared?.active && nextAt === undefined) return
+    if (!shared?.active && (shared?.nextAt === undefined || shared.rate === 0)) return
     const timer = window.setInterval(() => setTick(value => value + 1), shared?.active ? 80 : 250)
     return () => window.clearInterval(timer)
-  }, [shared?.active, nextAt])
+  }, [shared?.active, shared?.nextAt, shared?.rate])
   const now = shared ? shared.now + (performance.now() - shared.receivedAt) : performance.now()
   const cuff = shared?.active && cuffAt(shared.active.peak, Math.max(0, now - shared.active.startedAt))
   const phase = linked ? cuff?.phase ?? 'idle' : localPhase
   const cuffPressure = linked ? cuff?.pressure ?? 0 : localPressure
-  const remainingMs = nextAt === undefined ? 0 : Math.max(0, nextAt - now)
+  const cycleTime = shared ? shared.cycleTime + (performance.now() - shared.receivedAt) * shared.rate : timeMs
+  const remainingMs = nextAt === undefined ? 0 : Math.max(0, nextAt - cycleTime)
   const remaining = interval !== 'off' && nextAt !== undefined ? clamp(remainingMs / INTERVAL_MS[interval], 0, 1) : null
 
   const select = (command: NibpCommand) => {
@@ -265,18 +274,16 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
       linked.send(command)
       return
     }
-    const next = command === 'stat' ? 'off' : command
-    setIntervalMode(next)
-    intervalRef.current = next
-    if (scheduledRef.current != null) {
-      window.clearTimeout(scheduledRef.current)
-      scheduledRef.current = null
+    if (command !== 'stat') {
+      setIntervalMode(command)
+      intervalRef.current = command
+      setLocalNextAt(undefined)
     }
-    setLocalNextAt(undefined)
-    if (command !== 'off' && !measuringRef.current) startMeasurement()
+    if (command !== 'off') startMeasurement()
   }
 
-  const handleStartPointerDown = () => {
+  const handlePointerDown = (event: React.PointerEvent) => {
+    if (!event.isPrimary || event.button !== 0) return
     clearLongPressTimer()
     longPressTriggeredRef.current = false
     longPressTimerRef.current = window.setTimeout(() => {
@@ -286,18 +293,10 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
     }, LONG_PRESS_MS)
   }
 
-  const handleStartPointerUp = () => {
-    clearLongPressTimer()
-    if (longPressTriggeredRef.current) {
-      longPressTriggeredRef.current = false
-      return
-    }
-    setOpen(true)
-  }
-
-  const handleStartPointerCancel = () => {
-    clearLongPressTimer()
-    longPressTriggeredRef.current = false
+  const handleClick = (event: React.MouseEvent, toggle: boolean) => {
+    // A held pointer also emits a click on release. Keep keyboard activation.
+    if (event.detail !== 0 && longPressTriggeredRef.current) return
+    setOpen(value => toggle ? !value : true)
   }
 
   if (!host) return null
@@ -311,13 +310,15 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
   const phaseDetail = phase === 'idle' ? (shared?.requested ? 'Starting…' : cycleDetail) : `Cuff mmHg · ${phase === 'inflating' ? 'inflating' : 'measuring'}`
 
   return createPortal(<>
-    <div ref={tileRef} className={`edumon-control-tile edumon-nibp-tile ${phase !== 'idle' ? 'measuring' : ''}`}>
-      <button type="button" className="edumon-nibp-display-button" onClick={() => setOpen((value) => !value)} aria-expanded={open} aria-haspopup="dialog" title="NIBP — open measurement controls">
+    <div ref={tileRef} onPointerDown={handlePointerDown} onPointerUp={clearLongPressTimer}
+      onPointerCancel={clearLongPressTimer} onPointerLeave={clearLongPressTimer}
+      onContextMenu={event => event.preventDefault()} className={`edumon-control-tile edumon-nibp-tile ${phase !== 'idle' ? 'measuring' : ''}`}>
+      <button type="button" className="edumon-nibp-display-button" onClick={event => handleClick(event, true)} aria-expanded={open} aria-haspopup="dialog" title="NIBP — tap for controls or hold for one reading">
         <span>NIBP</span><strong>{status}</strong>
         {meanDetail && <small className="edumon-nibp-map">{meanDetail}</small>}
         {phaseDetail && <small className="edumon-nibp-phase-detail">{phaseDetail}</small>}
       </button>
-      <button type="button" className="edumon-nibp-start-button" onPointerDown={handleStartPointerDown} onPointerUp={handleStartPointerUp} onPointerCancel={handleStartPointerCancel} onPointerLeave={clearLongPressTimer} onContextMenu={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(true) } }} title="Press to open NIBP controls. Long press for one immediate reading." aria-label="Start NIBP">
+      <button type="button" className="edumon-nibp-start-button" onClick={event => handleClick(event, false)} title="Press to open NIBP controls. Long press for one immediate reading." aria-label="Start NIBP">
         <span className="edumon-nibp-start-label">START</span><span className="edumon-nibp-start-icon" aria-hidden="true">▶</span>
       </button>
       {remaining !== null && <div className="edumon-nibp-countdown" role="progressbar"
@@ -330,7 +331,7 @@ export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure
       <div ref={popoverRef} className="edumon-nibp-popover" role="dialog" aria-label="NIBP measurement settings">
         <div className="edumon-nibp-popover-heading"><strong>NIBP</strong><span>Measurement interval</span></div>
         <div className="edumon-nibp-intervals">
-          <button type="button" onClick={() => select('stat')}>STAT</button>
+          <button type="button" title="One reading without changing the cycle" onClick={() => select('stat')}>STAT</button>
           {(['2m', '3m', '5m'] as NibpInterval[]).map((option) => <button key={option} type="button" className={interval === option ? 'active' : ''} onClick={() => select(option)}>{option.toUpperCase()}</button>)}
           <button type="button" className={interval === 'off' ? 'active' : ''} onClick={() => select('off')}>Off</button>
         </div>
