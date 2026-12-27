@@ -8,6 +8,7 @@ import { applyAnaestheticDepthEffects, depthFromMac, resolvedAnaestheticPhysiolo
 import { advanceEndTidalSevo, estimatedAlveolarVentilationLMin, SEVO_MAC_PERCENT } from './sharedVolatilePhysiology.mjs'
 import { currentNeuromuscularBlock, currentTofMinimumCount } from './actionPhysiology'
 import { tofReadingFromBlock } from './sharedAnaestheticMeasurements.mjs'
+import { tofStorage, type TofReading } from '../session-management/tof'
 import type { SimulationActions } from '../session-management/useAnaesthConnection'
 import { EdumonBisTrend } from './EdumonBisTrend'
 import {
@@ -18,7 +19,7 @@ import {
 } from './types'
 import './edumon-ana-gases.css'
 
-type TofReading = { count: number; ratio: number; measuredAt: number }
+const standaloneTof = tofStorage('standalone')
 
 export interface SimulationFiSevo {
   role: 'instructor' | 'candidate'
@@ -82,7 +83,9 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
   const [etSevo, setEtSevo] = useState(0)
   const [bisResetEpoch, setBisResetEpoch] = useState(0)
   const [etO2, setEtO2] = useState(16)
-  const [tofReading, setTofReading] = useState<TofReading | null>(null)
+  const [tofReading, setTofReading] = useState<TofReading | null>(() =>
+    !simulation && !v2MonitorState ? standaloneTof.load()?.reading ?? null : null)
+  const [tofHighlight, setTofHighlight] = useState(false)
   const [tofMeasuring, setTofMeasuring] = useState(false)
 
   // Patient interpolation omits nested settings. Use only the confirmed target for gas kinetics.
@@ -98,7 +101,24 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
   const following = simulation?.role === 'candidate'
   const displayedEtSevo = externalV2Gas ? v2VolatileState.etSevoPercent : etSevo
   const displayedMac = displayedEtSevo == null ? null : displayedEtSevo / SEVO_MAC_PERCENT
-  const tofValue = v2MonitorState !== undefined ? v2MonitorState.tofReading : tofReading
+  const linkedTof = simulation?.tof
+  const tofValue = v2MonitorState !== undefined ? v2MonitorState.tofReading : simulation ? linkedTof?.state?.reading : tofReading
+  const highlightUntil = simulation?.role === 'instructor' ? linkedTof?.state?.highlightUntil : undefined
+
+  useEffect(() => {
+    const remaining = (highlightUntil ?? 0) - performance.now()
+    setTofHighlight(remaining > 0)
+    if (remaining <= 0) return
+    const timer = window.setTimeout(() => setTofHighlight(false), remaining)
+    return () => window.clearTimeout(timer)
+  }, [highlightUntil])
+
+  // An old timeout cannot complete a measurement in another reset generation.
+  useEffect(() => {
+    if (tofTimerRef.current != null) window.clearTimeout(tofTimerRef.current)
+    tofTimerRef.current = null
+    setTofMeasuring(false)
+  }, [simulation?.role, linkedTof?.state?.scope])
 
   useEffect(() => {
     const resetAnaestheticGasRuntime = () => {
@@ -114,12 +134,14 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
       setEtSevo(0)
       setBisResetEpoch((previous) => previous + 1)
       setEtO2(16)
+      if (!simulation && !v2MonitorState) standaloneTof.clear()
       setTofReading(null)
+      setTofHighlight(false)
       setTofMeasuring(false)
     }
     window.addEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, resetAnaestheticGasRuntime)
     return () => window.removeEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, resetAnaestheticGasRuntime)
-  }, [])
+  }, [Boolean(simulation), Boolean(v2MonitorState)])
 
   useEffect(() => {
     const findHosts = () => {
@@ -236,14 +258,19 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
 
   const startTofMeasurement = () => {
     if (v2MonitorState !== undefined) { onV2TofMeasure?.(); return }
-    if (tofMeasuring) return
+    if (tofMeasuring || tofTimerRef.current != null) return
+    const finish = linkedTof?.start()
+    if (simulation && !finish) return
     setTofMeasuring(true)
-    if (tofTimerRef.current != null) window.clearTimeout(tofTimerRef.current)
     tofTimerRef.current = window.setTimeout(() => {
       tofTimerRef.current = null
       const simulationTime = getActionRuntimeSimulationTime()
       const reading = tofReadingFromBlock(currentNeuromuscularBlock(simulationTime), currentTofMinimumCount(simulationTime))
-      setTofReading({ ...reading, measuredAt: Date.now() })
+      if (finish) finish(reading)
+      else {
+        setTofReading(reading)
+        standaloneTof.save(reading)
+      }
       setTofMeasuring(false)
       void recordSessionLogEvent({
         category: 'device',
@@ -257,11 +284,11 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
 
   const footer = footerHost ? createPortal(
     <>
-      <button type="button" className={`edumon-tof-container ${tofMeasuring ? 'measuring' : ''}`.trim()} onClick={startTofMeasurement} disabled={tofMeasuring || (v2MonitorState !== undefined && !onV2TofMeasure)} aria-label={tofMeasuring ? 'TOF measurement in progress' : 'Start TOF measurement'} title="Press to perform an intermittent TOF measurement">
+      <button type="button" className={`edumon-tof-container ${tofMeasuring ? 'measuring' : ''} ${tofHighlight ? 'candidate-activation' : ''}`.trim()} onClick={startTofMeasurement} disabled={tofMeasuring || (v2MonitorState !== undefined && !onV2TofMeasure)} aria-label={tofMeasuring ? 'TOF measurement in progress' : 'Start TOF measurement'} title="Press to perform an intermittent TOF measurement">
         <span className="edumon-tof-title">TOF</span>
         <span className="edumon-tof-reading"><small>Count</small><strong>{tofValue?.count ?? '—'}</strong></span>
         <span className="edumon-tof-reading"><small>Ratio</small><strong>{tofValue ? tofValue.ratio.toFixed(1) : '—'}</strong></span>
-        <span className="edumon-tof-status">{v2MonitorState !== undefined ? (tofValue ? 'Last' : 'Press') : tofMeasuring ? 'MEAS' : tofReading ? 'Last' : 'Press'}</span>
+        <span className="edumon-tof-status">{v2MonitorState !== undefined ? (tofValue ? 'Last' : 'Press') : tofMeasuring ? 'MEAS' : tofValue ? 'Last' : 'Press'}</span>
       </button>
       <section className="edumon-ana-gas-footer" aria-label="Anaesthetic gas monitoring">
         <div className="edumon-gas-group edumon-gas-group-o2">

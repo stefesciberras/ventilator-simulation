@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 5c · 27 December 2026 · v1.3.1.21** — The candidate sends TOF activation and the completed measurement to the instructor only. The instructor sees a two-second amber border. Both roles restore their last displayed reading after refresh without repeating the measurement.
+
 **Step 5b · 27 December 2026 · v1.3.1.20** — NIBP intervals use simulation time. STAT and a hold anywhere on the tile preserve the next automatic deadline. The cuff still runs for eight real seconds.
 
 **Step 5b · 27 December 2026 · v1.3.1.19** — NIBP commands from either role use a separate room revision. The instructor supplies the reading; both display the same cuff, completed result and countdown. The V3 candidate follows speed without editing it. Physical checks remain with the user.
@@ -183,7 +185,7 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | Inv BP / BIS / Temp instructor-only copies | Actions.renderInstructorOnlyMonitors | Displays.INSTRUCTOR_ONLY_MONITORS | Teaching only | No | Legacy only | Local | Preference | Keep instructor-only overrides independent from shared switches; no new panel |
 | EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Injected separately; distinguish instructor-only copy from shared scenario setting. Never broadcast pointer or waveform samples |
 | BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Candidate refresh restores local visibility and latest BIS only; new trend segment, no continuous samples. Shared visibility remains separate. |
-| TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | Local | Both | Measurement | Share one request and result with measurement ID and time. Restore last reading and pending status, not a second stimulation |
+| TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | C→I only | C→I only | Measurement | Instructor measurements stay local. Candidate press highlights the instructor tile; the result updates it once. Restore completed readings only, scoped to the current simulation and reset |
 | NIBP display / start short press, dismiss | Cuff | open and long-press timer | Yes | Yes | Local | Local | Preference | Open menu only; outside dismiss local. Legacy inactive tile removed by Bar |
 | NIBP STAT / hold tile | Cuff / Link | Room.nibp | Yes | Yes | Both request; I→C result | Both | Measurement | One extra cuff cycle, preserve auto schedule; defer a due cycle until the cuff is free. No repeat on refresh |
 | NIBP 2 / 3 / 5 min, Off | Cuff / Link | Room.nibp | Yes | Yes | Both request; room schedules | Both | Persistent + timer | One simulation-time schedule and countdown, using instructor speed and pause. Restore current cuff, next due time and last value. Off cancels next cycle, not current reading |

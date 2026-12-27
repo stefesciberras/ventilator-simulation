@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.21 — Anaesth V3 TOF observations (27 December 2026)
+
+- Relay candidate TOF presses and completed count/ratio to the instructor only. Show an amber instructor border for two seconds on receipt of a fresh press. Instructor measurements stay private.
+- Restore the last completed TOF display on refresh in the same tab, without repeating stimulation or the cue. A reset or new simulation clears the reading. The 1.8-second measurement, physiology and logging are unchanged.
+
 ## 1.3.1.20 — NIBP cycle timing and manual readings (27 December 2026)
 
 - Run the NIBP countdown and automatic interval on simulation time. Pause holds the countdown; speed changes affect only the remaining time. Keep the eight-second cuff measurement on real time.

@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.21 — Candidate TOF observations
+
+The V3 monitor polls opt into a separate TOF observation on authenticated follow/publish. Only the candidate can send an activation and its count/ratio. The instructor receives the observation, not a command, and never sends its own reading. An opaque scope changes on each new simulation or reset. A numbered press accepts one result; duplicate requests cannot restart its cue or replace the result. A fresh activation highlights the instructor tile amber for two seconds on receipt. There is no replay on attachment.
+
+Each role stores its last completed reading in tab session storage, with the last applied candidate revision so an instructor's later private measurement survives refresh. Standalone uses a separate local entry cleared on reset. An unfinished stimulation is not resumed. The shared measurement model and the V2 preview are unchanged.
+
 ## 1.3.1.20 — NIBP schedule
 
 The room advances the cycle clock at the last accepted instructor speed until the next exchange, using zero while paused. Both monitors use the returned clock and rate for the countdown. Standalone uses local simulation elapsed time. The eight-second cuff still runs on wall time. STAT and a hold on the tile request a single measurement without changing the interval or the existing deadline. A scheduled reading due during a manual one waits for the cuff to finish. Off still cancels the next cycle.
