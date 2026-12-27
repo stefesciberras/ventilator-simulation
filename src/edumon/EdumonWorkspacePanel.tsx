@@ -360,7 +360,7 @@ export function EdumonWorkspacePanel({
 
   return (
     <>
-      <EdumonNibpControl patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
+      <EdumonNibpControl linked={simulation?.nibp} patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
       <EdumonCapnographySurface patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
       <EdumonTemperatureSurface patientState={patientState} />
       {view === 'instructor' && (

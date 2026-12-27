@@ -40,6 +40,7 @@ interface SimulationTopBarProps {
   onSpeedChange: (speed: SharedSimulationSpeed) => void
   speedOptions?: readonly SharedSimulationSpeed[]
   controlsControlledByInstructor?: boolean
+  speedLocked?: boolean
   rightActions?: ReactNode
   statusText?: string
   version?: string
@@ -86,6 +87,7 @@ export function SimulationTopBar({
   onSpeedChange,
   speedOptions = DEFAULT_SPEED_OPTIONS,
   controlsControlledByInstructor = false,
+  speedLocked = false,
   rightActions,
   statusText,
   version,
@@ -102,7 +104,8 @@ export function SimulationTopBar({
   const pauseLabel = controlsControlledByInstructor
     ? (simulationPaused ? 'Simulation paused by instructor' : 'Simulation pause controlled by instructor')
     : localPauseLabel
-  const speedLabel = controlsControlledByInstructor ? 'Simulation speed controlled by instructor' : 'Simulation speed'
+  const disableSpeed = controlsControlledByInstructor || speedLocked
+  const speedLabel = disableSpeed ? 'Simulation speed controlled by instructor' : 'Simulation speed'
   const publicBrandKicker = PUBLIC_PRODUCT_LABELS[brandKicker] ?? brandKicker
   const scenarioIndicator = useScenarioRuntimeIndicator()
   const sessionRecovery = useInstructorSessionRecovery()
@@ -311,8 +314,8 @@ export function SimulationTopBar({
           <span>SPEED</span>
           <select
             value={simulationSpeed}
-            disabled={controlsControlledByInstructor}
-            onChange={(event) => onSpeedChange(Number(event.target.value) as SharedSimulationSpeed)}
+            disabled={disableSpeed}
+            onChange={(event) => !disableSpeed && onSpeedChange(Number(event.target.value) as SharedSimulationSpeed)}
             aria-label="Simulation speed"
             title={speedLabel}
           >

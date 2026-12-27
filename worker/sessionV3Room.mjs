@@ -1,4 +1,5 @@
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
+import { exchangeNibp, validNibp } from './sessionV3Nibp.mjs'
 import { validSnapshot, validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
 const key = /^[a-f0-9]{64}$/
 const roomLifetime = 2 * 60 * 60 * 1000
@@ -38,6 +39,8 @@ export class SessionV3Room {
     const input = await request.json()
     if (input.interventions !== undefined && (!['publish', 'follow'].includes(action) ||
         !validExchange(input.interventions, action === 'publish'))) return reply({ error: 'Invalid intervention exchange.' }, 400)
+    if (input.nibp !== undefined && (!['publish', 'follow'].includes(action) ||
+        !validNibp(input.nibp, action === 'publish'))) return reply({ error: 'Invalid NIBP request.' }, 400)
     // Serialize the entire read/validate/write, including the first claim.
     return this.state.blockConcurrencyWhile(async () => {
       const now = Date.now()
@@ -87,7 +90,7 @@ export class SessionV3Room {
           delete room.reconnectClaim
         }
         if (room.candidate?.claim !== claim) return gone()
-        let interventions
+        let interventions, nibp
         if (action === 'follow') {
           if (room.candidate.monitorUntil <= now || room.controller?.until <= now) {
             delete room.candidate.change
@@ -103,7 +106,10 @@ export class SessionV3Room {
                 settingValue(room.snapshot, input.change.setting) !== input.change.value)
               room.candidate.change ??= input.change
           }
-          if (room.controller?.until > now) interventions = exchange(room, input.interventions, 'candidate')
+          if (room.controller?.until > now) {
+            interventions = exchange(room, input.interventions, 'candidate')
+            nibp = exchangeNibp(room, input.nibp, now)
+          }
         }
         if (action === 'leave') {
           fenceInterventions(room, 'candidate')
@@ -112,7 +118,7 @@ export class SessionV3Room {
         await this.storage.put('room', room)
         if (action === 'follow') {
           const online = Boolean(room.controller?.until > now)
-          return reply({ online, interventions, sequence: room.sequence ?? 0,
+          return reply({ online, interventions, nibp, sequence: room.sequence ?? 0,
             pending: input.change ? Boolean(online && room.candidate.change &&
               room.candidate.change.setting === input.change.setting && room.candidate.change.value === input.change.value) : undefined,
             snapshot: online && room.sequence !== input.sequence ? room.snapshot : undefined })
@@ -156,8 +162,9 @@ export class SessionV3Room {
         if (room.candidate?.monitorUntil <= now) fenceInterventions(room, 'candidate')
         room.controller.until = now + instructorLease
         const interventions = exchange(room, input.interventions, 'instructor')
+        const nibp = exchangeNibp(room, input.nibp, now)
         await this.storage.put('room', room)
-        return reply({ sequence: room.sequence, interventions,
+        return reply({ sequence: room.sequence, interventions, nibp,
           candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null,
           change: room.candidate?.monitorUntil > now ? room.candidate.change : undefined })
       }

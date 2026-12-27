@@ -13,6 +13,7 @@ import { SecondaryMonitorSurface } from '../components/SecondaryMonitorSurface'
 import { EdumonTeachingLibraries } from './EdumonTeachingLibraries'
 import { EdumonTopBar, type EdumonSimulationSpeed } from './EdumonTopBar'
 import { EdumonWorkspacePanel } from './EdumonWorkspacePanel'
+import { deriveNibpReading } from './EdumonNibpControl'
 import { EdumonVentilatorControl } from './EdumonVentilatorControl'
 import { setV2MonitorDisplayAuthority } from './monitorDisplayActions'
 import { EDUMON_MODULES, moduleFromPath, type EdumonAuxiliaryMonitorId, type EdumonModuleDefinition } from './modules'
@@ -448,7 +449,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       patientTransitionRef.current = null
       effectivePatientRef.current = next.patient
     }
-  }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, setElapsed)
+  }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, setElapsed,
+    index => deriveNibpReading(effectivePatientState, index))
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
   const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
@@ -864,6 +866,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         onPausedChange={setSimulationPaused}
         beforeReset={connection?.simulation.reset}
         onSpeedChange={setSimulationSpeed}
+        speedLocked={following}
         simulationControlsLocked={candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
         accountAction={<InstructorAccountButton auth={accountAuth} />}

@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 5b · 27 December 2026 · v1.3.1.19** — NIBP commands from either role use a separate room revision. The instructor supplies the reading; both display the same cuff, completed result and countdown. The V3 candidate follows speed without editing it. Physical checks remain with the user.
+
 **BIS recovery and display · 27 December 2026 · v1.3.1.18** — Linked roles recover their local BIS sample or use the instructor checkpoint on initial negotiation. When neither exists, use the effective depth. Display selection and trend history remain local. The right-hand readings use the same grid tracks as the traces.
 
 **Candidate transitions and BIS recovery · 26 December 2026 · v1.3.1.17 (untested)** — Linked monitors interpolate from the previous value using the shared target and duration. A candidate refresh uses the local BIS sample for the same room and reset generation, or the effective depth if no sample exists. No shared timeline or history recovery is added.
@@ -66,7 +68,7 @@ Source keys in the tables refer to these entry points:
 | Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
 |---|---|---|---|---|---|---|---|---|
 | Pause / resume | Bar | App.simulationPaused | Yes | Yes\* | I→C; C local only | I→C | Persistent | Restore pause and anchor; no candidate authority. Test disconnect and late join |
-| Speed 0.5, 1, 1.5, 2, 4× | Bar | App.simulationSpeed | Yes | Yes\* | I→C; C local only | I→C | Persistent | Restore speed with clock anchor |
+| Speed 0.5, 1, 1.5, 2, 4× | Bar | App.simulationSpeed | Yes | Read | I→C | I→C | Persistent | Candidate selector disabled; restore speed with clock anchor |
 | Elapsed time | Bar / App | App.elapsed, local RAF | Read | Read | Local; no anchor | I→C | Runtime | Step 8: align simulation time, not wall time; account for TRACE_WINDOW_SECONDS, pause, freeze and sleep |
 | Hold pause 800 ms, reset / cancel | Bar / simulationReset | Local handlers; Teaching.resetRevision | Yes | No shared reset | I→C generation boundary | I→C | Lifecycle command | Step 3 action generation fence; Step 8 restore baseline, clear histories and timers once, preserve room. Cancel local |
 | Transition time: immediate, 5, 10, 30, 60 s | SimulationTransitionTimeControl | App.patientTransitionSeconds | Yes | No | I→C duration only | I→C | Persistent | Restore active transition origin, target and progress, not a fresh full-duration ramp |
@@ -181,8 +183,8 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Candidate refresh restores local visibility and latest BIS only; new trend segment, no continuous samples. Shared visibility remains separate. |
 | TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | Local | Both | Measurement | Share one request and result with measurement ID and time. Restore last reading and pending status, not a second stimulation |
 | NIBP display / start short press, dismiss | Cuff | open and long-press timer | Yes | Yes | Local | Local | Preference | Open menu only; outside dismiss local. Legacy inactive tile removed by Bar |
-| NIBP STAT / hold start | Cuff.runStat | measuringRef, cycle index, pressure, reading | Yes | Yes | Local | Both | Measurement | One cuff cycle, cancel auto schedule, publish completed reading once; no repeated measurement on refresh |
-| NIBP 2 / 3 / 5 min, Off | Cuff.chooseInterval | intervalRef, scheduledRef and wall timers | Yes | Yes | Local | Both | Persistent + timer | One scheduler. Restore current cycle, next due time and last value. Off cancels next cycle, not current reading |
+| NIBP STAT / hold start | Cuff / Link | Room.nibp | Yes | Yes | Both request; I→C result | Both | Measurement | One cuff cycle, cancel auto schedule, publish completed reading once; no repeated measurement on refresh |
+| NIBP 2 / 3 / 5 min, Off | Cuff / Link | Room.nibp | Yes | Yes | Both request; room schedules | Both | Persistent + timer | One wall-time schedule and countdown. Restore current cuff, next due time and last value. Off cancels next cycle, not current reading |
 | Alarm limits button, dialog, Done / close | App / Limits / SharedAlarmLimitsControl | alarmLimitsOpen and dialog state | Yes | Yes\* | Local | Local | Preference | Preserve existing launch points and local focus |
 | HR low and high 20–250 | Limits / VerticalDualAlarmSlider | App.alarmLimits.heartRateLow / High | Yes | Yes\* | Local | Both | Persistent | Restore current pair, preserve existing slider constraints |
 | MAP low and high 20–180 | Limits / VerticalDualAlarmSlider | App.alarmLimits.mapLow / High | Yes | Yes\* | Local | Both | Persistent | Restore pair. NIBP evaluates on a completed measurement, not a later limit edit |

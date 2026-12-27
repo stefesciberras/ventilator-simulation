@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.19 — Anaesth V3 NIBP and candidate speed (27 December 2026)
+
+- Either linked monitor can request STAT, a 2/3/5-minute cycle or Off. One instructor sample drives both cuffs and the completed systolic, diastolic and MAP values. Reattachment restores the active cuff, last result and next due time. Only completed readings feed the local NIBP alarm source.
+- Show a shrinking horizontal bar at the bottom of the NIBP tile between automatic readings. Preserve the existing wall-time intervals, cuff timing, long press and STAT behaviour.
+- Disable the V3 candidate speed selector only. The instructor retains control and the follower still receives the selected speed.
+
 ## 1.3.1.18 — Online updates, BIS recovery and monitor alignment (27 December 2026)
 
 - Serve online pages and assets with no-store. Use the verified offline shell only on network failure. The version label offers a reload when a newer release is available, without interrupting an active simulation.
