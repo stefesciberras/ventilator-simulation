@@ -985,6 +985,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               v2RespiratoryState={v2PreviewEnabled ? v2RespiratoryState : undefined}
               onV2TofMeasure={v2PreviewEnabled && v2TofRequestRef.current ? () => v2TofRequestRef.current?.() : undefined}
               onV2VentilatorChange={v2PreviewEnabled && v2AlarmState?.role ? change => v2VentilatorRequestRef.current?.(change) : undefined}
+              nibpTimeMs={elapsed * 1000}
               v2NibpReading={v2PreviewEnabled ? v2AlarmState?.nibpReading ?? null : undefined}
               onV2NibpMeasure={v2PreviewEnabled ? () => v2AlarmRequestRef.current?.('monitor.nibp.measure', {}) : undefined}
               sessionPanel={sessionPanel}
