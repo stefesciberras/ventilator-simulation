@@ -11,12 +11,14 @@ import type { EdusimActionDefinition } from '../edumon/actionLibrary'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
 import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
+import { createTofChannel, type LinkedTof, type TofReply } from './tof'
 import { createNibpChannel, type LinkedNibp, type NibpCommand, type NibpSample, type NibpState } from './nibp'
 
 export type SimulationActions = {
   generation?: number
   localMonitor?: CandidateMonitor
   nibp?: LinkedNibp
+  tof?: LinkedTof
   ready: boolean
   role: SimulationLink['role']
   actions?: AnaesthActions
@@ -28,8 +30,8 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
   return change.setting === 'fiSevo' ? withFiSevo(patient, change.value) : applyVentilatorRequest(patient, change)
 }
 
-type Status = { nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
-type Update = { nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
+type Status = { tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
+type Update = { tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
@@ -41,6 +43,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const active = useRef<ReturnType<typeof connectAnaesth> | null>(null)
   const submit = useRef<((change: SimulationSetting) => void) | null>(null)
   const requestSetting = useCallback((change: SimulationSetting) => submit.current?.(change), [])
+  const startTof = useCallback(() => active.current?.startTof(), [])
   const requestNibp = useCallback((command: NibpCommand) => active.current?.requestNibp(command), [])
   const current = useRef({ settings, apply, pause, sampleNibp })
   current.current = { settings, apply, pause, sampleNibp }
@@ -49,7 +52,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     if (!link) return
     const connection = connectAnaesth(link, () => current.current, next => {
       setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
-        previous.nibp === next.nibp && previous.generation === next.generation && previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
+        previous.tof === next.tof && previous.nibp === next.nibp && previous.generation === next.generation && previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
     const releaseDepth = bindSimulationDepthOverride(() => {
@@ -105,6 +108,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   }, [localMonitor, actions])
   if (!link) return null
   const simulation: SimulationActions = {
+    tof: { state: status.tof, start: startTof },
     nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp },
     role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
@@ -137,11 +141,14 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let initial = true
   let running = false
   const instructor = link.role === 'instructor'
+  const tof = createTofChannel(link.role)
   const nibp = createNibpChannel(instructor ? index => current().sampleNibp?.(index) : undefined)
+  let lastStatus: Status = { message: 'Connecting…', ready: false }
   const update = (message: string, ready = false, ended = false) => {
     const latest = queued.get('fiSevo') ?? proposal?.change
     const pendingFiSevo = latest?.setting === 'fiSevo' ? latest.value : undefined
-    onStatus({ message, ready, ended, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence })
+    lastStatus = { message, ready, ended, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
+    onStatus(lastStatus)
   }
   const stop = () => {
     running = false
@@ -165,8 +172,10 @@ export function connectAnaesth(link: SimulationLink, current: () => {
     }
   }
 
+  let polling = false
   async function poll() {
     if (signal.aborted) return
+    polling = true
     let delay = 700
     try {
       if (link.role === 'instructor') {
@@ -187,7 +196,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const next = sequence + (pending ? 1 : 0)
         const sentInterventions = interventions?.request()
         const reply = await request<Update & { candidate: string | null; change?: SimulationSetting }>('publish', {
-          room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions, nibp: nibp.request(),
+          room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
         })
         if (signal.aborted) return
         if (reply.sequence !== next) throw new RoomError(409, 'Settings are out of date.')
@@ -200,6 +209,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (pending) sent = JSON.stringify(pending)
         pending = undefined
         nibp.receive(reply.nibp)
+        tof.receive(reply.tof)
         if (sentInterventions) interventions?.receive(reply.interventions)
         update(reply.candidate ? 'Connected: ' + reply.candidate : 'Waiting for candidate monitor', true)
       } else {
@@ -214,7 +224,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const outgoing = proposal
         const sentInterventions = interventions?.request()
         const result = await request<Update & { online: boolean; pending?: boolean }>('follow', {
-          room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: sentInterventions, nibp: nibp.request(),
+          room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
         })
         if (signal.aborted) return
         if (!result.online) {
@@ -253,6 +263,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         running = true
         nibp.receive(result.nibp)
+        tof.receive(result.tof)
         if (sentInterventions) interventions?.receive(result.interventions)
         update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }
@@ -268,8 +279,15 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         delay = 1500
       }
     } finally {
+      polling = false
       if (!signal.aborted) timer = setTimeout(poll, delay === 700 && (interventions?.busy || nibp.busy) ? 150 : delay)
     }
+  }
+  // Send the activation and the result promptly, without overlapping polls.
+  const wakeTof = () => {
+    if (instructor || polling || signal.aborted) return
+    clearTimeout(timer)
+    timer = setTimeout(poll, 0)
   }
   // A Strict Mode mount/unmount must not claim the instructor channel twice.
   timer = setTimeout(poll, 0)
@@ -283,6 +301,18 @@ export function connectAnaesth(link: SimulationLink, current: () => {
     },
     reset() { return interventions?.resetClinical() ?? Promise.resolve(false) },
     disconnect() { controller.abort(); clearTimeout(timer); interventions?.close() },
+    startTof() {
+      if (signal.aborted) return
+      const finish = tof.start()
+      if (!finish) return
+      wakeTof()
+      return (reading: { count: number; ratio: number }) => {
+        if (signal.aborted) return
+        finish(reading)
+        onStatus({ ...lastStatus, tof: tof.state })
+        wakeTof()
+      }
+    },
     requestNibp(command: NibpCommand) {
       if (!signal.aborted) nibp.send(command)
     },

@@ -7,6 +7,7 @@ import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../s
 import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
+import { exchangeTof } from '../worker/sessionV3Tof.mjs'
 import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
 
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
@@ -209,6 +210,23 @@ try {
   assert.equal((await request('publish', post, 200)).sequence, 1)
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
+  const sub = await request('follow', { ...member, sequence: 1, tof: true }, 200)
+  const activation = { scope: sub.tof.scope, revision: 1 }
+  assert.equal(sub.tof.revision, 0)
+  const accepted = await request('follow', { ...member, sequence: 1, tof: activation }, 200)
+  assert.equal(accepted.tof.revision, 1)
+  assert.equal(accepted.tof.reading, undefined)
+  const relay = await request('publish', { ...post, tof: true }, 200)
+  assert.equal(relay.tof.revision, 1)
+  assert.ok(relay.tof.startedAt)
+  await request('publish', { ...post, tof: activation }, 400)
+  await request('heartbeat', { ...member, tof: activation }, 400)
+  await request('follow', { ...member, claim: key(), tof: activation }, 410)
+  for (const invalid of [{ ...activation, scope: 'bad' }, { ...activation, revision: 0 },
+    { ...activation, reading: { count: 5, ratio: 0 } }, { ...activation, reading: { count: 2, ratio: 1 } },
+    { ...activation, reading: { count: 4, ratio: 1.1 } }, { ...activation, patient: settings.patient }]) {
+    await request('follow', { ...member, sequence: 1, tof: invalid }, 400)
+  }
   const cuff = { revision: 0, command: '2m' }
   const sample = { systolic: 120, diastolic: 75, mean: 90 }
   for (const invalid of [{ ...cuff, command: '1m' }, { ...cuff, speed: 4 }, { ...cuff, sample },
@@ -329,6 +347,7 @@ console.log('V3 instructor verification, single candidate, replacement, expiry a
 // Exercise the browser's real invitation and request helpers with a tab-local store.
 const client = await build({
   stdin: { resolveDir: process.cwd(), contents: `
+    export * from './src/session-management/tof.ts'
     export * from './src/session-management/simulationRoom.ts'
     export * from './src/session-management/useAnaesthConnection.ts'
     export * from './src/session-management/interventionChannel.ts'` },
@@ -801,6 +820,90 @@ assert.equal(timers.size, 0)
 console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')
 
 await call('end', { session: activeRoom.session })
+// TOF is a one-way observation, not an instruction to run the engine again.
+{
+  const started = await (await call('start', {})).json()
+  const claim = key()
+  await call('join', { claim, ticket: started.ticket })
+  const host = { role: 'instructor', room: started.room, session: started.session }
+  const guest = { role: 'candidate', room: started.room, claim }
+  let primary = monitor(host, snapshot)
+  let follower = monitor(guest, snapshot)
+  const poll = async (count = 4) => { for (let i = 0; i < count; i++) await tick() }
+  await poll()
+  const own = { count: 2, ratio: 0 }
+  const observed = { count: 4, ratio: 0.785 }
+  primary.startTof()(own)
+  await poll()
+  assert.equal(follower.status.tof.reading, undefined)
+  assert.equal(primary.status.tof.highlightUntil, undefined)
+  assert.equal(stored.tof.revision, 0)
+  const finish = follower.startTof()
+  await poll()
+  const cue = primary.status.tof.highlightUntil
+  assert.ok(cue > performance.now() && cue <= performance.now() + 2000)
+  assert.deepEqual(primary.status.tof.reading, own)
+  assert.equal(follower.status.tof.highlightUntil, undefined)
+  lose = 'follow'
+  finish(observed)
+  await poll(8)
+  assert.deepEqual(follower.status.tof.reading, observed)
+  assert.deepEqual(primary.status.tof.reading, observed)
+  assert.equal(primary.status.tof.highlightUntil, cue)
+  assert.equal(stored.tof.revision, 1)
+  assert.equal(stored.sequence, 1)
+  primary.disconnect()
+  follower.disconnect()
+  primary = monitor(host, snapshot)
+  follower = monitor(guest, snapshot)
+  await poll(6)
+  assert.deepEqual(primary.status.tof.reading, observed)
+  assert.deepEqual(follower.status.tof.reading, observed)
+  assert.equal(primary.status.tof.highlightUntil, undefined)
+  primary.startTof()(own)
+  primary.disconnect()
+  primary = monitor(host, snapshot)
+  await poll(6)
+  assert.deepEqual(primary.status.tof.reading, own)
+  assert.deepEqual(follower.status.tof.reading, observed)
+  assert.equal(primary.status.tof.highlightUntil, undefined)
+  assert.equal(stored.tof.revision, 1)
+  primary.disconnect()
+  follower.disconnect()
+  assert.equal(timers.size, 0)
+  await call('end', { session: started.session })
+}
+{
+  const room = {}
+  const press = { scope: exchangeTof(room, true, 0, false).scope, revision: 1 }
+  const reading = { count: 0, ratio: 0 }
+  const host = browser.createTofChannel('instructor')
+  host.receive(exchangeTof(room, undefined, 0, true))
+  exchangeTof(room, press, 1, false)
+  exchangeTof(room, press, 2, false)
+  assert.equal(room.tof.startedAt, 1)
+  exchangeTof(room, { ...press, reading }, 1801, false)
+  exchangeTof(room, { ...press, reading: { count: 3, ratio: 0 } }, 1802, false)
+  host.receive(exchangeTof(room, undefined, 1803, true))
+  assert.deepEqual(host.state.reading, reading)
+  const newCase = browser.createTofChannel('instructor')
+  newCase.receive(exchangeTof({}, true, 1804, true))
+  assert.equal(newCase.state.reading, undefined)
+  const late = host.start()
+  room.interventions = { generation: 1 }
+  exchangeTof(room, { ...press, reading }, 1900, false)
+  host.receive(exchangeTof(room, undefined, 1901, true))
+  late(reading)
+  assert.equal(host.state.reading, undefined)
+  assert.equal(host.state.highlightUntil, undefined)
+  assert.equal(room.tof.revision, 0)
+  const standalone = browser.tofStorage('standalone')
+  standalone.save(reading)
+  assert.deepEqual(browser.tofStorage('standalone').load().reading, reading)
+  standalone.clear()
+  assert.equal(standalone.load(), undefined)
+}
+console.log('V3 TOF: candidate-only relay, highlight, retry, private readings, refresh and reset passed.')
 // Use the browser poll loops and room, without waiting for wall-clock intervals.
 const realNow = Date.now
 let clock = realNow()
