@@ -823,7 +823,8 @@ try {
   }
   await poll(2)
   follower.requestNibp('2m')
-  await poll(5)
+  // The host publishes the sample on tick 5; the follower receives it on tick 6.
+  await poll(6)
   assert.deepEqual(sampled, [0])
   assert.deepEqual(primary.status.nibp.active, follower.status.nibp.active)
   assert.equal(primary.status.nibp.active.startedAt, clock)
