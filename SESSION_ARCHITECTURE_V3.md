@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.19 — NIBP and speed ownership
+
+The authenticated publish/follow exchange carries an optional NIBP request and room state, separate from the patient snapshot, ventilator proposal and intervention queue. Either role can select STAT, a 2/3/5-minute cycle or Off. The room accepts commands against its cuff revision; a retry cannot repeat a cycle. Only the instructor supplies a sample using the existing measurement function. The room shares the start and peak, then releases the same completed reading to both monitors after eight seconds. Changing a setting during a cycle does not restart the cuff. Off cancels the next cycle, not the current reading. STAT selects one reading and disables automatic repeats.
+
+The interval uses wall time from completion, not simulation speed. A single due time drives the countdown and the next request. Reattachment restores the last result, active cuff and due time, without restarting a cycle. A new simulation reset generation clears them. No separate timer runs on the candidate. A due cycle waits for an instructor sample and does not backfill missed measurements. NIBP alarms still use completed measurements. Only the instructor can change speed in linked Simulation; this does not change pause, reset or other controls.
+
 ## 1.3.1.18 — Linked BIS recovery
 
 The instructor can include a single optional unjittered BIS index (0–100) in the existing clinical checkpoint. The worker validates the value and removes it on reset. It is an initial measurement seed on verified recovery, not a live feed, a new command, or a display setting. No additional checkpoint is sent for BIS alone. Local tab samples are scoped to role, room and reset generation; without a usable local sample the verified index or the existing depth target seeds a new trend. No history is transferred. A linked monitor waits for the restored patient and actions before running BIS.

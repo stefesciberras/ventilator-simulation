@@ -1,20 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { recordSessionLogEvent } from '../teaching/session/sessionLog'
-import { recordNibpMeasurementForAlarms } from './alarmSources'
+import { clearNibpMeasurementForAlarms, recordNibpMeasurementForAlarms } from './alarmSources'
+import type { LinkedNibp, NibpCommand, NibpInterval, NibpSample } from '../session-management/nibp'
 import type { MonitorPatientState } from './types'
 import { measurementsFor } from './monitorEngine'
 import './edumon-nibp.css'
 
-type NibpInterval = 'off' | '2m' | '3m' | '5m'
 type NibpPhase = 'idle' | 'inflating' | 'deflating'
-
-type NibpReading = {
-  systolic: number
-  diastolic: number
-  mean: number
-  measuredAt: number
-}
 
 const INFLATE_MS = 2200
 const DEFLATE_MS = 5800
@@ -34,7 +27,7 @@ function pseudoRandom(index: number, salt: number) {
   return raw - Math.floor(raw)
 }
 
-function deriveNibpReading(patientState: MonitorPatientState, cycleIndex: number): NibpReading {
+export function deriveNibpReading(patientState: MonitorPatientState, cycleIndex: number): NibpSample {
   const measured = measurementsFor(patientState)
   const invasiveSystolic = measured.systolicPressure ?? Math.round(patientState.systolicPressure)
   const invasiveDiastolic = measured.diastolicPressure ?? Math.round(patientState.diastolicPressure)
@@ -52,7 +45,22 @@ function deriveNibpReading(patientState: MonitorPatientState, cycleIndex: number
   ))
   const mean = Math.round(diastolic + (systolic - diastolic) / 3)
 
-  return { systolic, diastolic, mean, measuredAt: Date.now() }
+  return { systolic, diastolic, mean }
+}
+
+function cuffAt(peak: number, elapsed: number): { phase: NibpPhase; pressure: number } {
+  if (elapsed <= INFLATE_MS) return { phase: 'inflating', pressure: Math.round(peak * elapsed / INFLATE_MS) }
+  const fraction = clamp((elapsed - INFLATE_MS) / DEFLATE_MS, 0, 1)
+  return { phase: 'deflating', pressure: Math.round(peak - (peak - 35) * fraction) }
+}
+
+function logMeasurement(target: NibpSample, interval: NibpInterval) {
+  void recordSessionLogEvent({
+    category: 'device',
+    eventType: 'nibp.measured',
+    label: `NIBP measured — ${target.systolic}/${target.diastolic}`,
+    details: { systolic: target.systolic, diastolic: target.diastolic, mean: target.mean, interval },
+  }).catch(() => undefined)
 }
 
 function playNibpStartSound(audioContextRef: React.MutableRefObject<AudioContext | null>) {
@@ -98,17 +106,19 @@ function playNibpStartSound(audioContextRef: React.MutableRefObject<AudioContext
   pump.stop(now + 2.2)
 }
 
-export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
+export function EdumonNibpControl({ patientState, linked, v2Reading, onV2Measure }: {
+  linked?: LinkedNibp
   patientState: MonitorPatientState
   v2Reading?: { systolic: number; diastolic: number; mean: number; measuredAtSimulationTime: number } | null
   onV2Measure?: () => void
 }) {
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
-  const [phase, setPhase] = useState<NibpPhase>('idle')
-  const [cuffPressure, setCuffPressure] = useState(0)
-  const [reading, setReading] = useState<NibpReading | null>(null)
-  const [interval, setIntervalMode] = useState<NibpInterval>('off')
+  const [localPhase, setPhase] = useState<NibpPhase>('idle')
+  const [localPressure, setCuffPressure] = useState(0)
+  const [reading, setReading] = useState<NibpSample | null>(null)
+  const [localNextAt, setLocalNextAt] = useState<number>()
+  const [localInterval, setIntervalMode] = useState<NibpInterval>('off')
   const intervalRef = useRef<NibpInterval>('off')
   const patientRef = useRef(patientState)
   const onV2MeasureRef = useRef(onV2Measure)
@@ -124,7 +134,7 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
   const popoverRef = useRef<HTMLDivElement | null>(null)
 
   patientRef.current = patientState
-  intervalRef.current = interval
+  intervalRef.current = localInterval
 
   useEffect(() => {
     const findHost = () => {
@@ -172,6 +182,7 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
   const startMeasurement = useCallback(() => {
     if (measuringRef.current) return
     clearTimers()
+    setLocalNextAt(undefined)
     measuringRef.current = true
     setOpen(false)
     setPhase('inflating')
@@ -185,16 +196,10 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
 
     timerRef.current = window.setInterval(() => {
       const elapsed = performance.now() - startedAt
-      if (elapsed <= INFLATE_MS) {
-        setPhase('inflating')
-        setCuffPressure(Math.round(peakPressure * (elapsed / INFLATE_MS)))
-        return
-      }
-
       if (elapsed <= INFLATE_MS + DEFLATE_MS) {
-        setPhase('deflating')
-        const fraction = (elapsed - INFLATE_MS) / DEFLATE_MS
-        setCuffPressure(Math.round(peakPressure - (peakPressure - 35) * fraction))
+        const cuff = cuffAt(peakPressure, elapsed)
+        setPhase(cuff.phase)
+        setCuffPressure(cuff.pressure)
         return
       }
 
@@ -206,15 +211,10 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
         setReading(target)
         recordNibpMeasurementForAlarms(target.mean)
       } else onV2MeasureRef.current?.()
-      void recordSessionLogEvent({
-        category: 'device',
-        eventType: 'nibp.measured',
-        label: `NIBP measured — ${target.systolic}/${target.diastolic}`,
-        details: { systolic: target.systolic, diastolic: target.diastolic, mean: target.mean, interval: intervalRef.current },
-      }).catch(() => undefined)
-
       const selected = intervalRef.current
+      logMeasurement(target, selected)
       if (selected === 'off') return
+      setLocalNextAt(performance.now() + INTERVAL_MS[selected])
       scheduledRef.current = window.setTimeout(startMeasurement, INTERVAL_MS[selected])
     }, 80)
   }, [clearTimers, v2Reading !== undefined])
@@ -225,25 +225,56 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
     void audioContextRef.current?.close()
   }, [clearTimers, clearLongPressTimer])
 
-  const chooseInterval = (next: NibpInterval) => {
+  const shared = linked?.state
+  const previous = useRef<LinkedNibp['state']>(undefined)
+  useEffect(() => {
+    if (!shared) return
+    const before = previous.current
+    previous.current = shared
+    if (before && before.generation !== shared.generation) clearNibpMeasurementForAlarms()
+    if (before && shared.active && shared.cycle !== before.cycle) {
+      setOpen(false)
+      playNibpStartSound(audioContextRef)
+    }
+    const result = shared.reading
+    if (result && (before?.generation !== shared.generation || result.cycle !== before?.reading?.cycle)) {
+      recordNibpMeasurementForAlarms(result.mean)
+      // A reattached page restores the alarm source without logging a new measurement.
+      if (before && linked?.instructor) logMeasurement(result, result.interval)
+    }
+  }, [shared, linked?.instructor])
+
+  const interval = linked ? shared?.interval ?? 'off' : localInterval
+  const nextAt = linked ? shared?.nextAt : localNextAt
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!shared?.active && nextAt === undefined) return
+    const timer = window.setInterval(() => setTick(value => value + 1), shared?.active ? 80 : 250)
+    return () => window.clearInterval(timer)
+  }, [shared?.active, nextAt])
+  const now = shared ? shared.now + (performance.now() - shared.receivedAt) : performance.now()
+  const cuff = shared?.active && cuffAt(shared.active.peak, Math.max(0, now - shared.active.startedAt))
+  const phase = linked ? cuff?.phase ?? 'idle' : localPhase
+  const cuffPressure = linked ? cuff?.pressure ?? 0 : localPressure
+  const remainingMs = nextAt === undefined ? 0 : Math.max(0, nextAt - now)
+  const remaining = interval !== 'off' && nextAt !== undefined ? clamp(remainingMs / INTERVAL_MS[interval], 0, 1) : null
+
+  const select = (command: NibpCommand) => {
+    setOpen(false)
+    if (linked) {
+      linked.send(command)
+      return
+    }
+    const next = command === 'stat' ? 'off' : command
     setIntervalMode(next)
     intervalRef.current = next
     if (scheduledRef.current != null) {
       window.clearTimeout(scheduledRef.current)
       scheduledRef.current = null
     }
-    if (next !== 'off' && !measuringRef.current) startMeasurement()
+    setLocalNextAt(undefined)
+    if (command !== 'off' && !measuringRef.current) startMeasurement()
   }
-
-  const runStat = useCallback(() => {
-    setIntervalMode('off')
-    intervalRef.current = 'off'
-    if (scheduledRef.current != null) {
-      window.clearTimeout(scheduledRef.current)
-      scheduledRef.current = null
-    }
-    startMeasurement()
-  }, [startMeasurement])
 
   const handleStartPointerDown = () => {
     clearLongPressTimer()
@@ -251,7 +282,7 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null
       longPressTriggeredRef.current = true
-      runStat()
+      select('stat')
     }, LONG_PRESS_MS)
   }
 
@@ -271,13 +302,13 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
 
   if (!host) return null
 
-  const shownReading = v2Reading === undefined ? reading : v2Reading
+  const shownReading = linked ? shared?.reading : v2Reading === undefined ? reading : v2Reading
   const status = phase === 'idle'
     ? (shownReading ? `${shownReading.systolic}/${shownReading.diastolic}` : '—/—')
     : `${cuffPressure}`
   const meanDetail = phase === 'idle' && shownReading ? `MAP ${shownReading.mean}` : null
   const cycleDetail = interval === 'off' ? null : `Cycle ${interval.toUpperCase()}`
-  const phaseDetail = phase === 'idle' ? cycleDetail : `Cuff mmHg · ${phase === 'inflating' ? 'inflating' : 'measuring'}`
+  const phaseDetail = phase === 'idle' ? (shared?.requested ? 'Starting…' : cycleDetail) : `Cuff mmHg · ${phase === 'inflating' ? 'inflating' : 'measuring'}`
 
   return createPortal(<>
     <div ref={tileRef} className={`edumon-control-tile edumon-nibp-tile ${phase !== 'idle' ? 'measuring' : ''}`}>
@@ -289,14 +320,19 @@ export function EdumonNibpControl({ patientState, v2Reading, onV2Measure }: {
       <button type="button" className="edumon-nibp-start-button" onPointerDown={handleStartPointerDown} onPointerUp={handleStartPointerUp} onPointerCancel={handleStartPointerCancel} onPointerLeave={clearLongPressTimer} onContextMenu={(event) => event.preventDefault()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setOpen(true) } }} title="Press to open NIBP controls. Long press for one immediate reading." aria-label="Start NIBP">
         <span className="edumon-nibp-start-label">START</span><span className="edumon-nibp-start-icon" aria-hidden="true">▶</span>
       </button>
+      {remaining !== null && <div className="edumon-nibp-countdown" role="progressbar"
+        aria-label="Time remaining until next NIBP cycle" aria-valuenow={Math.round(remaining * 100)}
+        aria-valuetext={`${Math.ceil(remainingMs / 1000)} seconds remaining`}>
+        <div style={{ width: `${remaining * 100}%` }} />
+      </div>}
     </div>
     {open && (
       <div ref={popoverRef} className="edumon-nibp-popover" role="dialog" aria-label="NIBP measurement settings">
         <div className="edumon-nibp-popover-heading"><strong>NIBP</strong><span>Measurement interval</span></div>
         <div className="edumon-nibp-intervals">
-          <button type="button" onClick={runStat}>STAT</button>
-          {(['2m', '3m', '5m'] as NibpInterval[]).map((option) => <button key={option} type="button" className={interval === option ? 'active' : ''} onClick={() => chooseInterval(option)}>{option.toUpperCase()}</button>)}
-          <button type="button" className={interval === 'off' ? 'active' : ''} onClick={() => chooseInterval('off')}>Off</button>
+          <button type="button" onClick={() => select('stat')}>STAT</button>
+          {(['2m', '3m', '5m'] as NibpInterval[]).map((option) => <button key={option} type="button" className={interval === option ? 'active' : ''} onClick={() => select(option)}>{option.toUpperCase()}</button>)}
+          <button type="button" className={interval === 'off' ? 'active' : ''} onClick={() => select('off')}>Off</button>
         </div>
       </div>
     )}

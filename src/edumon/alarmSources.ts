@@ -38,6 +38,12 @@ export function isEdumonAlarmParameterDisplayed(parameter: EdumonAlarmDisplayPar
   return true
 }
 
+/** Called only when a linked simulation crosses its reset boundary. */
+export function clearNibpMeasurementForAlarms(): void {
+  latestNibpMeasurement = null
+  resolvedNibpAlarmState = { sequence: nibpSequence, low: false, high: false }
+}
+
 /** Record a completed cuff reading. Merely starting a cycle never changes alarm state. */
 export function recordNibpMeasurementForAlarms(mean: number): void {
   if (!Number.isFinite(mean)) return

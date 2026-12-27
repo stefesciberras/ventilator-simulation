@@ -51,6 +51,21 @@
   pointer-events: auto;
 }
 
+.edumon-nibp-countdown {
+  position: absolute;
+  inset: auto 7px 3px;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: #39434a;
+}
+
+.edumon-nibp-countdown > div {
+  height: 100%;
+  background: #ffd841;
+}
+
 .edumon-nibp-display-button {
   min-width: 0;
   flex: 1 1 auto;

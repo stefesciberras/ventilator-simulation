@@ -7,6 +7,7 @@ import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../s
 import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
+import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
 
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
 assert.ok(config.durable_objects.bindings.some(b => b.name === 'SESSION_V3_ROOMS' && b.class_name === 'SessionV3Room'))
@@ -208,6 +209,21 @@ try {
   assert.equal((await request('publish', post, 200)).sequence, 1)
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
+  const cuff = { revision: 0, command: '2m' }
+  const sample = { systolic: 120, diastolic: 75, mean: 90 }
+  for (const invalid of [{ ...cuff, command: '1m' }, { ...cuff, speed: 4 }, { ...cuff, sample },
+    { revision: -1 }, { revision: 0, command: 'stat', patient: settings.patient }]) {
+    await request('follow', { ...member, sequence: 1, nibp: invalid }, 400)
+  }
+  await request('publish', { ...post, nibp: { revision: 0, sample: { ...sample, mean: 5 } } }, 400)
+  const requested = await request('follow', { ...member, sequence: 1, nibp: cuff }, 200)
+  assert.equal(requested.nibp.requested, true)
+  const started = await request('publish', { ...post, nibp: { revision: requested.nibp.revision, sample } }, 200)
+  assert.equal(started.nibp.cycle, 1)
+  assert.equal(started.nibp.reading, undefined)
+  assert.equal(started.nibp.active.sample, undefined)
+  assert.equal(started.sequence, 1)
+  assert.deepEqual((await request('follow', { ...member, sequence: 1, nibp: cuff }, 200)).nibp.active, started.nibp.active)
   assert.equal((await request('observe', check, 200)).snapshot, undefined)
   const propose = { ...member, sequence: 1, base: 1, change: { setting: 'fio2', value: 45 } }
   for (const change of [
@@ -446,6 +462,13 @@ for (const screen of [standalone, instructor, candidate]) {
 }
 assert.match(instructor, /Lobby/)
 assert.match(candidate, /Lobby/)
+for (const screen of [standalone, instructor, candidate]) {
+  const speed = screen.match(/<select[^>]*aria-label="Simulation speed"[^>]*>/)?.[0]
+  assert.ok(speed)
+  assert.equal(speed.includes('disabled'), screen === candidate)
+  // The requested lock is speed only, not a blanket candidate control lock.
+  assert.doesNotMatch(screen.match(/<button[^>]*top-simulation-pause[^>]*>/)[0], /disabled/)
+}
 // The instructor target stays fixed even as the measured value moves.
 for (const hr of [80, 65, 50]) {
   const panel = heartRatePanel(hr, 50)
@@ -563,9 +586,9 @@ globalThis.fetch = async (url, opts) => {
   }
   return response
 }
-function monitor(link, settings, adapter) {
+function monitor(link, settings, adapter, sampleNibp) {
   const screen = {
-    settings, applications: 0,
+    settings, sampleNibp, applications: 0,
     apply(next) { screen.settings = next; screen.applications++ },
     pause() { screen.settings = { ...screen.settings, paused: true } },
   }
@@ -778,5 +801,99 @@ assert.equal(timers.size, 0)
 console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')
 
 await call('end', { session: activeRoom.session })
+// Use the browser poll loops and room, without waiting for wall-clock intervals.
+const realNow = Date.now
+let clock = realNow()
+Date.now = () => clock
+try {
+  const started = await (await call('start', {})).json()
+  const claim = key()
+  await call('join', { claim, ticket: started.ticket })
+  const host = { role: 'instructor', room: started.room, session: started.session }
+  const guest = { role: 'candidate', room: started.room, claim }
+  const sampled = []
+  const take = index => {
+    sampled.push(index)
+    return { systolic: 120 + 3 * index, diastolic: 75, mean: 90 + index }
+  }
+  let primary = monitor(host, snapshot, undefined, take)
+  let follower = monitor(guest, snapshot)
+  const poll = async (count = 1) => {
+    for (let i = 0; i < count; i++) await tick()
+  }
+  await poll(2)
+  follower.requestNibp('2m')
+  await poll(5)
+  assert.deepEqual(sampled, [0])
+  assert.deepEqual(primary.status.nibp.active, follower.status.nibp.active)
+  assert.equal(primary.status.nibp.active.startedAt, clock)
+  assert.equal(follower.status.nibp.reading, undefined)
+  // Reattaching mid-inflation must not take another sample or reset the start.
+  clock += 3000
+  primary.disconnect()
+  primary = monitor(host, snapshot, undefined, take)
+  await poll(4)
+  assert.equal(primary.status.nibp.active.startedAt, clock - 3000)
+  assert.deepEqual(sampled, [0])
+  clock += 5000
+  await poll(2)
+  assert.deepEqual(primary.status.nibp.reading, follower.status.nibp.reading)
+  assert.equal(primary.status.nibp.reading.mean, 90)
+  assert.equal(follower.status.nibp.nextAt, clock + 120000)
+  follower.disconnect()
+  follower = monitor(guest, snapshot)
+  await poll(2)
+  assert.equal(follower.status.nibp.nextAt, clock + 120000)
+  assert.deepEqual(follower.status.nibp.reading, primary.status.nibp.reading)
+  // Keep the normal lease alive and exercise the exact automatic deadline.
+  for (let i = 0; i < 24; i++) {
+    clock += 5000
+    await poll(2)
+  }
+  await poll(4)
+  assert.deepEqual(sampled, [0, 1])
+  assert.equal(primary.status.nibp.cycle, 2)
+  assert.deepEqual(follower.status.nibp.active, primary.status.nibp.active)
+  follower.requestNibp('off')
+  await poll(2)
+  clock += 8000
+  await poll(2)
+  assert.equal(primary.status.nibp.nextAt, undefined)
+  assert.equal(follower.status.nibp.reading.mean, 91)
+  // A lost response and simultaneous STAT requests still produce one cuff.
+  primary.requestNibp('stat')
+  follower.requestNibp('stat')
+  lose = 'publish'
+  await poll(6)
+  assert.deepEqual(sampled, [0, 1, 2])
+  assert.equal(follower.status.nibp.cycle, 3)
+  assert.deepEqual(follower.status.nibp.active, primary.status.nibp.active)
+  assert.equal(stored.sequence, 2) // only the instructor reattachment changed settings
+  primary.disconnect()
+  follower.disconnect()
+  assert.equal(timers.size, 0)
+  await call('end', { session: started.session })
+} finally {
+  Date.now = realNow
+}
+for (const [interval, delay] of [['2m', 120000], ['3m', 180000], ['5m', 300000]]) {
+  const room = {}
+  const first = exchangeNibp(room, { revision: 0, command: interval }, 0)
+  const start = { revision: first.revision, sample: { systolic: 120, diastolic: 75, mean: 90 } }
+  const active = exchangeNibp(room, start, 1)
+  assert.equal(exchangeNibp(room, start, 2).cycle, 1)
+  assert.equal(exchangeNibp(room, { revision: active.revision }, 8000).reading, undefined)
+  const done = exchangeNibp(room, { revision: active.revision }, 8001)
+  assert.equal(done.nextAt, 8001 + delay)
+  assert.equal(exchangeNibp(room, { revision: done.revision }, done.nextAt - 1).requested, false)
+  assert.equal(exchangeNibp(room, { revision: done.revision }, done.nextAt).requested, true)
+  room.interventions = { generation: 1 }
+  const reset = exchangeNibp(room, start, done.nextAt + 1)
+  assert.equal(reset.interval, 'off')
+  assert.equal(reset.cycle, 0)
+  assert.equal(reset.reading, undefined)
+  assert.equal(reset.active, undefined)
+}
+console.log('V3 NIBP: role permissions, shared timing, retry, cycling and recovery passed.')
 await testInterventionClients({ browser, monitor, tick, call, snapshot, key, loseReply: action => { lose = action } })
 await testInterventionStorage(snapshot)

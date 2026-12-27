@@ -31,6 +31,7 @@ interface EdumonTopBarProps {
   beforeReset?: () => Promise<boolean>
   onSpeedChange: (speed: EdumonSimulationSpeed) => void
   simulationControlsLocked?: boolean
+  speedLocked?: boolean
   sessionRole?: TeachingRole
   sessionId?: string | null
   onScenario: () => void
@@ -61,7 +62,7 @@ function scenarioSummary(scenario: EdumonStoredScenario) {
   return summary
 }
 
-export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapsedSeconds, onPausedChange, beforeReset, onSpeedChange, simulationControlsLocked = false, sessionRole, sessionId, diagnosticsAction, onAbout }: EdumonTopBarProps) {
+export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapsedSeconds, onPausedChange, beforeReset, onSpeedChange, simulationControlsLocked = false, speedLocked, sessionRole, sessionId, diagnosticsAction, onAbout }: EdumonTopBarProps) {
   const settingsAuth = useInstructorAccountAuth({ locked: simulationControlsLocked })
   const scenarioProduct = scenarioProductForEdumonModule(module.id)
   const scenarioLibrary = useProductScenarioLibrary<EdumonStoredScenario>(scenarioProduct, Boolean(settingsAuth.account) && !simulationControlsLocked)
@@ -147,6 +148,7 @@ export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapse
         beforeReset={beforeReset}
         onSpeedChange={onSpeedChange}
         controlsControlledByInstructor={simulationControlsLocked}
+        speedLocked={speedLocked}
         rightActions={diagnosticsAction}
         statusText={simulationPaused ? 'SIMULATION PAUSED' : 'SIMULATION ACTIVE'}
         version={EDUMON_APP_VERSION}
