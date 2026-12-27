@@ -19,6 +19,14 @@ const temperature = read('src/edumon/EdumonTemperatureSurface.tsx')
 const ventilator = read('src/edumon/EdumonVentilatorControl.tsx')
 const desktopLayout = read('src/edumon/edumon-console-parity.css')
 const workspaceShell = read('src/components/SimulationWorkspaceShell.tsx')
+const rows = read('src/edumon/edumon-monitor-row-alignment.css')
+const mobile = read('src/edumon/mobile-display-fixes.css')
+assert(rows.includes('.edumon-monitor-body > .edumon-waveform-area,\n.edumon-monitor-body > .edumon-measurements {') &&
+  rows.includes('display: grid !important') && rows.includes('grid-auto-rows: minmax(0, 1fr) !important'),
+  'EDUMON waveforms and readings must use the same grid, including a fifth row')
+assert(!mobile.includes('grid-auto-rows: 0') && !mobile.includes('grid-template-rows: repeat(5'),
+  'tablet layout must not collapse extra readings or reserve unused slots')
+assert(!desktopLayout.includes('width: 100vw;'), 'the EDUMON display must fit inside the padded mobile shell')
 
 assert(app.includes('function EdumonMonitor({ module, link }'), 'Ana and ICU must continue to render through one shared EdumonMonitor composition')
 assert(app.includes('return <EdumonMonitor module={EDUMON_MODULES[moduleId]} link={link} />'), 'module routing must select configuration, not a separate product monitor implementation')

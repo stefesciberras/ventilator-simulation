@@ -8,6 +8,8 @@ export type ClinicalCommand =
 
 // No executable effects travel on the wire. Resolve each index against the pinned catalogue.
 export type ClinicalCheckpoint = {
+  /** Optional instructor measurement seed. Not an action or a display setting. */
+  bisIndex?: number
   at: number
   position: number
   counter: number

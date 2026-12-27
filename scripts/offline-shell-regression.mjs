@@ -29,11 +29,13 @@ try {
     async keys() { return [...cachesData.keys()] }, async delete(name) { return cachesData.delete(name) },
   }
   let online = true, corrupt = false, foreignRedirect = false
+  let networkCache
   const events = {}
   const context = {
     self: { location: { origin: 'https://sim.test' }, addEventListener: (name, fn) => { events[name] = fn } },
     URL, Response, caches, crypto: webcrypto, Uint8Array,
     fetch: async (request, options) => {
+      networkCache = options?.cache
       if (!online) throw Error('offline')
       const path = key(request), body = bodies.get(path)
       if (path.endsWith('.html') && options?.redirect !== 'follow') throw TypeError('Cloudflare 307 rejected')
@@ -58,6 +60,16 @@ try {
     events.fetch({ request: { url: new URL(url, 'https://sim.test').href, mode, method }, respondWith: response => { result = response } })
     return result
   }
+  // A controlled tab must never prefer an earlier deployment when online.
+  bodies.set('/edumon/ana', 'new deployment')
+  const originalAsset = bodies.get('/assets/lazy.js')
+  bodies.set('/assets/lazy.js', 'new asset')
+  assert.equal(await (await fetchEvent('/edumon/ana?simulation=candidate')).text(), 'new deployment')
+  assert.equal(networkCache, 'no-store')
+  assert.equal(await (await fetchEvent('/assets/lazy.js', 'cors')).text(), 'new asset')
+  assert.equal(networkCache, 'no-store')
+  assert.equal((await fetchEvent('/eduvent')).status, 404, 'HTTP errors must not return an old shell')
+  bodies.set('/assets/lazy.js', originalAsset)
   online = false
   const probeUrl = 'https://sim.test/edumon/ana?sessionV2Preview=1#local-pair=private'
   const proof = options => verifyOfflinePage({ controller: {}, complete: true, version: manifest.version, url: probeUrl, fetcher: async (url, init) => {

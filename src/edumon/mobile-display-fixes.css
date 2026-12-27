@@ -220,21 +220,9 @@
     overflow: hidden !important;
   }
 
-  /* Five true equal rows. No legacy 130px row minima: those were the source of
-     the visibly unequal trace heights once capnography added the fourth row. */
-  .edumon-workspace.mobile-page-monitor .edumon-waveform-area,
-  .edumon-workspace.mobile-page-monitor .edumon-measurements {
-    height: 100% !important;
-    min-height: 0 !important;
-    grid-template-rows: repeat(5, minmax(0, 1fr)) !important;
-    grid-auto-rows: 0 !important;
-  }
-
-  .edumon-workspace.mobile-page-monitor .edumon-trace,
-  .edumon-workspace.mobile-page-monitor .edumon-value-panel {
-    min-height: 0 !important;
-    height: 100% !important;
-    max-height: none !important;
+  /* Do not clip the fifth monitor row inside the landscape console. */
+  .edumon-workspace.mobile-page-monitor .simulation-console-display {
+    min-height: 430px;
   }
 
   .edumon-workspace.mobile-page-monitor .edumon-waveform-area {
@@ -302,19 +290,8 @@ body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-moni
   grid-template-columns: minmax(0, 1fr) 150px !important;
 }
 
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-waveform-area,
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-measurements {
-  height: 100% !important;
-  min-height: 0 !important;
-  grid-template-rows: repeat(5, minmax(0, 1fr)) !important;
-  grid-auto-rows: 0 !important;
-}
-
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-trace,
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-value-panel {
-  min-height: 0 !important;
-  height: 100% !important;
-  max-height: none !important;
+body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .simulation-console-display {
+  min-height: 430px;
 }
 
 body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-waveform-area {
