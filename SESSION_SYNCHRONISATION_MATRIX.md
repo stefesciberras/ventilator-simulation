@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Anaesth respiratory alarms · 28 December 2026 · v1.3.1.28** — EtCO₂ and RR join the five existing pairs. Both monitors edit the limits. Capnography visibility, evaluation, silencing and tab selection remain local.
+
 **Anaesth pressure alarms · 28 December 2026 · v1.3.1.25** — Both roles edit HR, SYS, DIA, MAP and SpO₂ limits. The instructor commits each pair; independent edits coexist in either arrival order. Only the limits and their revision are shared. Tabs and alarm lifecycle remain local. The last completed cuff uses its original pressure limits after same-tab refresh.
 
 **Step 7B · 28 December 2026 · v1.3.1.24** — Only the instructor can pause or resume. Either monitor can freeze its own traces without stopping the simulation. The candidate still pauses on disconnection and follows the instructor on recovery.
@@ -202,6 +204,8 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | SYS low and high 40–220 mmHg | Limits / VerticalDualAlarmSlider | App.alarmLimits.systolicLow / High | Yes | Yes\* | Both | Both | Persistent | Default 90 / 180; shared by visible ART and completed NIBP |
 | DIA low and high 20–140 mmHg | Limits / VerticalDualAlarmSlider | App.alarmLimits.diastolicLow / High | Yes | Yes\* | Both | Both | Persistent | Default 50 / 100; shared by visible ART and completed NIBP |
 | MAP low and high 20–180 | Limits / VerticalDualAlarmSlider | App.alarmLimits.mapLow / High | Yes | Yes\* | Both | Both | Persistent | Restore pair. NIBP evaluates on a completed measurement, not a later limit edit |
+| EtCO₂ low and high 0–120 mmHg | Limits / VerticalDualAlarmSlider | App.alarmLimits.etco2Low / High | Yes | Yes\* | Both | Both | Persistent | Default 30 / 50; local capnography and valid ventilation required for evaluation |
+| RR low and high 0–40/min | Limits / VerticalDualAlarmSlider | App.alarmLimits.respiratoryRateLow / High | Yes | Yes\* | Both | Both | Persistent | Default 8 / 30; use the local capnography rate, not the ventilator setting |
 | SpO₂ low and high 50–100 | Limits / VerticalDualAlarmSlider | App.alarmLimits.spo2Low / High | Yes | Yes\* | Both | Both | Persistent | Restore current pair; do not overwrite measured SpO₂ |
 | Silence 2 min / hold 800 ms for 10 min | Hardware / Alarm | localSilenceUntil, alarm lifecycle | Yes | Yes\* | Local | Local | Timed command | Keep silence and expiry local to each monitor |
 | Acknowledge / clear silence | Alarm / Hardware | acknowledgeCurrent, silenceFor, reset | Indirect | Indirect | Local | Local | Command | No separate V3 acknowledgement button; do not transmit acknowledgement or silence |

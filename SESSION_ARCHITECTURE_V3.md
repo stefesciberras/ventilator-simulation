@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.28 — Anaesth respiratory limits
+
+The existing exchange carries seven pairs (fourteen fields). Start a new room with matching clients and worker. Older local profiles retain valid pairs and gain missing defaults. The local capnography switch gates both Resp settings and both monitor alarms, without removing limits from storage or the room. The controller reads the latest modelled rate and EtCO₂, not the ventilator setting or a separate waveform sample. A measured zero rate is valid; absent ventilation suppresses EtCO₂. The existing alarm clock, escalation, silence and pairwise instructor precedence are unchanged.
+
 ## 1.3.1.25 — Anaesth alarm limits
 
 The existing publish/follow exchange now carries five pairs: HR, SYS, DIA, MAP and SpO₂. The worker validates the complete ten-field snapshot. Both roles can edit. Only the instructor commits; the limit revision is independent of settings and interventions. If an instructor publish arrives first, the candidate rebases only uncontested pairs against the confirmed snapshot. An instructor edit to either end wins the entire pair. Lost requests retry the same snapshot; more recent slider changes wait for the reply. The worker rejects stale writes. Use matching clients and worker in a **new room**; saved local six-field profiles can migrate, but partial wire snapshots are not accepted.

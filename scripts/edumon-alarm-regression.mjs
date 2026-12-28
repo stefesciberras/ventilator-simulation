@@ -4,6 +4,10 @@ import { exchangeAlarmLimits } from '../worker/sessionV3AlarmLimits.mjs'
 import { edumonAlarmLimits, legacyAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 
 const { defaults, definitions } = edumonAlarmLimits
+const prior = { ...defaults, systolicLow: 87, diastolicHigh: 104, spo2Low: 93 }
+for (const key of ['etco2Low', 'etco2High', 'respiratoryRateLow', 'respiratoryRateHigh']) delete prior[key]
+assert.equal(edumonAlarmLimits.valid(prior), false)
+assert.deepEqual(edumonAlarmLimits.restore(prior), { ...defaults, ...prior })
 const old = { ...legacyAlarmLimits.defaults, heartRateLow: 45, mapHigh: 118, spo2Low: 94 }
 assert.deepEqual(edumonAlarmLimits.restore(old), { ...defaults, ...old })
 assert.equal(edumonAlarmLimits.valid(old), false, 'Only local preferences may omit new pairs')
@@ -18,6 +22,7 @@ const bundle = await build({
     export * from './src/edumon/alarmDefinitions.ts'
     export * from './src/edumon/monitorDisplayActions.ts'
     export * from './src/edumon/monitorEngine.ts'
+    export * from './src/edumon/respiratoryPhysiology.ts'
     export * from './src/edumon/types.ts'
     export * from './src/session-management/candidateMonitor.ts'
     export * from './src/session-management/alarmLimitsChannel.ts'` },
@@ -39,6 +44,11 @@ assert.equal(tabs[0].definitions[2], tabs[2].definitions[0])
 assert.deepEqual(alarmLimitTabs(definitions, 'anaesth', ['spo2']).map(g => g.tab), ['Main', 'Resp'])
 assert.deepEqual(alarmLimitTabs(definitions, 'icu', ['nibp'])[1].definitions.map(d => d.id), ['map'])
 assert.deepEqual(alarmLimitTabs(definitions, 'mv', displayed), [])
+const respiratory = [...displayed, 'etco2']
+assert.deepEqual(alarmLimitTabs(definitions, 'anaesth', respiratory)[2].definitions.map(d => d.id),
+  ['spo2', 'etco2', 'respiratory-rate'])
+assert.deepEqual(alarmLimitTabs(definitions, 'icu', ['etco2']), [])
+assert.deepEqual(alarmLimitTabs(definitions, 'mv', respiratory), [])
 
 let visibility = 'true'
 globalThis.document = { documentElement: { getAttribute: () => visibility } }
@@ -162,3 +172,58 @@ candidate.receive({ revision: 2, values: { ...defaults, systolicHigh: 185 } })
 assert.deepEqual(candidate.request().values, { ...defaults, systolicHigh: 185, diastolicHigh: 110 })
 assert.throws(() => candidate.receive({ revision: 1, values: defaults }), /Invalid shared alarm limits/)
 console.log('Alarm retries, queued drags, stale reply protection and pair conflicts passed.')
+
+// Reuse the same evaluations across model steps, as the shared controller does.
+const showCapnography = value => setInstructorMonitorDisplay('monitor-capnography', value)
+const targetRate = { ...patient, respiratory: { ...patient.respiratory, respiratoryRate: 35, spontaneousRespiratoryRate: 35 } }
+const rules = evaluateEdumonAlarms(targetRate, 87, defaults, measurementsFor(patient))
+const respiratoryRules = rules.filter(rule => /^(etco2|respiratoryRate)/.test(rule.key))
+const breathing = () => respiratoryRules.filter(rule => read(rule.eligible) && read(rule.active))
+  .map(rule => [rule.key, rule.priority])
+assert.equal(respiratoryRules.length, 4)
+showCapnography(true)
+assert.deepEqual(breathing(), [], 'No startup placeholders or target values')
+const runtime = monitor.createEdumonRespiratoryRuntime(patient)
+const output = runtime.output
+assert.deepEqual(breathing(), [], 'A high target is not a high measured rate')
+for (const value of [null, undefined, NaN, Infinity, -1, 0, 30, 50]) {
+  output.estimatedEtCo2MmHg = value
+  assert.deepEqual(breathing(), [])
+}
+for (const value of [40, 35, 30, 29.9, 30, 50, 50.1, 49, 29]) {
+  output.estimatedEtCo2MmHg = value
+  assert.deepEqual(breathing(), value < 30 ? [['etco2Low', 'critical']] : value > 50 ? [['etco2High', 'warning']] : [])
+}
+showCapnography(false)
+assert.deepEqual(breathing(), [])
+showCapnography(true)
+assert.deepEqual(breathing(), [['etco2Low', 'critical']])
+output.estimatedEtCo2MmHg = 40
+for (const value of [null, undefined, NaN, Infinity, -1, 8, 30, 7, 0, 31, 12]) {
+  output.respiratoryRate = value
+  assert.deepEqual(breathing(), value === 0 || value === 7 ? [['respiratoryRateLow', 'warning']]
+    : value === 31 ? [['respiratoryRateHigh', 'warning']] : [])
+}
+output.estimatedEtCo2MmHg = 55
+output.respiratoryRate = 0
+assert.deepEqual(breathing(), [['respiratoryRateLow', 'warning']], 'No end-tidal estimate during absent breathing')
+output.respiratoryRate = 12
+output.alveolarVentilationLMin = 0
+assert.deepEqual(breathing(), [])
+const model = monitor.createEdumonRespiratoryRuntime(patient)
+const slow = { ...patient, respiratory: { ...patient.respiratory, respiratoryRate: 5, spontaneousRespiratoryRate: 5 } }
+let step = model
+let crossed = false
+for (let time = 1; time <= 300; time++) {
+  step = monitor.stepEdumonRespiratoryRuntime(step, slow, time)
+  const high = step.output.estimatedEtCo2MmHg > 50
+  assert.deepEqual(breathing(), high ? [['etco2High', 'warning'], ['respiratoryRateLow', 'warning']]
+    : [['respiratoryRateLow', 'warning']])
+  crossed ||= high
+}
+assert.ok(crossed, 'A real model transition must cross the upper limit')
+assert.deepEqual(alarms(120, 70, 87, { ...defaults, etco2High: 120, respiratoryRateLow: 4 })
+  .filter(([key]) => /^(etco2|respiratoryRate)/.test(key)), [])
+showCapnography(false)
+assert.deepEqual(breathing(), [])
+console.log('Anaesth respiratory limits: live model crossings, availability, local visibility and recovery passed.')

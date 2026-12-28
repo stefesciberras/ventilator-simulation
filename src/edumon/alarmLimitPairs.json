@@ -23,5 +23,15 @@
     "id": "spo2", "label": "SpO₂", "unit": "%",
     "platforms": ["anaesth", "icu"], "tabs": ["Main", "Resp"], "anyOf": ["spo2"], "legacy": true,
     "min": 50, "max": 100, "step": 1, "defaultLow": 90, "defaultHigh": 100
+  },
+  "etco2": {
+    "id": "etco2", "label": "EtCO₂", "unit": "mmHg",
+    "platforms": ["anaesth"], "tabs": ["Resp"], "anyOf": ["etco2"],
+    "min": 0, "max": 120, "step": 1, "defaultLow": 30, "defaultHigh": 50
+  },
+  "respiratoryRate": {
+    "id": "respiratory-rate", "label": "RR", "unit": "/min",
+    "platforms": ["anaesth"], "tabs": ["Resp"], "anyOf": ["etco2"],
+    "min": 0, "max": 40, "step": 1, "defaultLow": 8, "defaultHigh": 30
   }
 }
