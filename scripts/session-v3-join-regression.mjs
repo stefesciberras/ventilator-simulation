@@ -637,7 +637,42 @@ const hidden = candidateMonitor(guest.room, 0).attach(defs)
 assert.equal(isActionToggleRunning('monitor-bis'), false)
 assert.equal(isInstructorMonitorDisplayEnabled('monitor-capnography'), false)
 hidden()
-console.log('V3 HR targets, airway obstruction feedback and candidate display recovery checks passed.')
+// Refresh the instructor in the same tab, not by replaying the monitor events.
+const displayIds = ['monitor-inv-bp', 'monitor-bis', 'monitor-temp']
+const capnography = 'monitor-capnography'
+const attachInstructor = (generation = 0) => candidateMonitor(guest.room, generation, 'instructor').attach(defs)
+const clearDisplays = () => {
+  clearActionRuntime()
+  setInstructorMonitorDisplay(capnography, false)
+}
+const expectDisplays = (enabled) => {
+  for (const id of displayIds) assert.equal(isActionToggleRunning(id), enabled.includes(id), id)
+  assert.equal(isInstructorMonitorDisplayEnabled(capnography), enabled.includes(capnography), capnography)
+}
+const detachInstructor = attachInstructor()
+for (const id of displayIds) activateAction(defs.find(d => d.id === id))
+setInstructorMonitorDisplay(capnography, true)
+detachInstructor()
+clearDisplays()
+const logBeforeRestore = getActionRuntimeLog()
+const detachRestored = attachInstructor()
+expectDisplays([...displayIds, capnography])
+assert.deepEqual(getActionRuntimeLog(), logBeforeRestore)
+activateAction(defs.find(d => d.id === 'monitor-temp'))
+setInstructorMonitorDisplay(capnography, false)
+detachRestored()
+clearDisplays()
+const detachMixed = attachInstructor()
+expectDisplays(['monitor-inv-bp', 'monitor-bis'])
+detachMixed()
+clearDisplays()
+const detachCandidate = candidateMonitor(guest.room, 0).attach(defs)
+expectDisplays([])
+detachCandidate()
+const detachReset = attachInstructor(1)
+expectDisplays([])
+detachReset()
+console.log('V3 HR targets, airway obstruction feedback and local display recovery checks passed.')
 
 // Exercise the actual connection loops against the room, including a lost
 // acknowledgement, an interrupted link and a late candidate reconnect.

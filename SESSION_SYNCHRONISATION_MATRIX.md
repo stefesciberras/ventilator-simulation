@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 7 · 28 December 2026 · v1.3.1.23** — Instructor refresh now restores the same four local visibility switches as candidate refresh. Each role keeps its own choices in the same tab, room and reset generation. No shared visibility or change to BIS measurements.
+
 **Step 6 · 28 December 2026 · v1.3.1.22** — Only the HR, MAP and SpO₂ alarm limits are shared. The instructor publishes accepted pairs; both monitors restore them on refresh. Silence, acknowledgement, sounds and alarm evaluation remain local.
 
 **Step 5c · 27 December 2026 · v1.3.1.21** — The candidate sends TOF activation and the completed measurement to the instructor only. The instructor sees a two-second amber border. Both roles restore their last displayed reading after refresh without repeating the measurement.
@@ -132,7 +134,7 @@ All rows use Vent and its existing conversion helpers. C changes are optimistic 
 
 The table enumerates the 32 built-in fallback definitions, not an assertion about the live database. The panel loads Anaesth/all definitions from Supabase; the fallback is used initially and on a failed load. For a live definition use its ID, short-press mode, long-press mode, effect list, priority and access policy. A custom action is not a special network opcode.
 
-**V3 access:** The existing visual role continues to determine layout, not authority. The linked panel submits through the [clinical adapter](src/session-management/anaesthActions.ts). The instructor validates the actual room role and pinned definition at decision time. A visible candidate button may be refused. Explicit room grants for events are separate from Teaching. Both† requires a definition marked allowed or a current grant. The 3 display-only definitions stay local until Step 5.
+**V3 access:** The existing visual role continues to determine layout, not authority. The linked panel submits through the [clinical adapter](src/session-management/anaesthActions.ts). The instructor validates the actual room role and pinned definition at decision time. A visible candidate button may be refused. Explicit room grants for events are separate from Teaching. Both† requires a definition marked allowed or a current grant. The three display-only definitions stay local to each monitor.
 
 | Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
 |---|---|---|---|---|---|---|---|---|
@@ -165,9 +167,9 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | Apnoea (apnoea) | Actions.trigger | Runtime.activeToggleActions | Yes | Yes\* | I→C; Both† if granted | I→C; Both† if granted | Start / stop | Restore running state, onset, intensity and release tail; never replay a toggle |
 | Curare Cleft (diaphragm-return) | Actions.trigger | Runtime.activeEffects | Yes | Yes\* | I→C; Both† if granted | I→C; Both† if granted | Momentary | Retain distinct dose/event IDs and live effects; skip expired history |
 | Bronchospasm (bronchospasm) | Actions.trigger | Runtime.activeToggleActions | Yes | Yes\* | I→C; Both† if granted | I→C; Both† if granted | Start / stop + severity | Restore running state, onset, intensity and release tail; never replay a toggle |
-| Inv BP (monitor-inv-bp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | I→C; Both† if granted | Display toggle | Step 5: restore explicit shared visibility; keep local override separate |
-| BIS (monitor-bis) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | I→C; Both† if granted | Display toggle | Step 5: restore explicit shared visibility; keep local override separate |
-| Temp (monitor-temp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | I→C; Both† if granted | Display toggle | Step 5: restore explicit shared visibility; keep local override separate |
+| Inv BP (monitor-inv-bp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh |
+| BIS (monitor-bis) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh |
+| Temp (monitor-temp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh |
 
 | Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
 |---|---|---|---|---|---|---|---|---|
@@ -185,8 +187,8 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 |---|---|---|---|---|---|---|---|---|
 | Show invasive BP checkbox | Panel / patient-control-cleanup.css | showInvasiveBloodPressure and DOM attribute | No | No | Hidden | Local | Legacy preference | Hidden by CSS in main.tsx; keep hidden, preserve its existing alarm gate |
 | Inv BP / BIS / Temp instructor-only copies | Actions.renderInstructorOnlyMonitors | Displays.INSTRUCTOR_ONLY_MONITORS | Teaching only | No | Legacy only | Local | Preference | Keep instructor-only overrides independent from shared switches; no new panel |
-| EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Injected separately; distinguish instructor-only copy from shared scenario setting. Never broadcast pointer or waveform samples |
-| BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Candidate refresh restores local visibility and latest BIS only; new trend segment, no continuous samples. Shared visibility remains separate. |
+| EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Both roles restore their own local switch on refresh. The separate scenario setting is unchanged. |
+| BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Both roles restore local visibility on refresh. BIS sample recovery is separate; no trend history or continuous samples are shared. |
 | TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | C→I only | C→I only | Measurement | Instructor measurements stay local. Candidate press highlights the instructor tile; the result updates it once. Restore completed readings only, scoped to the current simulation and reset |
 | NIBP display / start short press, dismiss | Cuff | open and long-press timer | Yes | Yes | Local | Local | Preference | Open menu only; outside dismiss local. Legacy inactive tile removed by Bar |
 | NIBP STAT / hold tile | Cuff / Link | Room.nibp | Yes | Yes | Both request; I→C result | Both | Measurement | One extra cuff cycle, preserve auto schedule; defer a due cycle until the cuff is free. No repeat on refresh |

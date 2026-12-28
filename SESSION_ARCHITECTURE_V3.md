@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.23 — Instructor display recovery
+
+In online Anaesth Simulation, both roles now save Inv BP, BIS, Temp and EtCO₂ visibility independently in tab session storage. The existing monitor helper matches the role, room and verified reset generation. It restores only empty display toggles from the pinned catalogue and the local capnography switch. No activation, log entry or session command is replayed. A different room or generation starts without these saved selections. The cache does not distinguish a new simulation that reuses the same room and generation. BIS numerical recovery is unchanged.
+
 ## 1.3.1.22 — Alarm limits only
 
 Linked Anaesth monitors exchange the six HR, MAP and SpO₂ thresholds through the existing authenticated publish/follow polls. The room validates the same integer ranges and ordering as the dialog. A candidate may propose changes against the last confirmed limit revision. Only the instructor's publish commits them. If both edit one pair, the instructor wins; edits to separate pairs can coexist. Retries and stale revisions cannot replace newer limits. Reattachment restores the room's limits before publishing local preferences.

@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.23 — Anaesth V3 instructor display recovery (28 December 2026)
+
+- Restore the instructor's Inv BP, BIS, Temp and EtCO₂ visibility after a same-tab refresh, using the candidate's existing local recovery path. Keep each role's selections separate for the same room and reset generation.
+- Restore switches without replaying actions or sending commands. Leave BIS readings, patient state, alarm behaviour and the candidate's recovery unchanged.
+
 ## 1.3.1.22 — Anaesth V3 alarm limits (28 December 2026)
 
 - Use a single catalogue for alarm sliders, defaults, saved preferences and V3 limit validation and merging. No new alarms or changes to the existing ranges.
