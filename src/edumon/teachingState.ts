@@ -1,6 +1,6 @@
 import type { LoppjuSimRuntimeMode } from '../core/runtimeModes'
 import type { ActionRuntimeSnapshot } from '../edusim/actions/ActionRuntime'
-import type { EdumonAlarmLimits } from './alarmDefinitions'
+import type { LegacyAlarmLimits } from './alarmLimits.mjs'
 import type { EdumonSimulationSpeed } from './EdumonTopBar'
 import type { MonitorPatientState } from './types'
 
@@ -17,7 +17,7 @@ export interface EdumonTeachingState {
   patientTransitionSeconds: number
   simulationPaused: boolean
   simulationSpeed: EdumonSimulationSpeed
-  alarmLimits: EdumonAlarmLimits
+  alarmLimits: LegacyAlarmLimits
   /** Instructor-issued cold reset token, propagated to Simulation candidates. */
   resetRevision?: string | null
   /** Runtime topology selected by the instructor. Legacy sessions default to teaching. */

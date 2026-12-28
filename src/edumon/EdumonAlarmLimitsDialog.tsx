@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import { SharedAlarmLimitsDialog } from '../alarms/SharedAlarmLimits'
 import { SharedAlarmLimitsControl } from '../alarms/SharedAlarmLimitsControl'
-import { edumonAlarmLimits } from './alarmLimits.mjs'
+import { edumonAlarmLimits, legacyAlarmLimits } from './alarmLimits.mjs'
 import { DEFAULT_EDUMON_ALARM_LIMITS, type EdumonAlarmLimits } from './alarmDefinitions'
+import { EDUMON_MONITOR_DISPLAY_ACTION_IDS, useMonitorDisplayEnabled } from './monitorDisplayActions'
+import type { EdumonCommonMeasurementId } from './commonMonitorProfile'
 import { registerSimulationResetHandler } from '../core/simulationReset'
 
 interface Props {
   open: boolean
   limits: EdumonAlarmLimits
+  placement?: { platform: string; measurements: readonly EdumonCommonMeasurementId[] }
   disabled?: boolean
   contained?: boolean
   onChange: (limits: EdumonAlarmLimits) => void
@@ -17,6 +20,7 @@ interface Props {
 export function EdumonAlarmLimitsDialog({
   open,
   limits,
+  placement,
   disabled = false,
   contained = false,
   onChange,
@@ -24,13 +28,16 @@ export function EdumonAlarmLimitsDialog({
 }: Props) {
   const [openedFromSharedControl, setOpenedFromSharedControl] = useState(false)
   const dialogOpen = open || openedFromSharedControl
+  const artEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.invasiveBloodPressure)
+  const displayed = placement?.measurements.filter(id => id !== 'arterial-pressure' ||
+    (artEnabled && document.documentElement.getAttribute('data-edumon-invasive-bp-visible') !== 'false'))
 
   useEffect(() => registerSimulationResetHandler(() => {
     if (disabled) return
     setOpenedFromSharedControl(false)
     onClose()
-    onChange({ ...DEFAULT_EDUMON_ALARM_LIMITS })
-  }), [disabled, onChange, onClose])
+    onChange(placement ? { ...DEFAULT_EDUMON_ALARM_LIMITS } : { ...limits, ...legacyAlarmLimits.defaults })
+  }), [disabled, limits, onChange, onClose, placement])
 
   const close = () => {
     setOpenedFromSharedControl(false)
@@ -43,7 +50,8 @@ export function EdumonAlarmLimitsDialog({
       <SharedAlarmLimitsDialog
         open={dialogOpen}
         values={limits}
-        definitions={edumonAlarmLimits.definitions}
+        definitions={placement ? edumonAlarmLimits.definitions : legacyAlarmLimits.definitions}
+        placement={placement && displayed ? { platform: placement.platform, displayed } : undefined}
         disabled={disabled}
         contained={contained}
         onChange={onChange}

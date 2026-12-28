@@ -68,6 +68,8 @@ export const SIMULATION_PRODUCTS: Record<SimulationProductId, SimulationProductA
     ],
     alarmDefinitions: [
       { key: 'heartRate', label: 'Heart rate', unit: '/min' },
+      { key: 'systolic', label: 'SYS', unit: 'mmHg' },
+      { key: 'diastolic', label: 'DIA', unit: 'mmHg' },
       { key: 'map', label: 'MAP', unit: 'mmHg' },
       { key: 'spo2', label: 'SpO₂', unit: '%' },
     ],

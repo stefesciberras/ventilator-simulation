@@ -85,3 +85,38 @@
     grid-template-columns: repeat(3, minmax(110px, 1fr));
   }
 }
+
+.shared-alarm-limit-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.shared-alarm-limit-tabs button {
+  flex: 1 1 64px;
+  min-height: 40px;
+  padding: 6px;
+  color: #c8d4d9;
+  background: #101b21;
+  border: 1px solid #3d5059;
+  border-radius: 8px;
+}
+
+.shared-alarm-limit-tabs button[aria-selected="true"] {
+  border-color: #ef8a27;
+  color: #fff;
+  background: #35281b;
+}
+
+.shared-alarm-limits-dialog .shared-alarm-limits-grid.tabbed {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr));
+}
+
+.shared-alarm-limits-backdrop:has(.shared-alarm-limit-tabs) {
+  padding: 0;
+}
+
+.shared-alarm-limits-dialog:has(.shared-alarm-limit-tabs) {
+  box-sizing: border-box;
+}

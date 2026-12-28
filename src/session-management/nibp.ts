@@ -15,6 +15,7 @@ export type NibpState = {
   rate: number
 }
 export type LinkedNibp = {
+  localMonitor?: Pick<import('./candidateMonitor').CandidateMonitor, 'cuffLimits'>
   instructor: boolean
   state?: NibpState & { receivedAt: number }
   send: (command: NibpCommand) => void

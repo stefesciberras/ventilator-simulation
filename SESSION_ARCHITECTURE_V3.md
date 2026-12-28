@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## 1.3.1.25 — Anaesth alarm limits
+
+The existing publish/follow exchange now carries five pairs: HR, SYS, DIA, MAP and SpO₂. The worker validates the complete ten-field snapshot. Both roles can edit. Only the instructor commits; the limit revision is independent of settings and interventions. If an instructor publish arrives first, the candidate rebases only uncontested pairs against the confirmed snapshot. An instructor edit to either end wins the entire pair. Lost requests retry the same snapshot; more recent slider changes wait for the reply. The worker rejects stale writes. Use matching clients and worker in a **new room**; saved local six-field profiles can migrate, but partial wire snapshots are not accepted.
+
+SYS and DIA use one configurable pair each for ART and NIBP. ART evaluates measured values only while displayed. NIBP uses the last completed cuff, not pressure during inflation. Each tab retains only the six pressure thresholds used on first evaluation, identified by role, room, reset generation, cycle and measurement time. Refresh can reuse those thresholds without replaying a measurement or restoring an alarm lifecycle. If tab storage is unavailable or this is the first observation on a new device, the first local evaluation uses the current limits. Alarm activation, resolution, acknowledgement, sound, silence, timers, highlighting and dialog state never enter the room.
+
+### Adding a configurable alarm pair
+
+1. In `src/edumon/alarmLimitPairs.json`, use a stable prefix and unique ID. Supply label, unit, bounds, step, defaults, applicable `platforms` (`anaesth`, `icu`, `mv`), ordered `tabs` and `anyOf` monitor IDs. Include Main for quick access when appropriate. Keep `legacy` only for the existing Teaching/V2 subset. The shared dialog groups the applicable definitions, drops empty tabs and renders one group at a time. Display filtering never removes a pair from persistence or the wire.
+2. Add the separate evaluation rule in `src/edumon/alarmDefinitions.ts` with its measured source, visibility, priority and distinct alarm key. Register its label in `alarmMetricHighlights.ts` if needed. Do not model a condition-only alarm as a numeric pair.
+3. Extend the profile, visibility, threshold and two-role regression checks. A new platform can supply its own definitions and monitor IDs to the shared dialog; do not enable new rules in ITU or MV by adding a tab alone. The shared controller owns timing, sound and silencing.
+
 ## 1.3.1.24 — Shared pause, local waveform freeze
 
 In online Anaesth Simulation, the instructor publishes pause and resume through the existing settings snapshot. The candidate's pause control is read-only, including its long press. On loss of the instructor or a failed follow poll, the candidate still pauses locally. The first valid snapshot on reconnection determines whether it stays paused or resumes. This does not synchronise elapsed clocks.

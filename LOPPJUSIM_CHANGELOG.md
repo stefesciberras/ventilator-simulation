@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.25 — Anaesth pressure alarms and grouped limits (28 December 2026)
+
+- Add shared SYS (90–180 mmHg) and DIA (50–100 mmHg) limits for ART and NIBP in standalone Anaesth and linked V3 Simulation. ART uses the displayed measurements and its visibility gate. NIBP evaluates completed readings only. Low SYS uses the existing critical escalation; high SYS and both DIA directions are warnings.
+- Open the existing limits dialog on Main (HR, MAP, SpO₂). CVS adds SYS and DIA, and Resp contains SpO₂. Tabs reference the same settings. Empty groups stay hidden. Existing valid preferences retain their values.
+- Preserve independent edits when the instructor publishes first. Instructor changes win conflicts on a whole pair. Preserve the thresholds used for a completed cuff locally across refresh, without saving or sending alarm state.
+- Start a new room with matching clients and worker for the new ten-field schema. No changes to the other simulator products, legacy Teaching or V2 alarm controls.
+
 ## 1.3.1.24 — Anaesth V3 pause and local waveform freeze (28 December 2026)
 
 - Only the instructor can pause or resume a linked simulation. The candidate still pauses automatically when the instructor is unavailable and follows the latest confirmed state on reconnect.

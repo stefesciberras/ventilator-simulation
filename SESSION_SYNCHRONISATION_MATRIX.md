@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Anaesth pressure alarms · 28 December 2026 · v1.3.1.25** — Both roles edit HR, SYS, DIA, MAP and SpO₂ limits. The instructor commits each pair; independent edits coexist in either arrival order. Only the limits and their revision are shared. Tabs and alarm lifecycle remain local. The last completed cuff uses its original pressure limits after same-tab refresh.
+
 **Step 7B · 28 December 2026 · v1.3.1.24** — Only the instructor can pause or resume. Either monitor can freeze its own traces without stopping the simulation. The candidate still pauses on disconnection and follows the instructor on recovery.
 
 **Step 7 · 28 December 2026 · v1.3.1.23** — Instructor refresh now restores the same four local visibility switches as candidate refresh. Each role keeps its own choices in the same tab, room and reset generation. No shared visibility or change to BIS measurements.
@@ -195,13 +197,15 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | NIBP display / start short press, dismiss | Cuff | open and long-press timer | Yes | Yes | Local | Local | Preference | Open menu only; outside dismiss local. Legacy inactive tile removed by Bar |
 | NIBP STAT / hold tile | Cuff / Link | Room.nibp | Yes | Yes | Both request; I→C result | Both | Measurement | One extra cuff cycle, preserve auto schedule; defer a due cycle until the cuff is free. No repeat on refresh |
 | NIBP 2 / 3 / 5 min, Off | Cuff / Link | Room.nibp | Yes | Yes | Both request; room schedules | Both | Persistent + timer | One simulation-time schedule and countdown, using instructor speed and pause. Restore current cuff, next due time and last value. Off cancels next cycle, not current reading |
-| Alarm limits button, dialog, Done / close | App / Limits / SharedAlarmLimitsControl | alarmLimitsOpen and dialog state | Yes | Yes\* | Local | Local | Preference | Preserve existing launch points and local focus |
+| Alarm limits button, dialog, tabs, Done / close | App / Limits / SharedAlarmLimitsControl | alarmLimitsOpen and dialog state | Yes | Yes\* | Local | Local | Preference | Preserve existing launch points. Main, CVS and Resp are local views of the same limits; hide empty groups. |
 | HR low and high 20–250 | Limits / VerticalDualAlarmSlider | App.alarmLimits.heartRateLow / High | Yes | Yes\* | Both | Both | Persistent | Restore current pair, preserve existing slider constraints |
+| SYS low and high 40–220 mmHg | Limits / VerticalDualAlarmSlider | App.alarmLimits.systolicLow / High | Yes | Yes\* | Both | Both | Persistent | Default 90 / 180; shared by visible ART and completed NIBP |
+| DIA low and high 20–140 mmHg | Limits / VerticalDualAlarmSlider | App.alarmLimits.diastolicLow / High | Yes | Yes\* | Both | Both | Persistent | Default 50 / 100; shared by visible ART and completed NIBP |
 | MAP low and high 20–180 | Limits / VerticalDualAlarmSlider | App.alarmLimits.mapLow / High | Yes | Yes\* | Both | Both | Persistent | Restore pair. NIBP evaluates on a completed measurement, not a later limit edit |
 | SpO₂ low and high 50–100 | Limits / VerticalDualAlarmSlider | App.alarmLimits.spo2Low / High | Yes | Yes\* | Both | Both | Persistent | Restore current pair; do not overwrite measured SpO₂ |
 | Silence 2 min / hold 800 ms for 10 min | Hardware / Alarm | localSilenceUntil, alarm lifecycle | Yes | Yes\* | Local | Local | Timed command | Keep silence and expiry local to each monitor |
 | Acknowledge / clear silence | Alarm / Hardware | acknowledgeCurrent, silenceFor, reset | Indirect | Indirect | Local | Local | Command | No separate V3 acknowledgement button; do not transmit acknowledgement or silence |
-| Alarm eligibility and evaluation | alarmDefinitions / alarmSources | Local effective patient, measured MAP, respiratory SpO₂, NIBP and visibility | Read | Read | Local | Local derived | Runtime | No general V3 enable switch. Preserve measured/modelled sources, hidden-parameter rules, VF/asystole and completed-cuff semantics |
+| Alarm eligibility and evaluation | alarmDefinitions / alarmSources | Local effective patient, measured ART SYS/DIA/MAP, respiratory SpO₂, completed NIBP and visibility | Read | Read | Local | Local derived | Runtime | No general V3 enable switch. Preserve measured/modelled sources, hidden-parameter rules, VF/asystole and completed-cuff semantics |
 | Freeze / unfreeze | Hardware / useSimulationDisplayControls | App.frozen, frozenSamples, LinkedWaveformFreeze | Yes | Yes | Local | Local | Display state | Hold only local traces and scales. The clock, effects, readings and alarms continue unless paused. Unfreeze never resumes the simulation. |
 | Laser on / off, pointer move, exit | Hardware / TeachingLaserPointerSurface | laserActive, pointer and Teaching session context | Yes | Yes\* | Local / legacy | I→C; local use preserved | Ephemeral | Use existing coordinates, throttle and expire. No stale point on rejoin. No V3 pointer channel today |
 

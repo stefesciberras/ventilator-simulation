@@ -1,7 +1,7 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
 import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
-import { edumonAlarmLimits } from './alarmLimits.mjs'
+import { edumonAlarmLimits, legacyAlarmLimits } from './alarmLimits.mjs'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -451,7 +451,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     index => deriveNibpReading(effectivePatientState, index),
     edumonAlarmLimits.valid(alarmLimits) ? alarmLimits : DEFAULT_EDUMON_ALARM_LIMITS, setAlarmLimits)
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
-  const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
+  const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits: legacyAlarmLimits.restore(alarmLimits), resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
     productId: teachingHost.appId,
     discoverRecovery: !v2PreviewEnabled && !link,
@@ -482,7 +482,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       setPatientTransitionSeconds(next.patientTransitionSeconds ?? 0)
       setSimulationPaused(next.simulationPaused)
       setSimulationSpeed(next.simulationSpeed)
-      setAlarmLimits(next.alarmLimits ?? DEFAULT_EDUMON_ALARM_LIMITS)
+      setAlarmLimits(current => ({ ...current, ...legacyAlarmLimits.restore(next.alarmLimits) }))
     },
   })
   const teachingPrompts = useTeachingPrompts(teachingSession.role, teachingSession.session?.id ?? null, teachingHost)
@@ -572,7 +572,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     setSimulationSpeed(target.simulationSpeed)
   }), [module.id, following])
   const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link)
-  const edumonAlarmEvaluations = useMemo(() => evaluateEdumonAlarms(effectivePatientState, measurements.meanPressure, alarmLimits), [effectivePatientState, measurements.meanPressure, alarmLimits])
+  const extendedLimits = productId === 'anaesth' && !v2PreviewEnabled && !teachingSession.session
+  const { systolicPressure, diastolicPressure, meanPressure } = measurements
+  const edumonAlarmEvaluations = useMemo(() => evaluateEdumonAlarms(effectivePatientState, meanPressure, alarmLimits,
+    extendedLimits ? { systolicPressure, diastolicPressure } : undefined),
+    [effectivePatientState, meanPressure, systolicPressure, diastolicPressure, alarmLimits, extendedLimits])
   const alarmController = useSharedAlarmController({
     role: teachingSession.role,
     sessionId: teachingSession.session?.id ?? null,
@@ -609,8 +613,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   }, [v2PreviewEnabled, v2AlarmState?.limits])
 
   useEffect(() => {
-    persistence.writeJson('alarm-limits', alarmLimits)
-  }, [alarmLimits, persistence])
+    persistence.writeJson('alarm-limits', productId === 'icu' ? legacyAlarmLimits.restore(alarmLimits) : alarmLimits)
+  }, [alarmLimits, persistence, productId])
 
   useEffect(() => { if (!link) persistence.writeNumber('patient-transition-seconds', patientTransitionSeconds) }, [patientTransitionSeconds, persistence, link])
   useEffect(() => {
@@ -930,10 +934,12 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               <ValuePanel label="SpO₂" value={measurements.spo2 == null ? '—' : `${measurements.spo2}`} unit="%" className="spo2" />
             </aside>
             <TeachingLaserPointerSurface role={teachingSession.role} sessionId={teachingSession.session?.id ?? null} enabled={laserActive} onEnabledChange={setLaserActive} />
-            <EdumonAlarmLimitsDialog open={alarmLimitsOpen} limits={alarmLimits} disabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} contained onChange={next => {
+            <EdumonAlarmLimitsDialog
+              placement={extendedLimits ? { platform: productId, measurements: module.monitorProfile.common.measurements } : undefined}
+              open={alarmLimitsOpen} limits={alarmLimits} disabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} contained onChange={next => {
               if (v2PreviewEnabled) {
                 if (v2AlarmState?.role === 'instructor' && v2AlarmState.limits)
-                  v2AlarmRequestRef.current?.('alarm.limits.set', { ...v2AlarmState.limits, ...next })
+                  v2AlarmRequestRef.current?.('alarm.limits.set', { ...v2AlarmState.limits, ...legacyAlarmLimits.restore(next) })
               } else {
                 setAlarmLimits(next)
                 connection?.changeAlarmLimits(next)

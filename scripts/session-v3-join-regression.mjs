@@ -15,8 +15,9 @@ import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
 {
   const catalog = JSON.parse(await readFile('src/edumon/alarmLimitPairs.json', 'utf8'))
   const { defaults, definitions } = edumonAlarmLimits
-  assert.deepEqual(defaults, { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100 })
-  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'map', 'spo2'])
+  assert.deepEqual(defaults, { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100,
+    systolicLow: 90, systolicHigh: 180, diastolicLow: 50, diastolicHigh: 100 })
+  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'systolic', 'diastolic', 'map', 'spo2'])
   assert.ok(edumonAlarmLimits.valid(defaults))
   assert.ok(edumonAlarmLimits.valid({ ...defaults, mapLow: 110 }))
   const extended = createAlarmLimitSet({
@@ -238,7 +239,7 @@ try {
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
   // Exercise the real gateway and room. Only publish can commit a limit change.
-  const values = { heartRateLow: 45, heartRateHigh: 130, mapLow: 55, mapHigh: 105, spo2Low: 92, spo2High: 100 }
+  const values = { ...edumonAlarmLimits.defaults, heartRateLow: 45, heartRateHigh: 130, mapLow: 55, mapHigh: 105, spo2Low: 92, spo2High: 100 }
   const limits = { revision: 0, values }
   const hostLimits = await request('publish', { ...post, alarmLimits: limits }, 200)
   assert.deepEqual(hostLimits.alarmLimits, { revision: 1, values })
@@ -252,6 +253,8 @@ try {
     { revision: 1, values: { mapLow: 65 } }, ...[
       { heartRateLow: 19 }, { heartRateHigh: 251 }, { mapLow: 19 }, { mapHigh: 181 },
       { spo2Low: 49 }, { spo2High: 101 }, { heartRateLow: 131 }, { mapLow: 60.5 },
+      { systolicLow: 39 }, { systolicHigh: 221 }, { diastolicLow: 19 }, { diastolicHigh: 141 },
+      { systolicLow: 181 }, { diastolicHigh: 49 }, { diastolicLow: 50.5 }, { tab: 'CVS' },
       { spo2Low: '90' }, { silenced: true }, { sound: false },
     ].map(patch => ({ revision: 1, values: { ...values, ...patch } }))]) {
     await request('follow', { ...follower, alarmLimits: invalid }, 400)
@@ -934,7 +937,7 @@ await call('end', { session: activeRoom.session })
   await call('join', { claim, ticket: started.ticket })
   const host = { role: 'instructor', room: started.room, session: started.session }
   const guest = { role: 'candidate', room: started.room, claim }
-  const defaults = { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100 }
+  const defaults = edumonAlarmLimits.defaults
   const initial = { ...defaults, heartRateLow: 42, spo2Low: 95 }
   const connect = (link, limits) => monitor(link, snapshot, undefined, undefined, limits)
   const edit = (device, changes) => {
@@ -976,6 +979,27 @@ await call('end', { session: activeRoom.session })
   assert.deepEqual(stored.candidate.change, { setting: 'peep', value: 7 })
   await cycle()
   assert.equal(follower.settings.patient.respiratory.peepCmH2O, 7)
+  // Same starting revision; publish reaches the room before follow.
+  edit(primary, { systolicHigh: 190 })
+  edit(follower, { diastolicLow: 55 })
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.equal(primary.alarmLimits.systolicHigh, 190)
+  assert.equal(primary.alarmLimits.diastolicLow, 55)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  assert.equal(stored.alarmLimits.revision, 7)
+  // Opposite ends of the same pair conflict. The unrelated edit survives.
+  edit(primary, { systolicLow: 85 })
+  edit(follower, { systolicHigh: 175, diastolicHigh: 105 })
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.equal(primary.alarmLimits.systolicLow, 85)
+  assert.equal(primary.alarmLimits.systolicHigh, 190)
+  assert.equal(primary.alarmLimits.diastolicHigh, 105)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  assert.equal(stored.alarmLimits.revision, 9)
   const expected = primary.alarmLimits
   primary.disconnect()
   follower.disconnect()
@@ -986,7 +1010,7 @@ await call('end', { session: activeRoom.session })
   await cycle()
   assert.deepEqual(primary.alarmLimits, expected)
   assert.deepEqual(follower.alarmLimits, expected)
-  assert.equal(stored.alarmLimits.revision, 5)
+  assert.equal(stored.alarmLimits.revision, 9)
   primary.disconnect()
   follower.disconnect()
   assert.equal(timers.size, 0)
