@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { LinkedWaveformFreeze, useWaveformFrame } from './linkedWaveforms'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
@@ -64,11 +65,10 @@ function currentSimulationSpeed(): number {
   return Number.isFinite(value) ? value : 1
 }
 
-function simulationIsPausedOrFrozen(): boolean {
+function simulationIsPaused(linked: boolean): boolean {
   const pauseButton = findVisibleHost('.top-simulation-pause')
   const paused = pauseButton?.classList.contains('paused') ?? false
-  const frozen = Boolean(findVisibleHost('.edumon-freeze-indicator'))
-  return paused || frozen
+  return paused || (!linked && Boolean(findVisibleHost('.edumon-freeze-indicator')))
 }
 
 function BisTrendCanvas({ points }: { points: BisPoint[] }) {
@@ -125,6 +125,8 @@ function BisTrendCanvas({ points }: { points: BisPoint[] }) {
 }
 
 export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonBisTrendProps) {
+  // The temperature surface can own this portal without a simulation prop.
+  const linked = useContext(LinkedWaveformFreeze) !== null
   const localMonitor = simulation?.localMonitor
   const ready = !simulation || (simulation.ready && Boolean(localMonitor))
   const publishIndex = simulation?.role === 'instructor' ? simulation.actions?.saveBisIndex : undefined
@@ -146,6 +148,7 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
   const [measurementHost, setMeasurementHost] = useState<HTMLElement | null>(null)
   const [bis, setBis] = useState(initial.displayed)
   const [points, setPoints] = useState<BisPoint[]>([{ time: 0, value: initial.displayed }])
+  const visiblePoints = useWaveformFrame(points)
   const bisEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.bis)
 
   patientRef.current = patientState
@@ -231,7 +234,7 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
       const wallDt = clamp((now - previous) / 1000, 0, 0.1)
       previous = now
 
-      if (!simulationIsPausedOrFrozen()) {
+      if (!simulationIsPaused(linked)) {
         const dt = wallDt * currentSimulationSpeed()
         simulationTimeRef.current += dt
         sampleAccumulatorRef.current += dt
@@ -266,12 +269,12 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [ownsSurface, v2BisState !== undefined, ready, localMonitor, publishIndex])
+  }, [ownsSurface, v2BisState !== undefined, ready, localMonitor, publishIndex, linked])
 
   const trace = (!simulation || localMonitor) && ownsSurface && bisEnabled && waveformHost ? createPortal(
     <div className="edumon-trace edumon-trace-bis waveform-card">
       <div className="edumon-trace-label waveform-label"><strong>BIS</strong><span>trend · 60 s</span></div>
-      <BisTrendCanvas points={points} />
+      <BisTrendCanvas points={visiblePoints} />
       <div className="waveform-scale" aria-hidden="true"><span>100</span><span>0</span></div>
     </div>,
     waveformHost,

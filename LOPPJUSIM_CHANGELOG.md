@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.24 — Anaesth V3 pause and local waveform freeze (28 December 2026)
+
+- Only the instructor can pause or resume a linked simulation. The candidate still pauses automatically when the instructor is unavailable and follows the latest confirmed state on reconnect.
+- Either role can freeze its own ECG, ART, pleth, capnogram and BIS trend without stopping the clock, patient transitions, drug effects, measurements or alarms. Releasing Freeze does not resume a paused simulation.
+- Keep standalone, Teaching and V2 behaviour unchanged. No new session commands or changes to the engines.
+
 ## 1.3.1.23 — Anaesth V3 instructor display recovery (28 December 2026)
 
 - Restore the instructor's Inv BP, BIS, Temp and EtCO₂ visibility after a same-tab refresh, using the candidate's existing local recovery path. Keep each role's selections separate for the same room and reset generation.

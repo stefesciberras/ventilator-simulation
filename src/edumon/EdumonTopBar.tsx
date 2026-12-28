@@ -31,6 +31,7 @@ interface EdumonTopBarProps {
   beforeReset?: () => Promise<boolean>
   onSpeedChange: (speed: EdumonSimulationSpeed) => void
   simulationControlsLocked?: boolean
+  pauseLocked?: boolean
   speedLocked?: boolean
   sessionRole?: TeachingRole
   sessionId?: string | null
@@ -62,7 +63,7 @@ function scenarioSummary(scenario: EdumonStoredScenario) {
   return summary
 }
 
-export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapsedSeconds, onPausedChange, beforeReset, onSpeedChange, simulationControlsLocked = false, speedLocked, sessionRole, sessionId, diagnosticsAction, onAbout }: EdumonTopBarProps) {
+export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapsedSeconds, onPausedChange, beforeReset, onSpeedChange, simulationControlsLocked = false, pauseLocked = false, speedLocked, sessionRole, sessionId, diagnosticsAction, onAbout }: EdumonTopBarProps) {
   const settingsAuth = useInstructorAccountAuth({ locked: simulationControlsLocked })
   const scenarioProduct = scenarioProductForEdumonModule(module.id)
   const scenarioLibrary = useProductScenarioLibrary<EdumonStoredScenario>(scenarioProduct, Boolean(settingsAuth.account) && !simulationControlsLocked)
@@ -112,7 +113,7 @@ export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapse
   }, [effectiveRole, effectiveSessionId, onPausedChange])
 
   const handlePausedChange = (paused: boolean) => {
-    if (effectiveRole === 'candidate') return
+    if (pauseLocked || effectiveRole === 'candidate') return
     onPausedChange(paused)
     if (effectiveRole !== 'instructor' || !effectiveSessionId) return
     publishLocalSessionControlPatch(effectiveSessionId, { paused })
@@ -147,7 +148,7 @@ export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapse
         onPausedChange={handlePausedChange}
         beforeReset={beforeReset}
         onSpeedChange={onSpeedChange}
-        controlsControlledByInstructor={simulationControlsLocked}
+        controlsControlledByInstructor={simulationControlsLocked || pauseLocked}
         speedLocked={speedLocked}
         rightActions={diagnosticsAction}
         statusText={simulationPaused ? 'SIMULATION PAUSED' : 'SIMULATION ACTIVE'}
