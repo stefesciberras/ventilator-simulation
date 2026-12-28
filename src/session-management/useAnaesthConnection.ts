@@ -110,10 +110,17 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   useEffect(() => {
     if (localMonitor && actions) return localMonitor.attach(actions.definitions)
   }, [localMonitor, actions])
+  // A completed cuff may arrive before the clinical catalogue has attached.
+  // Use its own verified generation for alarm recovery, not an earlier reset.
+  const cuffMonitor = useMemo(() => {
+    const generation = status.nibp?.generation
+    if (!link || generation === undefined) return undefined
+    return generation === status.generation ? localMonitor : candidateMonitor(link.room, generation, link.role)
+  }, [link, status.nibp?.generation, status.generation, localMonitor])
   if (!link) return null
   const simulation: SimulationActions = {
     tof: { state: status.tof, start: startTof },
-    nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp },
+    nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp, localMonitor: cuffMonitor },
     role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
   return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, simulation }

@@ -209,7 +209,7 @@ export function EdumonNibpControl({ patientState, linked, timeMs, v2Reading, onV
       setCuffPressure(0)
       if (v2Reading === undefined) {
         setReading(target)
-        recordNibpMeasurementForAlarms(target.mean)
+        recordNibpMeasurementForAlarms(target)
       } else onV2MeasureRef.current?.()
       const selected = intervalRef.current
       logMeasurement(target, selected)
@@ -228,6 +228,7 @@ export function EdumonNibpControl({ patientState, linked, timeMs, v2Reading, onV
   }, [linked, localNextAt, timeMs, localPhase, startMeasurement])
 
   useEffect(() => () => {
+    clearNibpMeasurementForAlarms()
     clearTimers()
     clearLongPressTimer()
     void audioContextRef.current?.close()
@@ -246,11 +247,12 @@ export function EdumonNibpControl({ patientState, linked, timeMs, v2Reading, onV
     }
     const result = shared.reading
     if (result && (before?.generation !== shared.generation || result.cycle !== before?.reading?.cycle)) {
-      recordNibpMeasurementForAlarms(result.mean)
+      const monitor = linked?.localMonitor
+      recordNibpMeasurementForAlarms(result, monitor && (limits => monitor.cuffLimits(result.cycle, result.measuredAt, limits)))
       // A reattached page restores the alarm source without logging a new measurement.
       if (before && linked?.instructor) logMeasurement(result, result.interval)
     }
-  }, [shared, linked?.instructor])
+  }, [shared, linked?.instructor, linked?.localMonitor])
 
   const interval = linked ? shared?.interval ?? 'off' : localInterval
   const nextAt = linked ? shared?.nextAt : localNextAt

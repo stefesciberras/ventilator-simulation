@@ -1,7 +1,8 @@
-import { useRef } from 'react'
+import { useId, useRef, useState } from 'react'
+import { alarmLimitTabs, type AlarmLimitPlacement } from './alarmLimitTabs'
 import './SharedAlarmLimits.css'
 
-export interface SharedAlarmLimitPairDefinition<T extends object> {
+export interface SharedAlarmLimitPairDefinition<T extends object> extends AlarmLimitPlacement {
   id: string
   label: string
   unit: string
@@ -159,6 +160,7 @@ export function SharedAlarmLimitsDialog<T extends object>({
   open,
   values,
   definitions,
+  placement,
   disabled = false,
   contained = false,
   title = 'Alarm limits',
@@ -169,6 +171,7 @@ export function SharedAlarmLimitsDialog<T extends object>({
   open: boolean
   values: T
   definitions: SharedAlarmLimitPairDefinition<T>[]
+  placement?: { platform: string; displayed: readonly string[] }
   disabled?: boolean
   contained?: boolean
   title?: string
@@ -176,7 +179,16 @@ export function SharedAlarmLimitsDialog<T extends object>({
   onChange: (values: T) => void
   onClose: () => void
 }) {
+  const id = useId()
+  const [selected, setSelected] = useState('Main')
   if (!open) return null
+  const groups = placement ? alarmLimitTabs(definitions, placement.platform, placement.displayed) : []
+  const active = groups.find(group => group.tab === selected) ?? groups[0]
+  const visible = placement ? active?.definitions ?? [] : definitions
+  const close = () => {
+    setSelected('Main')
+    onClose()
+  }
   const update = (definition: SharedAlarmLimitPairDefinition<T>, low: number, high: number) => onChange({
     ...values,
     [definition.lowKey]: low,
@@ -184,12 +196,29 @@ export function SharedAlarmLimitsDialog<T extends object>({
   })
 
   return (
-    <div className={`alarm-dialog-backdrop shared-alarm-limits-backdrop ${contained ? 'contained' : ''}`} onClick={onClose}>
+    <div className={`alarm-dialog-backdrop shared-alarm-limits-backdrop ${contained ? 'contained' : ''}`} onClick={close}>
       <section className="alarm-dialog shared-alarm-limits-dialog" role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
-        <div className="alarm-dialog-title"><strong>{title}</strong><button type="button" onClick={onClose}>×</button></div>
+        <div className="alarm-dialog-title"><strong>{title}</strong><button type="button" onClick={close}>×</button></div>
         {disabled && <div className="shared-alarm-limits-locked">{lockedMessage}</div>}
-        <div className="alarm-slider-grid shared-alarm-limits-grid">
-          {definitions.map((definition) => {
+        {active && <div role="tablist" aria-label="Alarm groups" className="shared-alarm-limit-tabs">
+          {groups.map(({ tab }, index) => (
+            <button type="button" key={tab} role="tab" id={id + tab} aria-controls={id}
+              aria-selected={tab === active.tab} tabIndex={tab === active.tab ? 0 : -1}
+              onClick={() => setSelected(tab)}
+              onKeyDown={event => {
+                const next = event.key === 'ArrowRight' ? (index + 1) % groups.length
+                  : event.key === 'ArrowLeft' ? (index + groups.length - 1) % groups.length
+                  : event.key === 'Home' ? 0 : event.key === 'End' ? groups.length - 1 : -1
+                if (next < 0) return
+                event.preventDefault()
+                setSelected(groups[next].tab)
+                document.getElementById(id + groups[next].tab)?.focus()
+              }}>{tab}</button>
+          ))}
+        </div>}
+        <div className={active ? 'alarm-slider-grid shared-alarm-limits-grid tabbed' : 'alarm-slider-grid shared-alarm-limits-grid'}
+          id={active ? id : undefined} role={active ? 'tabpanel' : undefined} aria-labelledby={active ? id + active.tab : undefined}>
+          {visible.map((definition) => {
             const rawLow = Number(values[definition.lowKey])
             const rawHigh = Number(values[definition.highKey])
             const low = Number.isFinite(rawLow) ? rawLow : definition.min
@@ -207,7 +236,7 @@ export function SharedAlarmLimitsDialog<T extends object>({
             )
           })}
         </div>
-        <button className="alarm-dialog-done" type="button" onClick={onClose}>Done</button>
+        <button className="alarm-dialog-done" type="button" onClick={close}>Done</button>
       </section>
     </div>
   )

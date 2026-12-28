@@ -11,8 +11,13 @@ export const EDUMON_ALARM_METRIC_HIGHLIGHTS: readonly SharedAlarmMetricHighlight
   },
   {
     selector: '.edumon-value-art',
-    yellowLabels: ['HIGH ARTERIAL PRESSURE'],
-    redLabels: ['LOW ARTERIAL PRESSURE'],
+    yellowLabels: ['HIGH ARTERIAL PRESSURE', 'HIGH ART SYS', 'HIGH ART DIA', 'LOW ART DIA'],
+    redLabels: ['LOW ARTERIAL PRESSURE', 'LOW ART SYS'],
+  },
+  {
+    selector: '.edumon-nibp-tile:not(.measuring)',
+    yellowLabels: ['HIGH NIBP SYS', 'HIGH NIBP DIA', 'LOW NIBP DIA'],
+    redLabels: ['LOW NIBP SYS'],
   },
   {
     selector: '.edumon-value-spo2',

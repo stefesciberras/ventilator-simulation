@@ -12,24 +12,32 @@ export function createAlarmLimitSet(pairs) {
     return { ...slider, lowKey, highKey }
   })
 
+  function validPair(values, { lowKey, highKey, min, max, step }) {
+    const low = values[lowKey]
+    const high = values[highKey]
+    return Object.hasOwn(values, lowKey) && Object.hasOwn(values, highKey) &&
+      Number.isInteger(low) && Number.isInteger(high) && min <= low && low <= high && high <= max &&
+      (low - min) % step === 0 && (high - min) % step === 0
+  }
+
   function valid(values) {
     return Boolean(values && typeof values === 'object' && !Array.isArray(values) &&
       Object.keys(values).length === definitions.length * 2 &&
-      definitions.every(({ lowKey, highKey, min, max, step }) => {
-        const low = values[lowKey]
-        const high = values[highKey]
-        return Object.hasOwn(values, lowKey) && Object.hasOwn(values, highKey) &&
-          Number.isInteger(low) && Number.isInteger(high) && min <= low && low <= high && high <= max &&
-          (low - min) % step === 0 && (high - min) % step === 0
-      }))
+      definitions.every(pair => validPair(values, pair)))
   }
 
   // Saved profiles may predate a new pair. Keep the existing per-field
   // fallback for local preferences, but require complete sets on the wire.
   function restore(saved) {
     const result = { ...defaults }
-    for (const key of Object.keys(defaults)) {
-      if (Number.isFinite(saved?.[key])) result[key] = saved[key]
+    for (const pair of definitions) {
+      const { lowKey, highKey } = pair
+      const low = saved?.[lowKey] ?? defaults[lowKey]
+      const high = saved?.[highKey] ?? defaults[highKey]
+      if (validPair({ [lowKey]: low, [highKey]: high }, pair)) {
+        result[lowKey] = low
+        result[highKey] = high
+      }
     }
     return result
   }
@@ -38,10 +46,12 @@ export function createAlarmLimitSet(pairs) {
     return definitions.every(({ lowKey, highKey }) => a[lowKey] === b[lowKey] && a[highKey] === b[highKey])
   }
 
-  function merge(base, instructor, candidate) {
+  function merge(base, instructor, candidate, accepted) {
     const values = { ...instructor }
     for (const { lowKey, highKey } of definitions) {
-      if (instructor[lowKey] === base[lowKey] && instructor[highKey] === base[highKey]) {
+      const unchanged = instructor[lowKey] === base[lowKey] && instructor[highKey] === base[highKey]
+      const confirmed = accepted && instructor[lowKey] === accepted[lowKey] && instructor[highKey] === accepted[highKey]
+      if (unchanged || confirmed) {
         values[lowKey] = candidate[lowKey]
         values[highKey] = candidate[highKey]
       }
@@ -52,4 +62,8 @@ export function createAlarmLimitSet(pairs) {
   return { definitions, defaults, restore, valid, same, merge }
 }
 
-export const edumonAlarmLimits = createAlarmLimitSet(catalogue)
+// Product selection is stable for the whole session. Local display choices
+// must never change the wire schema or discard hidden preferences.
+const select = predicate => Object.fromEntries(Object.entries(catalogue).filter(([, pair]) => predicate(pair)))
+export const edumonAlarmLimits = createAlarmLimitSet(select(pair => pair.platforms.includes('anaesth')))
+export const legacyAlarmLimits = createAlarmLimitSet(select(pair => pair.legacy))
