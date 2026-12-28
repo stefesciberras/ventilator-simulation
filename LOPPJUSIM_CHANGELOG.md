@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.33 — Anaesth Patient slider targets across modes (28 December 2026)
+
+- Show the selected HR and temperature in the Patient controls, alongside SYS, DIA, SpO₂ ceiling and peripheral perfusion. Standalone HR no longer follows the measured pulse, and the temperature slider no longer falls back to 37 °C during a manual transition.
+- Use the existing target state in Standalone, Simulation, Classroom rehearsal and Remote assignments. Keep existing access restrictions, pressure coupling, temperature timing, monitor readings, alarms, session recovery and logging.
+- Exercise all four launch paths in the mounted monitor regression, including drug effects, scenario progression, overlapping edits, instructor recovery and candidate restrictions.
+
 ## 1.3.1.32 — Anaesth Patient slider targets (28 December 2026)
 
 - Keep SYS, DIA, SpO₂ ceiling and peripheral perfusion controls at their selected targets during transitions. Preserve the existing linked HR target and standalone HR readout.

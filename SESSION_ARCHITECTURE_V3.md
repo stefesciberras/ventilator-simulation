@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.33 — Anaesth Patient targets across modes
+
+Where Patient controls are available, the six sliders read and edit the selected patient state. The monitor continues to use the effective patient state. HR can therefore respond to a drug without moving its slider. Temperature retains its selected value even when an intermediate transition sample omits it. This does not change the timing of temperature updates.
+
+Standalone, Classroom rehearsal and Remote assignments use local targets. Linked Simulation uses the existing instructor snapshot and recovery path. The candidate still has Actions only. This change introduces no new session messages.
+
 ## 1.3.1.32 — Anaesth Patient slider targets
 
 The instructor's HR, SYS, DIA, SpO₂ ceiling and peripheral perfusion controls read the selected patient state. Each edit updates that state rather than copying the interpolated patient. The pressure coupling option remains local: only the resulting pair is published. The existing snapshot restores the selected targets on reattachment. Each monitor still calculates its own readings, and refreshing does not transfer ramp progress.
