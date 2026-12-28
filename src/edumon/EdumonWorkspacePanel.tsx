@@ -29,7 +29,11 @@ interface EdumonWorkspacePanelProps {
   patientState: MonitorPatientState
   /** Device edits must preserve the linked target, not publish ramp readings. */
   devicePatientState?: MonitorPatientState
-  heartRateTarget?: { value: number; set: (heartRate: number) => void }
+  /** Selected settings, separate from the effective patient used by the monitor. */
+  patientTargets?: {
+    value: MonitorPatientState
+    set: (update: (previous: MonitorPatientState) => MonitorPatientState) => void
+  }
   onPatientStateChange: (state: MonitorPatientState) => void
   transitionSeconds: number
   onTransitionSecondsChange: (seconds: number) => void
@@ -62,7 +66,7 @@ function clamp(value: number, min: number, max: number): number {
 export function EdumonWorkspacePanel({
   patientState,
   devicePatientState = patientState,
-  heartRateTarget,
+  patientTargets,
   onPatientStateChange,
   transitionSeconds,
   onTransitionSecondsChange,
@@ -181,17 +185,24 @@ export function EdumonWorkspacePanel({
     if (rhythm === 'ventricular-tachycardia' && heartRate < 110) heartRate = 160
     if (rhythm === 'sinus' && (heartRate < 60 || heartRate > 100)) heartRate = 78
     override('haemodynamics.heartRate')
-    onPatientStateChange({ ...patientState, rhythm, heartRate })
+    updatePatient({ rhythm, heartRate })
+  }
+
+  // Merge against the latest target even when several inputs arrive in one render.
+  const updateTarget = (update: (previous: MonitorPatientState) => MonitorPatientState) => {
+    if (patientTargets) patientTargets.set(update)
+    else onPatientStateChange(update(patientState))
   }
 
   const updatePatient = (patch: Partial<MonitorPatientState>) => {
     if (patientControlsLocked) return
-    const next = { ...patientState, ...patch }
-    if (next.systolicPressure <= next.diastolicPressure) {
-      if (patch.diastolicPressure != null && patch.systolicPressure == null) next.diastolicPressure = Math.max(20, next.systolicPressure - 1)
-      else next.systolicPressure = Math.min(220, next.diastolicPressure + 1)
-    }
-    onPatientStateChange(next)
+    updateTarget(previous => {
+      const next = { ...previous, ...patch }
+      if (next.systolicPressure <= next.diastolicPressure) {
+        next.systolicPressure = Math.min(220, next.diastolicPressure + 1)
+      }
+      return next
+    })
   }
 
   const updateRespiratory = (patch: Partial<MonitorRespiratorySettings>) => {
@@ -200,14 +211,16 @@ export function EdumonWorkspacePanel({
     onPatientStateChange({ ...patientState, respiratory: nextRespiratory })
   }
 
-  // A linked instructor edits the target, not a transient reading from the ramp.
-  const sliderHeartRate = heartRateTarget?.value ?? modelledPatientState.heartRate
+  // Preserve the existing standalone HR readout; linked HR uses the selected target.
+  const sliderHeartRate = simulation?.role === 'instructor' && patientTargets
+    ? patientTargets.value.heartRate : modelledPatientState.heartRate
+  const pressureTargets = patientTargets?.value ?? modelledPatientState
+  const oxygenTargets = patientTargets?.value ?? patientState
   const updateHeartRate = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 30, 220)
     override('haemodynamics.heartRate')
-    if (heartRateTarget) heartRateTarget.set(desired)
-    else updatePatient({ heartRate: desired })
+    updatePatient({ heartRate: desired })
   }
 
   const updateModelledRespiratoryRate = (value: number) => {
@@ -240,23 +253,29 @@ export function EdumonWorkspacePanel({
   const updateSystolicPressure = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 40, 220)
-    let systolicPressure = desired
-    let diastolicPressure = modelledPatientState.diastolicPressure
-    if (pressuresCoupled) diastolicPressure = clamp(modelledPatientState.diastolicPressure + (desired - modelledPatientState.systolicPressure) * 0.3, 20, 140)
-    if (systolicPressure <= diastolicPressure) systolicPressure = Math.min(220, diastolicPressure + 1)
     override('haemodynamics.meanArterialPressure')
-    onPatientStateChange({ ...patientState, systolicPressure, diastolicPressure })
+    updateTarget(previous => {
+      const base = patientTargets ? previous : modelledPatientState
+      const diastolicPressure = pressuresCoupled
+        ? clamp(base.diastolicPressure + (desired - base.systolicPressure) * 0.3, 20, 140)
+        : base.diastolicPressure
+      const systolicPressure = clamp(desired, diastolicPressure + 1, 220)
+      return { ...previous, systolicPressure, diastolicPressure }
+    })
   }
 
   const updateDiastolicPressure = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 20, 140)
-    let diastolicPressure = desired
-    let systolicPressure = modelledPatientState.systolicPressure
-    if (pressuresCoupled) systolicPressure = clamp(modelledPatientState.systolicPressure + (desired - modelledPatientState.diastolicPressure) * 0.3, 40, 220)
-    if (diastolicPressure >= systolicPressure) diastolicPressure = Math.max(20, systolicPressure - 1)
     override('haemodynamics.meanArterialPressure')
-    onPatientStateChange({ ...patientState, systolicPressure, diastolicPressure })
+    updateTarget(previous => {
+      const base = patientTargets ? previous : modelledPatientState
+      const systolicPressure = pressuresCoupled
+        ? clamp(base.systolicPressure + (desired - base.diastolicPressure) * 0.3, 40, 220)
+        : base.systolicPressure
+      const diastolicPressure = clamp(desired, 20, systolicPressure - 1)
+      return { ...previous, systolicPressure, diastolicPressure }
+    })
   }
 
   const morphology = patientState.ecgMorphology ?? 'nil'
@@ -314,10 +333,10 @@ export function EdumonWorkspacePanel({
               <span>Show invasive blood pressure</span>
             </label>
           </div>
-          <label className="edumon-signal-control edumon-signal-art"><span>Systolic pressure <b>{Math.round(modelledPatientState.systolicPressure)}</b></span><input disabled={patientControlsLocked} type="range" min="40" max="220" step="1" value={clamp(modelledPatientState.systolicPressure, 40, 220)} onChange={(event) => updateSystolicPressure(Number(event.target.value))} /></label>
-          <label className="edumon-signal-control edumon-signal-art"><span>Diastolic pressure <b>{Math.round(modelledPatientState.diastolicPressure)}</b></span><input disabled={patientControlsLocked} type="range" min="20" max="140" step="1" value={clamp(modelledPatientState.diastolicPressure, 20, 140)} onChange={(event) => updateDiastolicPressure(Number(event.target.value))} /></label>
-          <label className="edumon-signal-control edumon-signal-spo2"><span>SpO₂ ceiling <b>{Math.round(patientState.spo2)}%</b></span><input disabled={patientControlsLocked} type="range" min="50" max="100" step="1" value={patientState.spo2} onChange={(event) => updatePatient({ spo2: Number(event.target.value) })} /></label>
-          <label className="edumon-signal-control edumon-signal-spo2"><span>Peripheral perfusion <b>{patientState.peripheralPerfusion.toFixed(1)}</b></span><input disabled={patientControlsLocked} type="range" min="0" max="1" step="0.1" value={patientState.peripheralPerfusion} onChange={(event) => updatePatient({ peripheralPerfusion: Number(event.target.value) })} /></label>
+          <label className="edumon-signal-control edumon-signal-art"><span>Systolic pressure <b>{Math.round(pressureTargets.systolicPressure)}</b></span><input disabled={patientControlsLocked} type="range" min="40" max="220" step="1" value={clamp(pressureTargets.systolicPressure, 40, 220)} onChange={(event) => updateSystolicPressure(Number(event.target.value))} /></label>
+          <label className="edumon-signal-control edumon-signal-art"><span>Diastolic pressure <b>{Math.round(pressureTargets.diastolicPressure)}</b></span><input disabled={patientControlsLocked} type="range" min="20" max="140" step="1" value={clamp(pressureTargets.diastolicPressure, 20, 140)} onChange={(event) => updateDiastolicPressure(Number(event.target.value))} /></label>
+          <label className="edumon-signal-control edumon-signal-spo2"><span>SpO₂ ceiling <b>{Math.round(oxygenTargets.spo2)}%</b></span><input disabled={patientControlsLocked} type="range" min="50" max="100" step="1" value={oxygenTargets.spo2} onChange={(event) => updatePatient({ spo2: Number(event.target.value) })} /></label>
+          <label className="edumon-signal-control edumon-signal-spo2"><span>Peripheral perfusion <b>{oxygenTargets.peripheralPerfusion.toFixed(1)}</b></span><input disabled={patientControlsLocked} type="range" min="0" max="1" step="0.1" value={oxygenTargets.peripheralPerfusion} onChange={(event) => updatePatient({ peripheralPerfusion: Number(event.target.value) })} /></label>
           <label className="edumon-signal-control edumon-signal-temperature"><span>Temperature <b>{temperatureC.toFixed(1)} °C</b></span><input disabled={patientControlsLocked} type="range" min="30" max="42" step="0.1" value={temperatureC} onChange={(event) => updatePatient({ temperatureC: Number(event.target.value) })} /></label>
         </section>
       ),

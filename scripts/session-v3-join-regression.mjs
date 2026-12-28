@@ -507,7 +507,9 @@ const controls = await build({
     export const monitorTools = { initialLinkedBis, candidateMonitor, FALLBACK_ANA_ACTIONS, activateAction, clearActionRuntime,
       isActionToggleRunning, setInstructorMonitorDisplay, isInstructorMonitorDisplayEnabled, getActionRuntimeLog }
     export const heartRatePanel = (heartRate, target) => renderToStaticMarkup(createElement(EdumonWorkspacePanel, {
-      patientState: { ...DEFAULT_MONITOR_STATE, heartRate }, heartRateTarget: { value: target, set() {} },
+      patientState: { ...DEFAULT_MONITOR_STATE, heartRate },
+      patientTargets: { value: { ...DEFAULT_MONITOR_STATE, heartRate: target }, set() {} },
+      simulation: { role: 'instructor', ready: true, send() {}, reset() {} },
       onPatientStateChange() {}, transitionSeconds: 30, onTransitionSecondsChange() {},
       teachingHost: edumonAnaTeachingHost, meanPressure: 80,
     }))

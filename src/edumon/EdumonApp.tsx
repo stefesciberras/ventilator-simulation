@@ -976,9 +976,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             <EdumonWorkspacePanel
               patientState={effectivePatientState}
               devicePatientState={link ? patientState : undefined}
-              heartRateTarget={link?.role === 'instructor' ? {
-                value: patientState.heartRate,
-                set: heartRate => setPatientState(previous => ({ ...previous, heartRate })),
+              patientTargets={module.id === 'ana' && !following && !v2PreviewEnabled ? {
+                value: patientState,
+                set: setPatientState,
               } : undefined}
               onPatientStateChange={setPatientState}
               transitionSeconds={patientTransitionSeconds}
