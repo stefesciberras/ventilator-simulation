@@ -15,9 +15,18 @@ export function createAlarmLimitSet(pairs) {
   function validPair(values, { lowKey, highKey, min, max, step }) {
     const low = values[lowKey]
     const high = values[highKey]
+    // Compare integer ticks rather than taking a floating-point remainder.
+    // The round trip rejects off-grid values instead of silently rounding them.
+    const scale = 10 ** (String(step).split('.')[1]?.length ?? 0)
+    const stride = Math.round(step * scale)
+    const origin = Math.round(min * scale)
+    const onGrid = value => {
+      if (!Number.isFinite(value)) return false
+      const ticks = Math.round(value * scale)
+      return Number.isSafeInteger(ticks) && ticks / scale === value && (ticks - origin) % stride === 0
+    }
     return Object.hasOwn(values, lowKey) && Object.hasOwn(values, highKey) &&
-      Number.isInteger(low) && Number.isInteger(high) && min <= low && low <= high && high <= max &&
-      (low - min) % step === 0 && (high - min) % step === 0
+      onGrid(low) && onGrid(high) && min <= low && low <= high && high <= max
   }
 
   function valid(values) {

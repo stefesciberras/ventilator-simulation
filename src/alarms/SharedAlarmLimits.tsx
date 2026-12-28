@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type TouchEvent } from 'react'
+import { useEffect, useId, useRef, useState, type TouchEvent } from 'react'
 import { alarmLimitTabs, type AlarmLimitPlacement } from './alarmLimitTabs'
 import './SharedAlarmLimits.css'
 
@@ -211,9 +211,14 @@ export function SharedAlarmLimitsDialog<T extends object>({
 }) {
   const id = useId()
   const [selected, setSelected] = useState('Main')
-  if (!open) return null
-  const groups = placement ? alarmLimitTabs(definitions, placement.platform, placement.displayed) : []
+  const groups = open && placement ? alarmLimitTabs(definitions, placement.platform, placement.displayed) : []
   const active = groups.find(group => group.tab === selected) ?? groups[0]
+  // A removed group must not reclaim selection when its monitor returns.
+  const activeTab = active?.tab
+  useEffect(() => {
+    if (activeTab && activeTab !== selected) setSelected(activeTab)
+  }, [activeTab, selected])
+  if (!open) return null
   const visible = placement ? active?.definitions ?? [] : definitions
   const close = () => {
     setSelected('Main')

@@ -17,10 +17,18 @@ import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
   const { defaults, definitions } = edumonAlarmLimits
   assert.deepEqual(defaults, { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100,
     systolicLow: 90, systolicHigh: 180, diastolicLow: 50, diastolicHigh: 100,
-    etco2Low: 30, etco2High: 50, respiratoryRateLow: 8, respiratoryRateHigh: 30 })
-  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'systolic', 'diastolic', 'map', 'spo2', 'etco2', 'respiratory-rate'])
+    etco2Low: 30, etco2High: 50, respiratoryRateLow: 8, respiratoryRateHigh: 30,
+    temperatureLow: 35.5, temperatureHigh: 38 })
+  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'systolic', 'diastolic', 'map', 'spo2', 'etco2', 'respiratory-rate', 'temperature'])
   assert.ok(edumonAlarmLimits.valid(defaults))
   assert.ok(edumonAlarmLimits.valid({ ...defaults, mapLow: 110 }))
+  for (let tick = 300; tick <= 420; tick++) {
+    const value = tick / 10
+    assert.ok(edumonAlarmLimits.valid({ ...defaults, temperatureLow: value, temperatureHigh: value }))
+  }
+  for (const value of [null, undefined, '35.5', NaN, Infinity, 29.9, 35.55, 35.50001, 42.1]) {
+    assert.equal(edumonAlarmLimits.valid({ ...defaults, temperatureLow: value, temperatureHigh: 42 }), false)
+  }
   const extended = createAlarmLimitSet({
     ...catalog, example: { id: 'example', label: 'Example', unit: 'u', min: 0, max: 50, step: 5, defaultLow: 10, defaultHigh: 40 },
   })
@@ -258,6 +266,8 @@ try {
       { systolicLow: 181 }, { diastolicHigh: 49 }, { diastolicLow: 50.5 }, { tab: 'CVS' },
       { etco2Low: -1 }, { etco2High: 121 }, { etco2Low: 30.5 }, { etco2Low: 51 },
       { respiratoryRateLow: -1 }, { respiratoryRateHigh: 41 }, { respiratoryRateHigh: 7 }, { respiratoryRateLow: 7.5 },
+      { temperatureLow: 29.9 }, { temperatureHigh: 42.1 }, { temperatureLow: 35.55 },
+      { temperatureHigh: 35.4 }, { temperatureLow: '35.5' }, { temperatureHigh: null },
       { spo2Low: '90' }, { silenced: true }, { sound: false },
     ].map(patch => ({ revision: 1, values: { ...values, ...patch } }))]) {
     await request('follow', { ...follower, alarmLimits: invalid }, 400)
@@ -1016,6 +1026,22 @@ await call('end', { session: activeRoom.session })
   await cycle()
   await cycle()
   assert.equal(primary.alarmLimits.etco2High, 54)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  // The instructor wins the whole decimal pair, but the unrelated RR proposal survives.
+  edit(primary, { temperatureLow: 35.6 })
+  edit(follower, { temperatureHigh: 38.3, respiratoryRateHigh: 29 })
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.equal(primary.alarmLimits.temperatureLow, 35.6)
+  assert.equal(primary.alarmLimits.temperatureHigh, 38)
+  assert.equal(primary.alarmLimits.respiratoryRateHigh, 29)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  edit(follower, { temperatureHigh: 38.2 })
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.equal(primary.alarmLimits.temperatureHigh, 38.2)
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   const expected = primary.alarmLimits
   const revision = stored.alarmLimits.revision
