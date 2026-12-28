@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.27 — Compact Anaesth alarm limits (28 December 2026)
+
+- Join the left navigation tabs with square corners and no gaps. Keep the slider cards left-aligned and no wider than 100 px.
+- Place units below both limit values. Use 18 px values on desktop, 14 px at widths up to 760 px, and 11 px units. Preserve the existing slider height, touch targets and gesture handling.
+
 ## 1.3.1.26 — Anaesth alarm limits layout (28 December 2026)
 
 - Move alarm groups to a narrow left column. Keep upper and lower values above and below each vertical slider in a responsive grid.

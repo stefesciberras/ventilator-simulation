@@ -96,7 +96,7 @@
 .shared-alarm-limit-tabs {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
   position: sticky;
   top: 0;
   padding-top: 6px;
@@ -110,7 +110,7 @@
   color: #c8d4d9;
   background: #101b21;
   border: 1px solid #3d5059;
-  border-radius: 8px;
+  border-radius: 0;
 }
 
 .shared-alarm-limit-tabs button[aria-selected="true"] {
@@ -120,7 +120,8 @@
 }
 
 .shared-alarm-limits-dialog .shared-alarm-limits-grid.tabbed {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 96px), 1fr));
+  grid-template-columns: repeat(auto-fit, min(100%, 100px));
+  justify-content: start;
   min-width: 0;
   gap: 8px;
 }
@@ -128,6 +129,21 @@
 .shared-alarm-limits-grid.tabbed .shared-alarm-limit-card {
   padding: 10px 4px;
   overflow-wrap: anywhere;
+}
+
+.shared-alarm-limits-grid.tabbed .shared-alarm-current-limit {
+  font-size: 18px;
+}
+
+.shared-alarm-limits-grid.tabbed .shared-alarm-current-limit small {
+  display: block;
+  font-size: 11px;
+}
+
+@media (max-width: 760px) {
+  .shared-alarm-limits-grid.tabbed .shared-alarm-current-limit {
+    font-size: 14px;
+  }
 }
 
 .shared-alarm-limits-grid.tabbed .vertical-dual-slider-wrap {
