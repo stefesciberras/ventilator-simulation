@@ -4,24 +4,10 @@ import { applyEdumonActionPhysiology } from './actionPhysiology'
 import { isEdumonAlarmParameterDisplayed, resolveNibpAlarmState } from './alarmSources'
 import { currentEdumonRespiratorySpO2 } from './respiratoryPhysiology'
 import type { MonitorPatientState } from './types'
+import { edumonAlarmLimits, type EdumonAlarmLimits } from './alarmLimits.mjs'
 
-export interface EdumonAlarmLimits {
-  heartRateLow: number
-  heartRateHigh: number
-  mapLow: number
-  mapHigh: number
-  spo2Low: number
-  spo2High: number
-}
-
-export const DEFAULT_EDUMON_ALARM_LIMITS: EdumonAlarmLimits = {
-  heartRateLow: 50,
-  heartRateHigh: 120,
-  mapLow: 60,
-  mapHigh: 110,
-  spo2Low: 90,
-  spo2High: 100,
-}
+export type { EdumonAlarmLimits }
+export const DEFAULT_EDUMON_ALARM_LIMITS = edumonAlarmLimits.defaults
 
 /** EDUMON owns threshold meaning; shared core owns what happens after activation. */
 export function evaluateEdumonAlarms(

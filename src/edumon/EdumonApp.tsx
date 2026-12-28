@@ -1,6 +1,7 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
 import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
+import { edumonAlarmLimits } from './alarmLimits.mjs'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -58,14 +59,7 @@ const EDUMON_PATIENT_TRANSITION_STORAGE_KEY = 'edumon.patient-transition-seconds
 function loadEdumonAlarmLimits(persistence: SimulationPersistence): EdumonAlarmLimits {
   try {
     const stored = persistence.readJson<Partial<EdumonAlarmLimits>>('alarm-limits', {}, [EDUMON_ALARM_STORAGE_KEY])
-    return {
-      heartRateLow: Number.isFinite(stored.heartRateLow) ? Number(stored.heartRateLow) : DEFAULT_EDUMON_ALARM_LIMITS.heartRateLow,
-      heartRateHigh: Number.isFinite(stored.heartRateHigh) ? Number(stored.heartRateHigh) : DEFAULT_EDUMON_ALARM_LIMITS.heartRateHigh,
-      mapLow: Number.isFinite(stored.mapLow) ? Number(stored.mapLow) : DEFAULT_EDUMON_ALARM_LIMITS.mapLow,
-      mapHigh: Number.isFinite(stored.mapHigh) ? Number(stored.mapHigh) : DEFAULT_EDUMON_ALARM_LIMITS.mapHigh,
-      spo2Low: Number.isFinite(stored.spo2Low) ? Number(stored.spo2Low) : DEFAULT_EDUMON_ALARM_LIMITS.spo2Low,
-      spo2High: Number.isFinite(stored.spo2High) ? Number(stored.spo2High) : DEFAULT_EDUMON_ALARM_LIMITS.spo2High,
-    }
+    return edumonAlarmLimits.restore(stored)
   } catch {
     return { ...DEFAULT_EDUMON_ALARM_LIMITS }
   }
@@ -450,7 +444,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       effectivePatientRef.current = next.patient
     }
   }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, setElapsed,
-    index => deriveNibpReading(effectivePatientState, index))
+    index => deriveNibpReading(effectivePatientState, index),
+    edumonAlarmLimits.valid(alarmLimits) ? alarmLimits : DEFAULT_EDUMON_ALARM_LIMITS, setAlarmLimits)
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
   const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
@@ -934,7 +929,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               if (v2PreviewEnabled) {
                 if (v2AlarmState?.role === 'instructor' && v2AlarmState.limits)
                   v2AlarmRequestRef.current?.('alarm.limits.set', { ...v2AlarmState.limits, ...next })
-              } else setAlarmLimits(next)
+              } else {
+                setAlarmLimits(next)
+                connection?.changeAlarmLimits(next)
+              }
             }} onClose={() => setAlarmLimitsOpen(false)} />
           </div>}
           footer={<div className="edumon-control-strip edumon-control-strip-with-ventilator" aria-label="Monitor controls">

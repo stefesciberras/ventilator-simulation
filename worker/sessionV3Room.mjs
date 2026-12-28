@@ -1,4 +1,5 @@
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
+import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
 import { exchangeTof, validTof } from './sessionV3Tof.mjs'
 import { exchangeNibp, validNibp } from './sessionV3Nibp.mjs'
 import { validSnapshot, validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
@@ -45,6 +46,8 @@ export class SessionV3Room {
     if (input.tof !== undefined && (!['follow', 'publish'].includes(action) ||
         (input.tof !== true && (action !== 'follow' || !validTof(input.tof)))))
       return reply({ error: 'Invalid TOF observation.' }, 400)
+    if (input.alarmLimits !== undefined && (!['follow', 'publish'].includes(action) ||
+        !validAlarmExchange(input.alarmLimits))) return reply({ error: 'Invalid alarm limits.' }, 400)
     // Serialize the entire read/validate/write, including the first claim.
     return this.state.blockConcurrencyWhile(async () => {
       const now = Date.now()
@@ -94,10 +97,11 @@ export class SessionV3Room {
           delete room.reconnectClaim
         }
         if (room.candidate?.claim !== claim) return gone()
-        let interventions, nibp, tof
+        let interventions, nibp, tof, alarmLimits
         if (action === 'follow') {
           if (room.candidate.monitorUntil <= now || room.controller?.until <= now) {
             delete room.candidate.change
+            delete room.candidate.alarmLimits
             fenceInterventions(room, 'candidate')
           }
           room.candidate.monitorUntil = now + instructorLease
@@ -114,6 +118,7 @@ export class SessionV3Room {
             interventions = exchange(room, input.interventions, 'candidate')
             nibp = exchangeNibp(room, input.nibp, now)
             if (input.tof) tof = exchangeTof(room, input.tof, now, false)
+            alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, false)
           }
         }
         if (action === 'leave') {
@@ -123,7 +128,7 @@ export class SessionV3Room {
         await this.storage.put('room', room)
         if (action === 'follow') {
           const online = Boolean(room.controller?.until > now)
-          return reply({ online, interventions, nibp, tof, sequence: room.sequence ?? 0,
+          return reply({ online, interventions, nibp, tof, alarmLimits, sequence: room.sequence ?? 0,
             pending: input.change ? Boolean(online && room.candidate.change &&
               room.candidate.change.setting === input.change.setting && room.candidate.change.value === input.change.value) : undefined,
             snapshot: online && room.sequence !== input.sequence ? room.snapshot : undefined })
@@ -137,11 +142,14 @@ export class SessionV3Room {
         fenceInterventions(room, 'instructor')
         const writer = secret()
         room.controller = { writer: await digest(writer), until: 0 }
-        if (room.candidate) delete room.candidate.change
+        if (room.candidate) {
+          delete room.candidate.change
+          delete room.candidate.alarmLimits
+        }
         // A new controller also fences requests issued against the old page.
         if (room.snapshot) room.sequence++
         await this.storage.put('room', room)
-        return reply({ writer, sequence: room.sequence ?? 0, snapshot: room.snapshot })
+        return reply({ writer, sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
       }
       if (action === 'publish') {
         if (!room.controller || typeof input.writer !== 'string' || !key.test(input.writer) ||
@@ -161,16 +169,19 @@ export class SessionV3Room {
         } else if (!room.snapshot || input.sequence !== sequence) {
           return reply({ error: 'Settings are out of date. Reopen the simulator.' }, 409)
         }
-        if (room.candidate && (room.controller.until <= now || room.candidate.monitorUntil <= now))
+        if (room.candidate && (room.controller.until <= now || room.candidate.monitorUntil <= now)) {
           delete room.candidate.change
+          delete room.candidate.alarmLimits
+        }
         if (room.controller.until && room.controller.until <= now) fenceInterventions(room, 'instructor')
         if (room.candidate?.monitorUntil <= now) fenceInterventions(room, 'candidate')
         room.controller.until = now + instructorLease
         const interventions = exchange(room, input.interventions, 'instructor')
         const nibp = exchangeNibp(room, input.nibp, now)
         const tof = input.tof ? exchangeTof(room, undefined, now, true) : undefined
+        const alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, true)
         await this.storage.put('room', room)
-        return reply({ sequence: room.sequence, interventions, nibp, tof,
+        return reply({ sequence: room.sequence, interventions, nibp, tof, alarmLimits,
           candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null,
           change: room.candidate?.monitorUntil > now ? room.candidate.change : undefined })
       }
