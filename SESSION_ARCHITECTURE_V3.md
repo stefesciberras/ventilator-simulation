@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.24 — Shared pause, local waveform freeze
+
+In online Anaesth Simulation, the instructor publishes pause and resume through the existing settings snapshot. The candidate's pause control is read-only, including its long press. On loss of the instructor or a failed follow poll, the candidate still pauses locally. The first valid snapshot on reconnection determines whether it stays paused or resumes. This does not synchronise elapsed clocks.
+
+Freeze holds the local ECG, ART and pleth samples, capnogram with its scale, and BIS trend. The clock and rolling histories advance unless the simulation is paused. Numerical readings, drug effects and alarms use live state. Releasing Freeze displays the latest local history without changing pause. No freeze setting or samples enter the room. A refresh starts with live traces. Standalone, Teaching and V2 keep their existing paths.
+
 ## 1.3.1.23 — Instructor display recovery
 
 In online Anaesth Simulation, both roles now save Inv BP, BIS, Temp and EtCO₂ visibility independently in tab session storage. The existing monitor helper matches the role, room and verified reset generation. It restores only empty display toggles from the pinned catalogue and the local capnography switch. No activation, log entry or session command is replayed. A different room or generation starts without these saved selections. The cache does not distinguish a new simulation that reuses the same room and generation. BIS numerical recovery is unchanged.

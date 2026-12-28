@@ -14,6 +14,7 @@ import { SecondaryMonitorSurface } from '../components/SecondaryMonitorSurface'
 import { EdumonTeachingLibraries } from './EdumonTeachingLibraries'
 import { EdumonTopBar, type EdumonSimulationSpeed } from './EdumonTopBar'
 import { EdumonWorkspacePanel } from './EdumonWorkspacePanel'
+import { LinkedWaveformFreeze } from './linkedWaveforms'
 import { deriveNibpReading } from './EdumonNibpControl'
 import { EdumonVentilatorControl } from './EdumonVentilatorControl'
 import { setV2MonitorDisplayAuthority } from './monitorDisplayActions'
@@ -346,8 +347,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     return subscribeToActionRuntime(syncActionEvent)
   }, [])
 
+  // In V3 the clock drives measurements and drug effects even while the
+  // local canvases show a held frame. Unlinked monitors retain their old freeze.
+  const freezeClock = !link && frozen
   useEffect(() => {
-    if (frozen || simulationPaused || v2PreviewEnabled) return
+    if (freezeClock || simulationPaused || v2PreviewEnabled) return
     let frame = 0
     let last = performance.now()
     const tick = (now: number) => {
@@ -364,7 +368,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [frozen, simulationPaused, simulationSpeed, v2PreviewEnabled])
+  }, [freezeClock, simulationPaused, simulationSpeed, v2PreviewEnabled])
 
   // v2 already publishes canonical simulated time in each authoritative
   // snapshot. Do not maintain a second 250-ms React state clock in the parent:
@@ -564,9 +568,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       effectivePatientRef.current = { ...targetPatient }
     }
     setPatientState(targetPatient)
-    setSimulationPaused(target.simulationPaused)
+    if (!following) setSimulationPaused(target.simulationPaused)
     setSimulationSpeed(target.simulationSpeed)
-  }), [module.id])
+  }), [module.id, following])
   const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link)
   const edumonAlarmEvaluations = useMemo(() => evaluateEdumonAlarms(effectivePatientState, measurements.meanPressure, alarmLimits), [effectivePatientState, measurements.meanPressure, alarmLimits])
   const alarmController = useSharedAlarmController({
@@ -861,6 +865,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         onPausedChange={setSimulationPaused}
         beforeReset={connection?.simulation.reset}
         onSpeedChange={setSimulationSpeed}
+        pauseLocked={following}
         speedLocked={following}
         simulationControlsLocked={candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
@@ -950,6 +955,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         </Profiler>
         )}
         controls={(
+          <LinkedWaveformFreeze.Provider value={link ? frozen : null}>
           <Profiler id="anaesth-v2-controls" onRender={onV2Profile}>
             <EdumonWorkspacePanel
               patientState={effectivePatientState}
@@ -990,6 +996,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               meanPressure={measurements.meanPressure}
             />
           </Profiler>
+          </LinkedWaveformFreeze.Provider>
         )}
       />
 

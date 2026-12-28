@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useWaveformFrame } from './linkedWaveforms'
 import type { SimulationActions } from '../session-management/useAnaesthConnection'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
 import { createPortal } from 'react-dom'
@@ -268,7 +269,7 @@ export function EdumonCapnographySurface({ simulation, patientState, v2Respirato
       const wallDeltaSeconds = clamp((wallTime - previousWallTime) / 1000, 0, 0.1)
       previousWallTime = wallTime
 
-      if (waveformIsFrozen()) {
+      if (!linked && waveformIsFrozen()) {
         frame = requestAnimationFrame(tick)
         return
       }
@@ -388,8 +389,10 @@ export function EdumonCapnographySurface({ simulation, patientState, v2Respirato
 
   const displayedEtCo2 = v2RespiratoryState === undefined ? etCo2 : v2RespiratoryState.estimatedEtCo2MmHg
   const displayedRate = v2RespiratoryState === undefined ? respiratoryRate : v2RespiratoryState.respiratoryRate
+  // Hold the trace and its vertical scale together, never the numerical tile.
+  const frame = useWaveformFrame({ samples, etCo2: displayedEtCo2 ?? 0 })
   const waveform = waveformHost
-    ? createPortal(<CapnographyCanvas samples={samples} etCo2={displayedEtCo2 ?? 0} />, waveformHost)
+    ? createPortal(<CapnographyCanvas samples={frame.samples} etCo2={frame.etCo2} />, waveformHost)
     : null
 
   const measurement = measurementHost

@@ -543,9 +543,22 @@ for (const screen of [standalone, instructor, candidate]) {
   const speed = screen.match(/<select[^>]*aria-label="Simulation speed"[^>]*>/)?.[0]
   assert.ok(speed)
   assert.equal(speed.includes('disabled'), screen === candidate)
-  // The requested lock is speed only, not a blanket candidate control lock.
-  assert.doesNotMatch(screen.match(/<button[^>]*top-simulation-pause[^>]*>/)[0], /disabled/)
+  const pause = screen.match(/<button[^>]*top-simulation-pause[^>]*>/)?.[0]
+  assert.ok(pause)
+  assert.equal(pause.includes('disabled'), screen === candidate, 'only the V3 candidate follows pause')
+  if (screen === candidate) assert.match(pause, /aria-label="Simulation paused by instructor"/)
 }
+// The main clock and auxiliary measurements must keep running during a
+// linked freeze. Only the displayed samples, trend points and scale are held.
+const [appSource, capnoSource, bisSource] = await Promise.all(
+  ['EdumonApp', 'EdumonCapnographySurface', 'EdumonBisTrend'].map(name => readFile('src/edumon/' + name + '.tsx', 'utf8')))
+assert.match(appSource, /const freezeClock = !link && frozen/)
+assert.match(appSource, /const samples = frozenSamples \?\? liveSamples/)
+assert.match(appSource, /<LinkedWaveformFreeze.Provider value=\{link \? frozen : null\}>/)
+assert.match(capnoSource, /if \(!linked && waveformIsFrozen\(\)\)/)
+assert.match(capnoSource, /<CapnographyCanvas samples=\{frame.samples\} etCo2=\{frame.etCo2\}/)
+assert.match(bisSource, /return paused \|\| \(!linked && Boolean\(findVisibleHost\('\.edumon-freeze-indicator'\)\)\)/)
+assert.match(bisSource, /<BisTrendCanvas points=\{visiblePoints\}/)
 // The instructor target stays fixed even as the measured value moves.
 for (const hr of [80, 65, 50]) {
   const panel = heartRatePanel(hr, 50)
@@ -1117,11 +1130,13 @@ try {
   clock += 5000
   primary.settings = { ...primary.settings, paused: true }
   await poll(2)
+  assert.equal(follower.settings.paused, true)
   assert.equal(follower.status.nibp.rate, 0)
   assert.equal(due - follower.status.nibp.cycleTime, 110000)
   clock += 5000
   primary.settings = { ...primary.settings, paused: false }
   await poll(2)
+  assert.equal(follower.settings.paused, false)
   assert.equal(follower.status.nibp.rate, 2)
   assert.equal(due - follower.status.nibp.cycleTime, 110000)
   // Keep the normal lease alive and exercise the exact automatic deadline.

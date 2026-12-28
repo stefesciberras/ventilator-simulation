@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 7B · 28 December 2026 · v1.3.1.24** — Only the instructor can pause or resume. Either monitor can freeze its own traces without stopping the simulation. The candidate still pauses on disconnection and follows the instructor on recovery.
+
 **Step 7 · 28 December 2026 · v1.3.1.23** — Instructor refresh now restores the same four local visibility switches as candidate refresh. Each role keeps its own choices in the same tab, room and reset generation. No shared visibility or change to BIS measurements.
 
 **Step 6 · 28 December 2026 · v1.3.1.22** — Only the HR, MAP and SpO₂ alarm limits are shared. The instructor publishes accepted pairs; both monitors restore them on refresh. Silence, acknowledgement, sounds and alarm evaluation remain local.
@@ -75,10 +77,10 @@ Source keys in the tables refer to these entry points:
 
 | Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
 |---|---|---|---|---|---|---|---|---|
-| Pause / resume | Bar | App.simulationPaused | Yes | Yes\* | I→C; C local only | I→C | Persistent | Restore pause and anchor; no candidate authority. Test disconnect and late join |
+| Pause / resume | Bar | App.simulationPaused | Yes | Read | I→C | I→C | Persistent | Candidate control disabled. Disconnect pauses the follower; a fresh snapshot restores the instructor state. |
 | Speed 0.5, 1, 1.5, 2, 4× | Bar | App.simulationSpeed | Yes | Read | I→C | I→C | Persistent | Candidate selector disabled; restore speed with clock anchor |
-| Elapsed time | Bar / App | App.elapsed, local RAF | Read | Read | Local; no anchor | I→C | Runtime | Step 8: align simulation time, not wall time; account for TRACE_WINDOW_SECONDS, pause, freeze and sleep |
-| Hold pause 800 ms, reset / cancel | Bar / simulationReset | Local handlers; Teaching.resetRevision | Yes | No shared reset | I→C generation boundary | I→C | Lifecycle command | Step 3 action generation fence; Step 8 restore baseline, clear histories and timers once, preserve room. Cancel local |
+| Elapsed time | Bar / App | App.elapsed, local RAF | Read | Read | Local; no anchor | I→C | Runtime | Step 8: align simulation time, not wall time; account for TRACE_WINDOW_SECONDS, pause and sleep; linked Freeze does not stop the clock |
+| Hold pause 800 ms, reset / cancel | Bar / simulationReset | Local handlers; Teaching.resetRevision | Yes | No | I→C generation boundary | I→C | Lifecycle command | Step 3 action generation fence; Step 8 restore baseline, clear histories and timers once, preserve room. Cancel local |
 | Transition time: immediate, 5, 10, 30, 60 s | SimulationTransitionTimeControl | App.patientTransitionSeconds | Yes | No | I→C duration only | I→C | Persistent | Restore active transition origin, target and progress, not a fresh full-duration ramp |
 | Awake, Asleep, Paediatric, saved overrides and custom profiles | Tabs / Panel.applyProfile | Panel.profile, useProductProfiles, App.patientState | Yes | No | I→C values only | I→C | Command + settings | Apply resolved values, not a name lookup; retain gas; supersede HR/MAP effects once. No candidate profile strip |
 | Rhythm: sinus, sinus brady/tachy, flutter, AF, SVT, VT, VF, asystole | Panel.updateRhythm | patient.rhythm and heartRate | Yes | No | I→C | I→C | Persistent + override | Publish resulting HR with rhythm; supersede HR effects once |
@@ -200,7 +202,7 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | Silence 2 min / hold 800 ms for 10 min | Hardware / Alarm | localSilenceUntil, alarm lifecycle | Yes | Yes\* | Local | Local | Timed command | Keep silence and expiry local to each monitor |
 | Acknowledge / clear silence | Alarm / Hardware | acknowledgeCurrent, silenceFor, reset | Indirect | Indirect | Local | Local | Command | No separate V3 acknowledgement button; do not transmit acknowledgement or silence |
 | Alarm eligibility and evaluation | alarmDefinitions / alarmSources | Local effective patient, measured MAP, respiratory SpO₂, NIBP and visibility | Read | Read | Local | Local derived | Runtime | No general V3 enable switch. Preserve measured/modelled sources, hidden-parameter rules, VF/asystole and completed-cuff semantics |
-| Freeze / unfreeze | Hardware / useSimulationDisplayControls | App.frozen, frozenSamples | Yes | Yes\* | Local | I→C; candidate local preference | Display state | Share intent, capture locally. Freeze currently stops elapsed RAF; check clock and effects before synchronising. Never transmit trace history |
+| Freeze / unfreeze | Hardware / useSimulationDisplayControls | App.frozen, frozenSamples, LinkedWaveformFreeze | Yes | Yes | Local | Local | Display state | Hold only local traces and scales. The clock, effects, readings and alarms continue unless paused. Unfreeze never resumes the simulation. |
 | Laser on / off, pointer move, exit | Hardware / TeachingLaserPointerSurface | laserActive, pointer and Teaching session context | Yes | Yes\* | Local / legacy | I→C; local use preserved | Ephemeral | Use existing coordinates, throttle and expire. No stale point on rejoin. No V3 pointer channel today |
 
 ## 6. Teaching, media and scenarios — conditional paths, not a second room
