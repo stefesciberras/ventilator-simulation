@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.26 — Anaesth alarm limits layout (28 December 2026)
+
+- Move alarm groups to a narrow left column. Keep upper and lower values above and below each vertical slider in a responsive grid.
+- Increase tab and slider touch targets. Keep the handles ordered and allow either to move away from a shared value. Prevent scrolling and workspace swipes during slider drags.
+- Leave the catalogue, thresholds, alarm rules, persistence, session synchronisation and simulation engines unchanged.
+
 ## 1.3.1.25 — Anaesth pressure alarms and grouped limits (28 December 2026)
 
 - Add shared SYS (90–180 mmHg) and DIA (50–100 mmHg) limits for ART and NIBP in standalone Anaesth and linked V3 Simulation. ART uses the displayed measurements and its visibility gate. NIBP evaluates completed readings only. Low SYS uses the existing critical escalation; high SYS and both DIA directions are warnings.
