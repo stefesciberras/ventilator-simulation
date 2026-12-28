@@ -1,3 +1,4 @@
+import { withSessionLogActor } from '../teaching/session/sessionLog'
 import type { ClinicalAdapter, ClinicalCommand, ClinicalCheckpoint } from './clinicalTypes'
 
 // Keep one submission queue and one applied cursor for either negotiated protocol.
@@ -144,7 +145,7 @@ export function createInterventionChannel(role: Role, adapter: InterventionAdapt
       if (clinical) {
         try {
           if (entry.kind !== 'clinical' || entry.at < lastAt) throw new Error('Invalid clinical sequence')
-          clinical.apply(entry, entry.id, entry.at, recovering)
+          withSessionLogActor(entry.actor, () => clinical.apply(entry, entry.id, entry.at, recovering))
           lastAt = entry.at
         } catch {
           clearPending('invalid-state')

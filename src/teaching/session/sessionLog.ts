@@ -22,7 +22,14 @@ export interface SessionLogEntry {
 }
 
 export interface SessionLogStateChange { path: string; from: unknown; to: unknown }
-interface SessionLogRuntimeContext { productId: string | null; sessionId: string | null; role: TeachingRole; localRun?: string }
+interface SessionLogRuntimeContext {
+  productId: string | null
+  sessionId: string | null
+  role: TeachingRole
+  localRun?: string
+  localActor?: 'instructor' | 'candidate'
+  simulationTime?: () => number
+}
 interface RecordSessionLogEventInput {
   category: SessionLogCategory
   eventType: string
@@ -37,7 +44,9 @@ const MAX_STANDALONE_LOG_ENTRIES = 2000
 const MAX_MODEL_STATE_SIGNATURES = 50
 const standaloneMemory = new Map<string, StandaloneLog>()
 const standaloneListeners = new Map<string, Set<(entry: SessionLogEntry | null) => void>>()
+const runtimeListeners = new Set<() => void>()
 const modelStateSignatures = new Set<string>()
+let acceptedActor: SessionLogActorRole | undefined
 let runtimeContext: SessionLogRuntimeContext = { productId: null, sessionId: null, role: 'standalone' }
 
 const storageKey = (productId: string) => `edusim.${productId}.standalone-session-log.v1`
@@ -73,7 +82,7 @@ function inferProductId(): string | null {
 
 // A V3 room is not a teaching session ID. Keep its local view separate
 // from standalone runs and never use a room identifier as a Supabase key.
-function localKey(productId: string, run = runtimeContext.productId === productId ? runtimeContext.localRun : undefined) {
+function localKey(productId: string, run = getLocalSessionLogRun(productId)) {
   return run ? productId + '.simulation.' + run : productId
 }
 
@@ -156,9 +165,30 @@ export function recordAcceptedAlarmLimit(productId: string, run: string, actor: 
   appendStandalone(productId, event, actor, run, sequence)
 }
 
+// Accepted V3 interventions run synchronously on both monitors. Attribute the
+// existing ActionRuntime log write to the author, not the receiving monitor.
+export function withSessionLogActor(actor: 'instructor' | 'candidate', apply: () => void) {
+  const previous = acceptedActor
+  acceptedActor = actor
+  try { apply() } finally { acceptedActor = previous }
+}
+
+export function subscribeToSessionLogRuntime(listener: () => void) {
+  runtimeListeners.add(listener)
+  return () => { runtimeListeners.delete(listener) }
+}
+
+export function getLocalSessionLogRun(productId: string) {
+  return runtimeContext.productId === productId ? runtimeContext.localRun : undefined
+}
+
 export function configureSessionLogRuntime(context: SessionLogRuntimeContext): void {
+  const previous = runtimeContext
   runtimeContext = { ...context }
   if (context.role === 'standalone' && context.productId) standaloneLog(localKey(context.productId))
+  if (previous.localRun !== context.localRun || previous.productId !== context.productId) {
+    for (const listener of runtimeListeners) listener()
+  }
 }
 
 export function getSessionLogRuntimeContext(): SessionLogRuntimeContext { return { ...runtimeContext } }
@@ -181,7 +211,11 @@ export function subscribeToStandaloneSessionLogEntries(productId: string, onEntr
 export async function recordSessionLogEvent(input: RecordSessionLogEventInput): Promise<void> {
   if (input.sessionId == null && runtimeContext.role === 'standalone') {
     const productId = inferProductId()
-    if (productId) appendStandalone(productId, input)
+    if (productId) {
+      const actor = runtimeContext.localRun ? acceptedActor ?? runtimeContext.localActor : undefined
+      const simulationTimeSeconds = input.simulationTimeSeconds ?? runtimeContext.simulationTime?.()
+      appendStandalone(productId, { ...input, simulationTimeSeconds }, actor)
+    }
     return
   }
   const sessionId = input.sessionId ?? runtimeContext.sessionId
