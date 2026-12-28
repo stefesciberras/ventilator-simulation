@@ -12,7 +12,8 @@ import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
 import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
 import type { EdumonAlarmLimits } from '../edumon/alarmDefinitions'
-import { simulationAlarmLog, type LimitAdjustment } from '../edumon/alarmLimitLog'
+import { logPublishedSettings } from '../edumon/simulationSettingsLog'
+import { alarmLogRun, simulationAlarmLog, type LimitAdjustment } from '../edumon/alarmLimitLog'
 import { createAlarmLimitsChannel, type AlarmLimitsReply } from './alarmLimitsChannel'
 import { createTofChannel, type LinkedTof, type TofReply } from './tof'
 import { createNibpChannel, type LinkedNibp, type NibpCommand, type NibpSample, type NibpState } from './nibp'
@@ -51,8 +52,9 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const changeAlarmLimits = useCallback((values: EdumonAlarmLimits) => active.current?.changeAlarmLimits(values), [])
   const startTof = useCallback(() => active.current?.startTof(), [])
   const requestNibp = useCallback((command: NibpCommand) => active.current?.requestNibp(command), [])
-  const current = useRef({ settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits })
-  current.current = { settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits }
+  const onPublished = link?.role === 'instructor' ? logPublishedSettings : undefined
+  const current = useRef({ settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished })
+  current.current = { settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished }
 
   useEffect(() => {
     if (!link) return
@@ -136,6 +138,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   sampleNibp?: (index: number) => NibpSample
   alarmLimits?: EdumonAlarmLimits
   applyAlarmLimits?: (values: EdumonAlarmLimits) => void
+  onPublished?: typeof logPublishedSettings
 }, onStatus: (status: Status) => void, adapter?: InterventionAdapter) {
   // Catalogue loading must not delay the existing settings/ventilator relay.
   let interventions = adapter && createInterventionChannel(link.role, adapter)
@@ -146,6 +149,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let writer = ''
   let sent = ''
   let pending: AnaesthSnapshot | undefined
+  let published: AnaesthSnapshot | undefined
+  let candidateSetting: { change: SimulationSetting; applied: AnaesthSnapshot } | undefined
   let received: AnaesthSnapshot | undefined
   let proposal: { change: SimulationSetting; base: number } | undefined
   // The native controls stay responsive. Coalesce successive slider inputs
@@ -206,6 +211,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           if (result.snapshot) {
             if (!validSnapshot(result.snapshot)) throw new RoomError(409, 'Incompatible simulator settings.')
             current().apply(result.snapshot, true)
+            published = result.snapshot
             sent = JSON.stringify(result.snapshot)
             return
           }
@@ -224,9 +230,16 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         // An instructor edit during the request wins over any earlier proposal.
         if (!pending && validSetting(reply.change, current().settings) && JSON.stringify(current().settings) === sent) {
           const settings = current().settings
-          current().apply({ ...settings, patient: applySetting(settings.patient, reply.change) }, false)
+          const applied = { ...settings, patient: applySetting(settings.patient, reply.change) }
+          candidateSetting = { change: reply.change, applied }
+          current().apply(applied, false)
         }
-        if (pending) sent = JSON.stringify(pending)
+        if (pending) {
+          if (published) current().onPublished?.(alarmLogRun(link), published, pending, candidateSetting)
+          published = pending
+          candidateSetting = undefined
+          sent = JSON.stringify(pending)
+        }
         pending = undefined
         nibp.receive(reply.nibp)
         tof.receive(reply.tof)

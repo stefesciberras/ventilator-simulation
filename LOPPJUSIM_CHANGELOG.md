@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.31 — Anaesth V3 instructor Session Log recovery (28 December 2026)
+
+- Rebind the instructor panel to the active room log after the parent configures it. Restore live rows and saved history without mixing standalone and linked sessions.
+- Attribute accepted drugs, clinical events and alarm limit adjustments to the originating role and display simulation time. Distinguish separate interventions at the same simulated instant.
+- Log linked settings from confirmed instructor publishes, separating candidate requests from concurrent instructor edits. Do not log initial hydration, rejected requests or repeated deliveries.
+- Exercise the mounted monitor, replay, refresh, room isolation, candidate restrictions and standalone retention in the regression suite. No change to session reset, sliders, alarm rules or simulation engines.
+
 ## 1.3.1.30 — Anaesth alarm limit logging (28 December 2026)
 
 - Record one Session Log event per completed lower or upper limit adjustment across all eight Anaesth parameters. Include the actor, simulation time, old value, new value and catalogue unit in the viewer and CSV.

@@ -427,6 +427,7 @@ const client = await build({
   stdin: { resolveDir: process.cwd(), contents: `
     export * from './src/teaching/session/sessionLog.ts'
     export * from './src/edumon/alarmLimitLog.ts'
+    export * from './src/edumon/simulationSettingsLog.ts'
     export * from './src/session-management/tof.ts'
     export * from './src/session-management/simulationRoom.ts'
     export * from './src/session-management/useAnaesthConnection.ts'
@@ -958,7 +959,11 @@ await call('end', { session: activeRoom.session })
   const guest = { role: 'candidate', room: started.room, claim }
   const defaults = edumonAlarmLimits.defaults
   const initial = { ...defaults, heartRateLow: 42, spo2Low: 95 }
-  const connect = (link, limits) => monitor(link, snapshot, undefined, undefined, limits)
+  const connect = (link, limits) => {
+    const screen = monitor(link, snapshot, undefined, undefined, limits)
+    if (link.role === 'instructor') screen.onPublished = browser.logPublishedSettings
+    return screen
+  }
   const edit = (device, changes) => {
     const before = device.alarmLimits
     device.alarmLimits = { ...device.alarmLimits, ...changes }
@@ -1005,6 +1010,7 @@ await call('end', { session: activeRoom.session })
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   assert.deepEqual([primary.applications, follower.applications], applications)
   assert.equal(stored.sequence, 1)
+  entries(host)
   follower.requestSetting({ setting: 'peep', value: 7 })
   await cycle()
   edit(primary, { heartRateLow: 55 })
@@ -1065,7 +1071,12 @@ await call('end', { session: activeRoom.session })
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   const expected = primary.alarmLimits
   const revision = stored.alarmLimits.revision
-  const logged = entries(host)
+  const hostLog = entries(host)
+  const settingsLog = hostLog.filter(row => row.category === 'settings')
+  assert.equal(settingsLog.length, 1)
+  assert.equal(settingsLog[0].actor_role, 'candidate')
+  assert.deepEqual(settingsLog[0].details.changes, [{ path: 'patient.respiratory.peepCmH2O', from: 0, to: 7 }])
+  const logged = hostLog.filter(row => row.category === 'alarm')
   assert.deepEqual(entries(guest).map(row => row.details), logged.map(row => row.details))
   assert.ok(logged.every(row => row.simulation_time_seconds === 42.5))
   assert.deepEqual(logged.map(row => row.details.to), [140, 66, 125, 93, 55, 190, 55, 85, 105, 32, 9, 54, 35.6, 29, 38.2])
@@ -1080,7 +1091,7 @@ await call('end', { session: activeRoom.session })
   assert.deepEqual(primary.alarmLimits, expected)
   assert.deepEqual(follower.alarmLimits, expected)
   assert.equal(stored.alarmLimits.revision, revision)
-  assert.deepEqual(entries(host), logged)
+  assert.deepEqual(entries(host), hostLog)
   assert.deepEqual(entries(guest).map(row => row.details), logged.map(row => row.details))
   primary.disconnect()
   follower.disconnect()

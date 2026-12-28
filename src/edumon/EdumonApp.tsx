@@ -48,7 +48,7 @@ import { LOPPJUSIM_OPEN_SESSIONS_EVENT, LOPPJUSIM_SIMULATION_RESET_EVENT } from 
 import { getSimulationProduct } from '../core/products'
 import { autoscaleWaveformSamples, type WaveformAutoscaleOptions } from '../core/WaveformAutoscale'
 import type { EdumonTeachingState } from './teachingState'
-import { getActionRuntimeLog, subscribeToActionRuntime, clearActionRuntime, clearActionRuntimeLog } from '../edusim/actions/ActionRuntime'
+import { getActionRuntimeSimulationTime, getActionRuntimeLog, subscribeToActionRuntime, clearActionRuntime, clearActionRuntimeLog } from '../edusim/actions/ActionRuntime'
 import { buildEdumonScenarioStageTarget, interpolateEdumonScenarioPatientTransition, type EdumonScenarioPatientTransition } from './scenarioRegistry'
 import './edumon.css'
 import './edumon-console-parity.css'
@@ -457,6 +457,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     productId: teachingHost.appId,
     discoverRecovery: !v2PreviewEnabled && !link,
     localSimulationRun: link ? alarmLogRun(link) : undefined,
+    localSimulationActor: link?.role,
+    localSimulationTime: link ? getActionRuntimeSimulationTime : undefined,
     logCompletedAlarmAdjustments: productId === 'anaesth' && !v2PreviewEnabled,
     state: sharedTeachingState,
     mergeCandidateState: (localState, instructorState) => ({

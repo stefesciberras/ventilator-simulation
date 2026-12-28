@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.31 — Anaesth instructor Session Log
+
+The instructor panel follows the active local log scope even if it mounted before the room was configured. It reloads the room's stored entries and replaces the old subscription when that scope changes. The accepted intervention supplies the author, ID and simulation time. The viewer distinguishes separate interventions at the same time by ID. The alarm history cursor remains independent.
+
+For linked settings, the first instructor snapshot is a baseline. Only acknowledged changes are logged, and a candidate request is attributed to the candidate only when the published value matches. Standalone keeps its existing debounced settings log. Teaching and the Session Log remain unavailable to the candidate. No additional room messages or changes to the simulator are required.
+
 ## 1.3.1.30 — Anaesth alarm limit logging
 
 The existing slider still updates limits live. Only a completed gesture or arrow-key adjustment produces an `alarm.limit.changed` event. The Session Log uses the catalogue to resolve the parameter, bound, unit and precision. The originating monitor supplies its elapsed simulation time at completion. The generic Anaesth settings differ excludes limit fields in standalone and V3 so hydration and remote updates cannot generate a second row.

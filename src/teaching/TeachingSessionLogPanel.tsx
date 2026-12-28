@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import {
   clearStandaloneSessionLog,
@@ -8,7 +8,8 @@ import {
   fetchStandaloneSessionLogEntries,
   filterSessionStateChanges,
   getStandaloneSessionLogRunId,
-  getSessionLogRuntimeContext,
+  getLocalSessionLogRun,
+  subscribeToSessionLogRuntime,
   recordSessionLogEvent,
   subscribeToSessionLogEntries,
   subscribeToStandaloneSessionLogEntries,
@@ -59,7 +60,7 @@ function subjectFor(entry: SessionLogEntry, simulationMode: boolean): string {
 function humanSettingMessage(entry: SessionLogEntry, change: SessionLogStateChange): string { const message = `${settingName(change)} ${shortValue(change.from)} → ${shortValue(change.to)}`; return logicalActorRole(entry) === 'standalone' ? message : `${message}, changed by ${actorFor(entry)}` }
 function humanEventMessage(entry: SessionLogEntry): string {
   if (entry.event_type === 'candidate.joined' || entry.event_type === 'session.started' || entry.event_type === 'session.ended') return entry.label
-  if (entry.event_type === 'alarm.limit.changed' && entry.simulation_time_seconds != null) {
+  if ((entry.event_type === 'alarm.limit.changed' || entry.details?.interventionId) && entry.simulation_time_seconds != null) {
     const seconds = Math.floor(entry.simulation_time_seconds)
     const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
       .map(value => String(value).padStart(2, '0')).join(':')
@@ -85,6 +86,8 @@ function visibleEntries(entries: SessionLogEntry[]): SessionLogEntry[] {
 }
 function actionDedupeKey(entry: SessionLogEntry): string | null {
   if (!entry.event_type.startsWith('action.')) return null
+  const interventionId = entry.details?.interventionId
+  if (typeof interventionId === 'string') return `${entry.event_type}|${interventionId}`
   const actionId = typeof entry.details?.actionId === 'string' ? entry.details.actionId : ''
   const simulationTime = typeof entry.simulation_time_seconds === 'number' ? Math.round(entry.simulation_time_seconds * 10) / 10 : null
   return `${entry.event_type}|${actionId}|${simulationTime ?? entry.label}`
@@ -138,7 +141,9 @@ function displayRows(entries: SessionLogEntry[], simulationMode: boolean): Displ
       const before = entry.details?.before
       const after = entry.details?.after
       if (before != null && after != null) {
-        const changes = filterSessionStateChanges(before, after, diffSessionState(before, after))
+        const changes = entry.event_type === 'simulation.settings.changed' && Array.isArray(entry.details.changes)
+          ? entry.details.changes as SessionLogStateChange[]
+          : filterSessionStateChanges(before, after, diffSessionState(before, after))
         if (!changes.length) continue
         const subject = subjectFor(entry, simulationMode)
         changes.forEach((change, index) => rows.push({
@@ -179,7 +184,11 @@ export function TeachingSessionLogPanel({ productId, sessionId, role }: Teaching
   const standalone = !sessionId
   const standaloneRunId = standalone ? getStandaloneSessionLogRunId(productId) : null
   const canClear = role === 'instructor' || role === 'standalone'
-  const localSimulation = standalone && Boolean(getSessionLogRuntimeContext().localRun)
+  // The hidden Teaching tab mounts before the parent configures V3. Rebind
+  // both the initial read and the subscription whenever that scope changes.
+  const localRun = useSyncExternalStore(subscribeToSessionLogRuntime,
+    () => getLocalSessionLogRun(productId), () => undefined)
+  const localSimulation = standalone && Boolean(localRun)
   const simulationMode = localSimulation || typeof document !== 'undefined' && document.documentElement.dataset.loppjusimRuntimeMode === 'simulation'
 
   useEffect(() => {
@@ -194,7 +203,7 @@ export function TeachingSessionLogPanel({ productId, sessionId, role }: Teaching
     const channel = subscribeToSessionLogEntries(sessionId, (entry) => { if (active) setEntries((current) => mergeEntries(current, [entry])) })
     void fetchSessionLogEntries(sessionId).then((rows) => { if (active) setEntries((current) => mergeEntries(current, rows)) }).catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : 'Unable to load session log.') }).finally(() => { if (active) setLoading(false) })
     return () => { active = false; void closeSessionLogChannel(channel) }
-  }, [productId, sessionId])
+  }, [productId, sessionId, localRun])
 
   const rows = useMemo(() => displayRows(entries, simulationMode), [entries, simulationMode])
   const csv = useMemo(() => {

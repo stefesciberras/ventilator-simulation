@@ -1,6 +1,8 @@
 # Anaesth Simulation synchronisation matrix
 
-**Anaesth alarm limit logging · 28 December 2026 · v1.3.1.30** — Both roles edit limits as before. The instructor publish records accepted adjustments once for both Session Log views. Each monitor keeps its own log cursor and clear action. Only accepted limit history is shared, never alarm activation, silencing or other local alarm states.
+**Anaesth Session Log · 28 December 2026 · v1.3.1.31** — The instructor sees accepted clinical actions and limit changes from either role, plus acknowledged settings changes. Display, local history and clearing stay local. The candidate has no Teaching or Session Log access. No new synchronisation fields.
+
+**Anaesth alarm limit logging · 28 December 2026 · v1.3.1.30** — Both roles edit limits as before. The instructor publish records accepted adjustments once for the monitors’ local log stores. Each monitor keeps its own log cursor and clear action. Only accepted limit history is shared, never alarm activation, silencing or other local alarm states.
 
 **Anaesth temperature alarms · 28 December 2026 · v1.3.1.29** — Both roles edit the temperature limits. The instructor commits the complete pair. Each monitor controls its own Temp visibility, selected tab, warning and silence.
 

@@ -126,6 +126,8 @@ interface UseProductTeachingSessionArgs<TState> {
   instructorBroadcastDebounceMs?: number
   discoverRecovery?: boolean
   localSimulationRun?: string
+  localSimulationActor?: 'instructor' | 'candidate'
+  localSimulationTime?: () => number
   logCompletedAlarmAdjustments?: boolean
 }
 
@@ -137,6 +139,8 @@ export function useProductTeachingSession<TState>({
   instructorBroadcastDebounceMs = 120,
   discoverRecovery = true,
   localSimulationRun,
+  localSimulationActor,
+  localSimulationTime,
   logCompletedAlarmAdjustments = false,
 }: UseProductTeachingSessionArgs<TState>) {
   const repository = useMemo(() => createProductTeachingSessionRepository<TState>(productId), [productId])
@@ -313,9 +317,12 @@ export function useProductTeachingSession<TState>({
   }, [core.role, runtimeMode])
 
   useEffect(() => {
-    configureSessionLogRuntime({ productId, sessionId: core.session?.id ?? null, role: core.role, localRun: localSimulationRun })
+    configureSessionLogRuntime({
+      productId, sessionId: core.session?.id ?? null, role: core.role,
+      localRun: localSimulationRun, localActor: localSimulationActor, simulationTime: localSimulationTime,
+    })
     if (core.role === 'standalone') standaloneStateRef.current = stateRef.current
-  }, [productId, core.role, core.session?.id, localSimulationRun])
+  }, [productId, core.role, core.session?.id, localSimulationRun, localSimulationActor, localSimulationTime])
 
   useEffect(() => {
     if (!isEdumonProduct(productId) || core.role !== 'instructor' || runtimeMode !== 'simulation') return
@@ -397,7 +404,9 @@ export function useProductTeachingSession<TState>({
 
   useEffect(() => {
     if (standaloneLogTimerRef.current != null) window.clearTimeout(standaloneLogTimerRef.current)
-    if (core.role !== 'standalone') { standaloneStateRef.current = state; return }
+    // Linked settings are logged on instructor publish, not on both monitors'
+    // local renders. Leave the existing standalone debounce unchanged.
+    if (core.role !== 'standalone' || localSimulationRun) { standaloneStateRef.current = state; return }
     standaloneLogTimerRef.current = window.setTimeout(() => {
       const before = standaloneStateRef.current
       const after = stateRef.current
@@ -410,7 +419,7 @@ export function useProductTeachingSession<TState>({
       void recordSessionLogEvent({ category: 'settings', eventType: 'standalone.settings.changed', label: settingChangesLabel('Settings changed', changes), details: { before: previous, after: current, changes } }).catch(() => undefined)
     }, 300)
     return () => { if (standaloneLogTimerRef.current != null) window.clearTimeout(standaloneLogTimerRef.current) }
-  }, [core.role, state, currentStateSignature, logCompletedAlarmAdjustments])
+  }, [core.role, state, currentStateSignature, logCompletedAlarmAdjustments, localSimulationRun])
 
   useEffect(() => () => {
     if (simulationMutationTimerRef.current != null) window.clearTimeout(simulationMutationTimerRef.current)
