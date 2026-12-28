@@ -4,6 +4,8 @@
 
 Linked Anaesth monitors exchange the six HR, MAP and SpO₂ thresholds through the existing authenticated publish/follow polls. The room validates the same integer ranges and ordering as the dialog. A candidate may propose changes against the last confirmed limit revision. Only the instructor's publish commits them. If both edit one pair, the instructor wins; edits to separate pairs can coexist. Retries and stale revisions cannot replace newer limits. Reattachment restores the room's limits before publishing local preferences.
 
+To add a pair, add one entry to `src/edumon/alarmLimitPairs.json`. Its key is the stable prefix for the Low and High fields. The catalogue supplies the dialog, defaults, saved-profile recovery, validation and pairwise merging. Older local profiles get defaults for missing fields. Add the corresponding local evaluation in `src/edumon/alarmDefinitions.ts` separately. The wire format requires every configured pair, so deploy a changed catalogue to both monitors and the worker together and start a new room.
+
 The limit revision is independent of patient settings, interventions and device observations. Alarm evaluation, acknowledgement, silence, timers, sounds and dialog state stay local. Standalone, Teaching and the V2 preview retain their existing paths.
 
 ## 1.3.1.21 — Candidate TOF observations

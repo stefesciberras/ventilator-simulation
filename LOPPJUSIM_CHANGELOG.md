@@ -2,6 +2,7 @@
 
 ## 1.3.1.22 — Anaesth V3 alarm limits (28 December 2026)
 
+- Use a single catalogue for alarm sliders, defaults, saved preferences and V3 limit validation and merging. No new alarms or changes to the existing ranges.
 - Share only HR, MAP and SpO₂ low/high limits in linked Simulation. Either monitor can edit them. The instructor publishes the accepted pairs; its edit takes priority on a conflicting pair.
 - Restore the room's limits on refresh. Keep alarm evaluation, silence, sound and the dialog local. Limit changes do not change the patient or ventilator revision.
 

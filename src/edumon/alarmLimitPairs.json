@@ -1,0 +1,14 @@
+{
+  "heartRate": {
+    "id": "heart-rate", "label": "Heart rate", "unit": "bpm",
+    "min": 20, "max": 250, "step": 1, "defaultLow": 50, "defaultHigh": 120
+  },
+  "map": {
+    "id": "map", "label": "MAP", "unit": "mmHg",
+    "min": 20, "max": 180, "step": 1, "defaultLow": 60, "defaultHigh": 110
+  },
+  "spo2": {
+    "id": "spo2", "label": "SpO₂", "unit": "%",
+    "min": 50, "max": 100, "step": 1, "defaultLow": 90, "defaultHigh": 100
+  }
+}

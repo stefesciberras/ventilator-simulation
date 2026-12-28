@@ -1,10 +1,10 @@
-import { validAlarmLimits, sameAlarmLimits, mergeAlarmLimits } from '../src/session-management/alarmLimits.mjs'
+import { edumonAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 
 export function validAlarmExchange(input) {
   return input && typeof input === 'object' && !Array.isArray(input) &&
     Object.keys(input).every(key => key === 'revision' || key === 'values') &&
     Number.isSafeInteger(input.revision) && input.revision >= 0 &&
-    (input.values === undefined || validAlarmLimits(input.values))
+    (input.values === undefined || edumonAlarmLimits.valid(input.values))
 }
 
 // Only an authenticated instructor publish commits a proposal. Limits have
@@ -16,7 +16,7 @@ export function exchangeAlarmLimits(room, input, instructor) {
   if (!instructor) {
     if (!current) return
     if (input.revision === current.revision && input.values) {
-      if (sameAlarmLimits(input.values, current.values)) delete candidate.alarmLimits
+      if (edumonAlarmLimits.same(input.values, current.values)) delete candidate.alarmLimits
       else candidate.alarmLimits = input.values
     }
     return { ...current, pending: Boolean(candidate.alarmLimits) }
@@ -26,9 +26,9 @@ export function exchangeAlarmLimits(room, input, instructor) {
   } else if (input.revision === current.revision) {
     const local = input.values ?? current.values
     const values = candidate?.alarmLimits
-      ? mergeAlarmLimits(current.values, local, candidate.alarmLimits) : local
+      ? edumonAlarmLimits.merge(current.values, local, candidate.alarmLimits) : local
     if (candidate) delete candidate.alarmLimits
-    if (!sameAlarmLimits(values, current.values)) room.alarmLimits = { revision: current.revision + 1, values }
+    if (!edumonAlarmLimits.same(values, current.values)) room.alarmLimits = { revision: current.revision + 1, values }
   }
   return room.alarmLimits
 }

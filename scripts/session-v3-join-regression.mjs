@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { readFile } from 'node:fs/promises'
 import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
+import { createAlarmLimitSet, edumonAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../src/session-management/anaesthSnapshot.mjs'
 import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
@@ -10,6 +11,32 @@ import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
 import { exchangeTof } from '../worker/sessionV3Tof.mjs'
 import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
 
+// A future pair must not require new storage, validation or merge logic.
+{
+  const catalog = JSON.parse(await readFile('src/edumon/alarmLimitPairs.json', 'utf8'))
+  const { defaults, definitions } = edumonAlarmLimits
+  assert.deepEqual(defaults, { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100 })
+  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'map', 'spo2'])
+  assert.ok(edumonAlarmLimits.valid(defaults))
+  assert.ok(edumonAlarmLimits.valid({ ...defaults, mapLow: 110 }))
+  const extended = createAlarmLimitSet({
+    ...catalog, example: { id: 'example', label: 'Example', unit: 'u', min: 0, max: 50, step: 5, defaultLow: 10, defaultHigh: 40 },
+  })
+  const legacy = { ...defaults, heartRateLow: 45, ignored: true }
+  const restored = extended.restore(legacy)
+  assert.deepEqual(restored, { ...defaults, heartRateLow: 45, exampleLow: 10, exampleHigh: 40 })
+  assert.equal(extended.definitions.at(-1).highKey, 'exampleHigh')
+  assert.ok(extended.valid(restored))
+  assert.equal(extended.valid(defaults), false)
+  assert.equal(extended.valid({ ...restored, exampleLow: 11 }), false)
+  assert.equal(extended.valid({ ...restored, exampleHigh: 5 }), false)
+  assert.equal(edumonAlarmLimits.valid(restored), false)
+  const candidate = { ...restored, exampleHigh: 35, mapLow: 65 }
+  const instructor = { ...restored, exampleLow: 15 }
+  assert.equal(extended.same(restored, instructor), false)
+  assert.deepEqual(extended.merge(restored, instructor, candidate), { ...instructor, mapLow: 65 })
+  assert.deepEqual(extended.merge(restored, restored, candidate), candidate)
+}
 const config = JSON.parse(await readFile('wrangler.jsonc', 'utf8'))
 assert.ok(config.durable_objects.bindings.some(b => b.name === 'SESSION_V3_ROOMS' && b.class_name === 'SessionV3Room'))
 assert.ok(config.migrations.some(m => m.new_sqlite_classes?.includes('SessionV3Room')))
