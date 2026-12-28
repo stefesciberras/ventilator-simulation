@@ -26,7 +26,7 @@ export function initialLinkedBis(depth: number, saved?: BisReading, checkpoint?:
 export function candidateMonitor(room: string, generation: number, role: 'candidate' | 'instructor' = 'candidate') {
   // Keep the existing candidate key and never mix the two roles in one tab.
   const key = role === 'candidate' ? storageKey : storageKey + '-instructor'
-  const toggles = role === 'candidate' ? [ids.bis, ids.invasiveBloodPressure, ids.temperature] : [ids.bis]
+  const toggles = [ids.bis, ids.invasiveBloodPressure, ids.temperature]
   let saved: { room?: string; generation?: number; enabled?: unknown; bis?: BisReading } = {}
   try {
     const data = JSON.parse(sessionStorage.getItem(key) ?? 'null')
@@ -60,10 +60,10 @@ export function candidateMonitor(room: string, generation: number, role: 'candid
         }))
         importActionRuntimeState({ ...state, activeToggleActions: [...state.activeToggleActions, ...local] })
       }
-      if (role === 'candidate') setInstructorMonitorDisplay(ids.capnography, enabled.includes(ids.capnography))
+      setInstructorMonitorDisplay(ids.capnography, enabled.includes(ids.capnography))
       const sync = () => {
         const next: string[] = toggles.filter(isActionToggleRunning)
-        if (role === 'candidate' && isInstructorMonitorDisplayEnabled(ids.capnography)) next.push(ids.capnography)
+        if (isInstructorMonitorDisplayEnabled(ids.capnography)) next.push(ids.capnography)
         if (next.join() !== visible.join()) {
           visible = next
           write()
