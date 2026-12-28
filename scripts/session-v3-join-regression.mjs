@@ -16,8 +16,9 @@ import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
   const catalog = JSON.parse(await readFile('src/edumon/alarmLimitPairs.json', 'utf8'))
   const { defaults, definitions } = edumonAlarmLimits
   assert.deepEqual(defaults, { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100,
-    systolicLow: 90, systolicHigh: 180, diastolicLow: 50, diastolicHigh: 100 })
-  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'systolic', 'diastolic', 'map', 'spo2'])
+    systolicLow: 90, systolicHigh: 180, diastolicLow: 50, diastolicHigh: 100,
+    etco2Low: 30, etco2High: 50, respiratoryRateLow: 8, respiratoryRateHigh: 30 })
+  assert.deepEqual(definitions.map(d => d.id), ['heart-rate', 'systolic', 'diastolic', 'map', 'spo2', 'etco2', 'respiratory-rate'])
   assert.ok(edumonAlarmLimits.valid(defaults))
   assert.ok(edumonAlarmLimits.valid({ ...defaults, mapLow: 110 }))
   const extended = createAlarmLimitSet({
@@ -255,6 +256,8 @@ try {
       { spo2Low: 49 }, { spo2High: 101 }, { heartRateLow: 131 }, { mapLow: 60.5 },
       { systolicLow: 39 }, { systolicHigh: 221 }, { diastolicLow: 19 }, { diastolicHigh: 141 },
       { systolicLow: 181 }, { diastolicHigh: 49 }, { diastolicLow: 50.5 }, { tab: 'CVS' },
+      { etco2Low: -1 }, { etco2High: 121 }, { etco2Low: 30.5 }, { etco2Low: 51 },
+      { respiratoryRateLow: -1 }, { respiratoryRateHigh: 41 }, { respiratoryRateHigh: 7 }, { respiratoryRateLow: 7.5 },
       { spo2Low: '90' }, { silenced: true }, { sound: false },
     ].map(patch => ({ revision: 1, values: { ...values, ...patch } }))]) {
     await request('follow', { ...follower, alarmLimits: invalid }, 400)
@@ -1000,7 +1003,22 @@ await call('end', { session: activeRoom.session })
   assert.equal(primary.alarmLimits.diastolicHigh, 105)
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   assert.equal(stored.alarmLimits.revision, 9)
+  // A concurrent edit of the same respiratory pair loses, but an independent RR edit survives.
+  edit(primary, { etco2Low: 32 })
+  edit(follower, { etco2High: 55, respiratoryRateLow: 9 })
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.deepEqual(primary.alarmLimits, { ...follower.alarmLimits, etco2Low: 32, etco2High: 50, respiratoryRateLow: 9 })
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  edit(follower, { etco2High: 54 })
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.equal(primary.alarmLimits.etco2High, 54)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   const expected = primary.alarmLimits
+  const revision = stored.alarmLimits.revision
   primary.disconnect()
   follower.disconnect()
   primary = connect(host, defaults)
@@ -1010,7 +1028,7 @@ await call('end', { session: activeRoom.session })
   await cycle()
   assert.deepEqual(primary.alarmLimits, expected)
   assert.deepEqual(follower.alarmLimits, expected)
-  assert.equal(stored.alarmLimits.revision, 9)
+  assert.equal(stored.alarmLimits.revision, revision)
   primary.disconnect()
   follower.disconnect()
   assert.equal(timers.size, 0)

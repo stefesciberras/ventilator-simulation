@@ -2,7 +2,7 @@ import type { SharedAlarmEvaluation } from '../alarms/useSharedAlarmController'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
 import { applyEdumonActionPhysiology } from './actionPhysiology'
 import { isEdumonAlarmParameterDisplayed, resolveNibpAlarmState, type PressureLimits } from './alarmSources'
-import { currentEdumonRespiratorySpO2 } from './respiratoryPhysiology'
+import { currentEdumonRespiratorySpO2, latestEdumonRespiratoryOutput } from './respiratoryPhysiology'
 import type { MonitorMeasurements, MonitorPatientState } from './types'
 import { edumonAlarmLimits, type EdumonAlarmLimits } from './alarmLimits.mjs'
 
@@ -10,9 +10,29 @@ export type { EdumonAlarmLimits }
 export const DEFAULT_EDUMON_ALARM_LIMITS = edumonAlarmLimits.defaults
 
 // Invalid or absent readings cannot cross a limit. Equality is in range.
-function outside(value: number | null | undefined, limit: number, direction: 'low' | 'high') {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 &&
+function outside(value: number | null | undefined, limit: number, direction: 'low' | 'high', allowZero = false) {
+  return typeof value === 'number' && Number.isFinite(value) && (allowZero ? value >= 0 : value > 0) &&
     (direction === 'low' ? value < limit : value > limit)
+}
+
+// Read the live output on the controller clock, not the set rate or the tile's
+// initial placeholders. A measured zero rate is valid, but without breathing
+// the alveolar CO₂ estimate is not a new end-tidal measurement.
+function respiratoryAlarms(limits: EdumonAlarmLimits): SharedAlarmEvaluation[] {
+  const eligible = () => isEdumonAlarmParameterDisplayed('capnography')
+  const rate = () => latestEdumonRespiratoryOutput()?.respiratoryRate
+  const etco2 = () => {
+    const output = latestEdumonRespiratoryOutput()
+    return output && Number.isFinite(output.respiratoryRate) && output.respiratoryRate > 0 &&
+      Number.isFinite(output.alveolarVentilationLMin) && output.alveolarVentilationLMin > 0
+      ? output.estimatedEtCo2MmHg : undefined
+  }
+  return [
+    { key: 'etco2Low', label: 'LOW EtCO₂', eligible, active: () => outside(etco2(), limits.etco2Low, 'low'), priority: 'critical' },
+    { key: 'etco2High', label: 'HIGH EtCO₂', eligible, active: () => outside(etco2(), limits.etco2High, 'high'), priority: 'warning' },
+    { key: 'respiratoryRateLow', label: 'LOW RR', eligible, active: () => outside(rate(), limits.respiratoryRateLow, 'low', true), priority: 'warning' },
+    { key: 'respiratoryRateHigh', label: 'HIGH RR', eligible, active: () => outside(rate(), limits.respiratoryRateHigh, 'high', true), priority: 'warning' },
+  ]
 }
 
 /** EDUMON owns threshold meaning; shared core owns what happens after activation. */
@@ -20,7 +40,7 @@ export function evaluateEdumonAlarms(
   patient: MonitorPatientState,
   meanPressure: number | null,
   limits: EdumonAlarmLimits = DEFAULT_EDUMON_ALARM_LIMITS,
-  arterial?: Pick<MonitorMeasurements, 'systolicPressure' | 'diastolicPressure'>,
+  extendedMeasurements?: Pick<MonitorMeasurements, 'systolicPressure' | 'diastolicPressure'>,
 ): SharedAlarmEvaluation[] {
   const effectivePatient = applyEdumonActionPhysiology(patient, getActionRuntimeSimulationTime())
   const organisedRhythm = effectivePatient.rhythm !== 'ventricular-fibrillation' && effectivePatient.rhythm !== 'asystole'
@@ -32,10 +52,10 @@ export function evaluateEdumonAlarms(
   }
 
   const pressures: SharedAlarmEvaluation[] = []
-  if (arterial) {
+  if (extendedMeasurements) {
     for (const [parameter, label, value] of [
-      ['systolic', 'SYS', arterial.systolicPressure],
-      ['diastolic', 'DIA', arterial.diastolicPressure],
+      ['systolic', 'SYS', extendedMeasurements.systolicPressure],
+      ['diastolic', 'DIA', extendedMeasurements.diastolicPressure],
     ] as const) {
       const low = parameter === 'systolic' ? 'systolicLow' : 'diastolicLow'
       const high = parameter === 'systolic' ? 'systolicHigh' : 'diastolicHigh'
@@ -59,6 +79,7 @@ export function evaluateEdumonAlarms(
     { key: 'nibpMapHigh', label: 'HIGH NIBP', active: cuff('mean', 'mapHigh', 'high'), priority: 'warning' },
     { key: 'spo2Low', label: 'LOW SpO₂', active: physiologicalSpo2 < limits.spo2Low, priority: 'critical' },
     { key: 'spo2High', label: 'HIGH SpO₂', active: physiologicalSpo2 > limits.spo2High, priority: 'warning' },
+    ...(extendedMeasurements ? respiratoryAlarms(limits) : []),
     { key: 'vf', label: 'VENTRICULAR FIBRILLATION', active: effectivePatient.rhythm === 'ventricular-fibrillation', priority: 'critical', immediateCritical: true },
     { key: 'asystole', label: 'ASYSTOLE', active: effectivePatient.rhythm === 'asystole', priority: 'critical', immediateCritical: true },
   ]

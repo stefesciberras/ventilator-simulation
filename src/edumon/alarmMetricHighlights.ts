@@ -20,6 +20,11 @@ export const EDUMON_ALARM_METRIC_HIGHLIGHTS: readonly SharedAlarmMetricHighlight
     redLabels: ['LOW NIBP SYS'],
   },
   {
+    selector: '.edumon-value-capnography',
+    yellowLabels: ['HIGH EtCO₂', 'LOW RR', 'HIGH RR'],
+    redLabels: ['LOW EtCO₂'],
+  },
+  {
     selector: '.edumon-value-spo2',
     yellowLabels: ['HIGH SpO₂'],
     redLabels: ['LOW SpO₂'],

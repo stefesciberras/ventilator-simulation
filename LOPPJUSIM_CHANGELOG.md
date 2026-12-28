@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.28 — Anaesth respiratory alarms (28 December 2026)
+
+- Add EtCO₂ (30–50 mmHg) and RR (8–30/min) to Resp when capnography is enabled. Use the live respiratory output, not the set rate or startup placeholders. A measured zero rate can trigger low RR, but no end-tidal estimate is used without ventilation.
+- Use existing critical escalation for low EtCO₂ and warnings for high EtCO₂ and both RR directions. No new delays, separate ventilator alarms or V2 changes.
+- Restore saved pairs with defaults for missing limits. Use matching clients and worker in a new room for the fourteen-field schema. Only limits are shared.
+
 ## 1.3.1.27 — Compact Anaesth alarm limits (28 December 2026)
 
 - Join the left navigation tabs with square corners and no gaps. Keep the slider cards left-aligned and no wider than 100 px.
