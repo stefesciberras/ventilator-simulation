@@ -13,6 +13,9 @@ export interface SharedAlarmLimitPairDefinition<T extends object> extends AlarmL
   highKey: keyof T
 }
 
+type Handle = 'low' | 'high'
+type Adjustment = { handle: Handle; from: number; to: number }
+
 export function VerticalDualAlarmSlider({
   label,
   unit,
@@ -25,6 +28,7 @@ export function VerticalDualAlarmSlider({
   largeTargets = false,
   onLowChange,
   onHighChange,
+  onAdjustmentComplete,
 }: {
   label: string
   unit: string
@@ -37,6 +41,7 @@ export function VerticalDualAlarmSlider({
   largeTargets?: boolean
   onLowChange: (value: number) => void
   onHighChange: (value: number) => void
+  onAdjustmentComplete?: (adjustment: Adjustment) => void
 }) {
   const finiteLow = Number.isFinite(low) ? low : min
   const finiteHigh = Number.isFinite(high) ? high : max
@@ -46,6 +51,13 @@ export function VerticalDualAlarmSlider({
   const lowPct = ((safeLow - min) / span) * 100
   const highPct = ((safeHigh - min) / span) * 100
   const dragging = useRef<{ pointerId: number; handle: 'low' | 'high' | null; offset: number } | null>(null)
+  // Only actual slider input contributes to an adjustment, never prop changes.
+  const adjustment = useRef<Adjustment | null>(null)
+  const finish = () => {
+    const completed = adjustment.current
+    adjustment.current = null
+    if (completed && completed.from !== completed.to) onAdjustmentComplete?.(completed)
+  }
   // Keep the original value scale even when enlarging the hit area.
   const travel = 170
   const handleSize = largeTargets ? 44 : 20
@@ -62,6 +74,12 @@ export function VerticalDualAlarmSlider({
     if (disabled) return
     const next = quantise(value)
     const bounded = handle === 'low' ? Math.min(next, safeHigh) : Math.max(next, safeLow)
+    const from = handle === 'low' ? safeLow : safeHigh
+    if (onAdjustmentComplete && bounded !== from) {
+      if (adjustment.current?.handle !== handle) finish()
+      adjustment.current ??= { handle, from, to: bounded }
+      adjustment.current.to = bounded
+    }
     if (handle === 'low') {
       if (!largeTargets || bounded !== safeLow) onLowChange(bounded)
     } else if (!largeTargets || bounded !== safeHigh) onHighChange(bounded)
@@ -78,6 +96,7 @@ export function VerticalDualAlarmSlider({
   const start = (event: React.PointerEvent<HTMLDivElement>) => {
     if (disabled || dragging.current || event.button !== 0) return
     event.preventDefault()
+    finish()
     const track = event.currentTarget
     const y = event.clientY - track.getBoundingClientRect().top - handleSize / 2
     const value = fromPointer(event.clientY, track)
@@ -111,6 +130,7 @@ export function VerticalDualAlarmSlider({
   const stop = (event: React.PointerEvent<HTMLDivElement>) => {
     if (dragging.current?.pointerId !== event.pointerId) return
     dragging.current = null
+    finish()
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
   }
 
@@ -123,7 +143,12 @@ export function VerticalDualAlarmSlider({
         : 0
     if (!direction) return
     event.preventDefault()
+    if (!event.repeat) finish()
     setValue(handle, value + direction * step)
+  }
+
+  const endKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!dragging.current && event.key.startsWith('Arrow')) finish()
   }
 
   return (
@@ -159,6 +184,8 @@ export function VerticalDualAlarmSlider({
             aria-valuemax={max}
             aria-valuenow={safeHigh}
             onKeyDown={(event) => key('high', safeHigh, event)}
+            onKeyUp={endKey}
+            onBlur={() => { if (!dragging.current) finish() }}
           />
           <div
             className="vertical-dual-handle low"
@@ -172,6 +199,8 @@ export function VerticalDualAlarmSlider({
             aria-valuemax={safeHigh}
             aria-valuenow={safeLow}
             onKeyDown={(event) => key('low', safeLow, event)}
+            onKeyUp={endKey}
+            onBlur={() => { if (!dragging.current) finish() }}
           />
         </div>
       </div>
@@ -196,6 +225,7 @@ export function SharedAlarmLimitsDialog<T extends object>({
   title = 'Alarm limits',
   lockedMessage = 'Alarm limits are controlled by the instructor.',
   onChange,
+  onAdjustmentComplete,
   onClose,
 }: {
   open: boolean
@@ -207,6 +237,7 @@ export function SharedAlarmLimitsDialog<T extends object>({
   title?: string
   lockedMessage?: string
   onChange: (values: T) => void
+  onAdjustmentComplete?: (key: keyof T, from: number, to: number) => void
   onClose: () => void
 }) {
   const id = useId()
@@ -271,6 +302,8 @@ export function SharedAlarmLimitsDialog<T extends object>({
                   high={high}
                   disabled={disabled}
                   largeTargets={Boolean(active)}
+                  onAdjustmentComplete={onAdjustmentComplete && (({ handle, from, to }) =>
+                    onAdjustmentComplete(handle === 'low' ? definition.lowKey : definition.highKey, from, to))}
                   onLowChange={(value) => update(definition, Math.min(value, high), high)}
                   onHighChange={(value) => update(definition, low, Math.max(value, low))}
                 />

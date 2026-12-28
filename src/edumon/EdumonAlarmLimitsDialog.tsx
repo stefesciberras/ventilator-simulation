@@ -14,6 +14,7 @@ interface Props {
   disabled?: boolean
   contained?: boolean
   onChange: (limits: EdumonAlarmLimits) => void
+  onAdjustmentComplete?: (key: keyof EdumonAlarmLimits, from: number, to: number) => void
   onClose: () => void
 }
 
@@ -24,6 +25,7 @@ export function EdumonAlarmLimitsDialog({
   disabled = false,
   contained = false,
   onChange,
+  onAdjustmentComplete,
   onClose,
 }: Props) {
   const [openedFromSharedControl, setOpenedFromSharedControl] = useState(false)
@@ -61,6 +63,7 @@ export function EdumonAlarmLimitsDialog({
         disabled={disabled}
         contained={contained}
         onChange={onChange}
+        onAdjustmentComplete={onAdjustmentComplete}
         onClose={close}
       />
     </>

@@ -1,4 +1,7 @@
 import fs from 'node:fs'
+import { build } from 'esbuild'
+import { edumonAlarmLimits } from '../src/edumon/alarmLimits.mjs'
+import strict from 'node:assert/strict'
 
 const read = (path) => fs.readFileSync(path, 'utf8')
 const assert = (condition, message) => {
@@ -55,7 +58,7 @@ assert(service.includes("from('edusim_session_log_entries')"), 'client must pers
 assert(service.includes("event: 'INSERT'"), 'client must subscribe to inserted teaching-session log rows')
 assert(service.includes('window.sessionStorage'), 'standalone Session Log must remain browser-local')
 assert(service.includes('MAX_STANDALONE_LOG_ENTRIES = 2000'), 'standalone log must be bounded')
-assert(service.includes("actor_role: 'standalone'"), 'standalone entries must identify their actor role')
+
 assert(service.includes('appendStandalone'), 'standalone events must not require Supabase')
 assert(service.includes('clearStandaloneSessionLog'), 'standalone Session Log must support clear')
 assert(service.includes("change.path === 'anaestheticGases.fiSevoPercent'"), 'generic setting logger must defer Sevo to explicit action logging')
@@ -112,3 +115,79 @@ for (const [name, text] of [['guide', guide], ['prompt', prompt]]) {
 }
 
 if (!process.exitCode) console.log('Session log regression checks passed')
+
+// Exercise the real session logger, including the persisted cursor, not a
+// string match for the role assigned by the local log writer.
+const bundle = await build({
+  stdin: { resolveDir: process.cwd(), contents: `
+    export * from './src/teaching/session/sessionLog.ts'
+    export * from './src/edumon/alarmLimitLog.ts'` },
+  bundle: true, write: false, format: 'esm', platform: 'browser',
+  plugins: [{ name: 'no-cloud', setup(build) {
+    build.onResolve({ filter: /session\/supabase$/ }, () => ({ path: 'stub', namespace: 'stub' }))
+    build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+      contents: 'export const supabase = { from() { throw new Error("Unexpected cloud log") } }',
+    }))
+  } }],
+})
+const source = 'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
+const saved = new Map()
+globalThis.window = { sessionStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) } }
+const log = await import(source)
+const context = { productId: 'anaesth', sessionId: null, role: 'standalone' }
+log.configureSessionLogRuntime(context)
+const rows = () => log.fetchStandaloneSessionLogEntries('anaesth')
+const observed = []
+const unsubscribe = log.subscribeToStandaloneSessionLogEntries('anaesth', row => observed.push(row))
+const { defaults, definitions } = edumonAlarmLimits
+const before = { alarmLimits: defaults, simulationPaused: false }
+const after = { alarmLimits: { ...defaults, mapLow: 55 }, simulationPaused: true }
+strict.deepEqual(log.diffSessionState(log.settingsWithoutAlarmLimits(before), log.settingsWithoutAlarmLimits(after)),
+  [{ path: 'simulationPaused', from: false, to: true }])
+strict.equal(before.alarmLimits.mapLow, 60)
+for (const pair of definitions) {
+  for (const key of [pair.lowKey, pair.highKey]) {
+    const from = defaults[key]
+    const to = Number((from + (key === pair.lowKey ? -pair.step : pair.step)).toFixed(1))
+    log.recordStandaloneLimit({ key, from, to: from, simulationTime: 40 })
+    log.recordStandaloneLimit({ key, from, to, simulationTime: 42.5 })
+    const row = rows().at(-1)
+    strict.equal(row.actor_role, 'standalone')
+    strict.equal(row.category, 'alarm')
+    strict.equal(row.event_type, 'alarm.limit.changed')
+    strict.equal(row.simulation_time_seconds, 42.5)
+    strict.deepEqual(row.details, { parameter: pair.id, bound: key === pair.lowKey ? 'lower' : 'upper',
+      from, to, unit: pair.unit, simulationTimeSeconds: 42.5 })
+    strict.ok(row.label.includes(pair.label) && row.label.endsWith(pair.unit))
+  }
+}
+strict.equal(rows().length, 16)
+strict.deepEqual(observed, rows())
+unsubscribe()
+const link = { role: 'instructor', room: 'room-a' }
+const localRun = log.alarmLogRun(link)
+log.configureSessionLogRuntime({ ...context, localRun })
+strict.equal(rows().length, 0)
+const accepted = { id: 'one', sequence: 1, actor: 'candidate', key: 'temperatureHigh', from: 38, to: 38.1, simulationTime: 91 }
+log.simulationAlarmLog(link).accept([accepted, accepted], 'session-one')
+strict.equal(rows().length, 1)
+strict.equal(rows()[0].actor_role, 'candidate')
+strict.equal(rows()[0].label, 'Temperature upper limit 38.0 → 38.1 °C')
+const fresh = await import(source + '#reload')
+fresh.configureSessionLogRuntime({ ...context, localRun })
+const recovery = fresh.simulationAlarmLog(link)
+strict.equal(recovery.cursor().after, 1)
+recovery.accept([accepted])
+strict.deepEqual(fresh.fetchStandaloneSessionLogEntries('anaesth'), rows())
+fresh.clearStandaloneSessionLog('anaesth')
+recovery.accept([accepted])
+strict.equal(fresh.fetchStandaloneSessionLogEntries('anaesth').length, 0)
+let resets = 0
+const detach = fresh.subscribeToStandaloneSessionLogEntries('anaesth', () => {}, () => { resets++ })
+recovery.accept([accepted], 'session-two')
+strict.equal(resets, 1)
+detach()
+strict.equal(fresh.fetchStandaloneSessionLogEntries('anaesth').length, 1)
+fresh.configureSessionLogRuntime(context)
+strict.equal(fresh.fetchStandaloneSessionLogEntries('anaesth').length, 16)
+console.log('Alarm limit logging: all eight pairs, both bounds, actor, units, simulation time, room isolation, refresh and clear passed.')
