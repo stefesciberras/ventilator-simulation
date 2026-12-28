@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.29 — Anaesth temperature limits
+
+The existing exchange carries eight pairs (sixteen fields). Use matching clients and worker in a new room. Local profiles from earlier releases retain valid limits and gain the temperature defaults. The catalogue supplies a 0.1 °C step. Validation checks integer ticks and rejects off-grid values without rounding them into an accepted snapshot. The local temperature switch gates the Temp tab and both warnings, not the stored pair. The tab never takes focus automatically. The rule reads the effective patient's temperature, ignoring absent values and the display's 37 °C fallback. No new alarm timing or shared state is introduced.
+
 ## 1.3.1.28 — Anaesth respiratory limits
 
 The existing exchange carries seven pairs (fourteen fields). Start a new room with matching clients and worker. Older local profiles retain valid pairs and gain missing defaults. The local capnography switch gates both Resp settings and both monitor alarms, without removing limits from storage or the room. The controller reads the latest modelled rate and EtCO₂, not the ventilator setting or a separate waveform sample. A measured zero rate is valid; absent ventilation suppresses EtCO₂. The existing alarm clock, escalation, silence and pairwise instructor precedence are unchanged.

@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.29 — Anaesth temperature alarms (28 December 2026)
+
+- Add low and high temperature warnings at 35.5 and 38 °C. Use the effective model value only, not the display fallback. The Temp tab appears when monitoring is enabled and never selects itself.
+- Accept 0.1 °C steps from 30 to 42 °C. Preserve existing integer limits and restore saved preferences with defaults for missing pairs.
+- Start a new room with matching clients and worker for the sixteen-field snapshot. Only the limits are shared; visibility, alarm state and silence remain local.
+
 ## 1.3.1.28 — Anaesth respiratory alarms (28 December 2026)
 
 - Add EtCO₂ (30–50 mmHg) and RR (8–30/min) to Resp when capnography is enabled. Use the live respiratory output, not the set rate or startup placeholders. A measured zero rate can trigger low RR, but no end-tidal estimate is used without ventilation.

@@ -35,6 +35,15 @@ function respiratoryAlarms(limits: EdumonAlarmLimits): SharedAlarmEvaluation[] {
   ]
 }
 
+function temperatureAlarms(temperature: number | undefined, limits: EdumonAlarmLimits): SharedAlarmEvaluation[] {
+  const eligible = () => isEdumonAlarmParameterDisplayed('temperature')
+  // Use the effective model value, never the display's 37 °C fallback.
+  return [
+    { key: 'temperatureLow', label: 'LOW TEMPERATURE', eligible, active: outside(temperature, limits.temperatureLow, 'low'), priority: 'warning' },
+    { key: 'temperatureHigh', label: 'HIGH TEMPERATURE', eligible, active: outside(temperature, limits.temperatureHigh, 'high'), priority: 'warning' },
+  ]
+}
+
 /** EDUMON owns threshold meaning; shared core owns what happens after activation. */
 export function evaluateEdumonAlarms(
   patient: MonitorPatientState,
@@ -79,7 +88,10 @@ export function evaluateEdumonAlarms(
     { key: 'nibpMapHigh', label: 'HIGH NIBP', active: cuff('mean', 'mapHigh', 'high'), priority: 'warning' },
     { key: 'spo2Low', label: 'LOW SpO₂', active: physiologicalSpo2 < limits.spo2Low, priority: 'critical' },
     { key: 'spo2High', label: 'HIGH SpO₂', active: physiologicalSpo2 > limits.spo2High, priority: 'warning' },
-    ...(extendedMeasurements ? respiratoryAlarms(limits) : []),
+    ...(extendedMeasurements ? [
+      ...respiratoryAlarms(limits),
+      ...temperatureAlarms(effectivePatient.temperatureC, limits),
+    ] : []),
     { key: 'vf', label: 'VENTRICULAR FIBRILLATION', active: effectivePatient.rhythm === 'ventricular-fibrillation', priority: 'critical', immediateCritical: true },
     { key: 'asystole', label: 'ASYSTOLE', active: effectivePatient.rhythm === 'asystole', priority: 'critical', immediateCritical: true },
   ]

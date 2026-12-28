@@ -25,6 +25,10 @@ export const EDUMON_ALARM_METRIC_HIGHLIGHTS: readonly SharedAlarmMetricHighlight
     redLabels: ['LOW EtCO₂'],
   },
   {
+    selector: '.edumon-temperature-container',
+    yellowLabels: ['LOW TEMPERATURE', 'HIGH TEMPERATURE'],
+  },
+  {
     selector: '.edumon-value-spo2',
     yellowLabels: ['HIGH SpO₂'],
     redLabels: ['LOW SpO₂'],

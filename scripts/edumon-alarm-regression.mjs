@@ -4,7 +4,14 @@ import { exchangeAlarmLimits } from '../worker/sessionV3AlarmLimits.mjs'
 import { edumonAlarmLimits, legacyAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 
 const { defaults, definitions } = edumonAlarmLimits
-const prior = { ...defaults, systolicLow: 87, diastolicHigh: 104, spo2Low: 93 }
+const prior = { ...defaults, systolicLow: 87, diastolicHigh: 104, spo2Low: 93, etco2Low: 32, respiratoryRateHigh: 27 }
+delete prior.temperatureLow
+delete prior.temperatureHigh
+assert.equal(edumonAlarmLimits.valid(prior), false)
+assert.deepEqual(edumonAlarmLimits.restore(prior), { ...defaults, ...prior })
+assert.deepEqual(edumonAlarmLimits.restore({ ...prior, temperatureLow: 35.55, temperatureHigh: 39.1 }), { ...defaults, ...prior })
+const saved = { ...defaults, temperatureLow: 35.6, temperatureHigh: 38.1 }
+assert.deepEqual(edumonAlarmLimits.restore(JSON.parse(JSON.stringify(saved))), saved)
 for (const key of ['etco2Low', 'etco2High', 'respiratoryRateLow', 'respiratoryRateHigh']) delete prior[key]
 assert.equal(edumonAlarmLimits.valid(prior), false)
 assert.deepEqual(edumonAlarmLimits.restore(prior), { ...defaults, ...prior })
@@ -49,6 +56,11 @@ assert.deepEqual(alarmLimitTabs(definitions, 'anaesth', respiratory)[2].definiti
   ['spo2', 'etco2', 'respiratory-rate'])
 assert.deepEqual(alarmLimitTabs(definitions, 'icu', ['etco2']), [])
 assert.deepEqual(alarmLimitTabs(definitions, 'mv', respiratory), [])
+const withTemperature = [...respiratory, 'temperature']
+assert.deepEqual(alarmLimitTabs(definitions, 'anaesth', withTemperature).map(g => g.tab), ['Main', 'CVS', 'Resp', 'Temp'])
+assert.deepEqual(alarmLimitTabs(definitions, 'anaesth', ['temperature'])[0].definitions.map(d => d.id), ['temperature'])
+assert.deepEqual(alarmLimitTabs(definitions, 'icu', ['temperature']), [])
+assert.deepEqual(alarmLimitTabs(definitions, 'mv', withTemperature), [])
 
 let visibility = 'true'
 globalThis.document = { documentElement: { getAttribute: () => visibility } }
@@ -227,3 +239,26 @@ assert.deepEqual(alarms(120, 70, 87, { ...defaults, etco2High: 120, respiratoryR
 showCapnography(false)
 assert.deepEqual(breathing(), [])
 console.log('Anaesth respiratory limits: live model crossings, availability, local visibility and recovery passed.')
+
+const showTemperature = value => setInstructorMonitorDisplay('monitor-temp', value)
+const temperature = (temperatureC, limits = defaults) => alarms(120, 70, 87, limits, { ...patient, temperatureC })
+  .filter(([key]) => key.startsWith('temperature'))
+assert.deepEqual(temperature(34), [], 'Disabled temperature monitoring')
+showTemperature(true)
+for (const value of [undefined, null, NaN, Infinity, -1, 0, '34', 35.5, 37, 38]) {
+  assert.deepEqual(temperature(value), [])
+}
+for (const value of [36, 35.6, 35.5, 35.4, 35.5, 38, 38.1, 38, 35.4]) {
+  assert.deepEqual(temperature(value), value < 35.5 ? [['temperatureLow', 'warning']]
+    : value > 38 ? [['temperatureHigh', 'warning']] : [])
+}
+assert.deepEqual(temperature(35.5, saved), [['temperatureLow', 'warning']])
+assert.deepEqual(temperature(38.1, saved), [])
+assert.deepEqual(temperature(undefined, { ...defaults, temperatureHigh: 36.5 }), [], 'No display fallback')
+assert.deepEqual(temperature(37, { ...defaults, temperatureHigh: 36.5 }), [['temperatureHigh', 'warning']])
+showTemperature(false)
+assert.deepEqual(temperature(39), [])
+showTemperature(true)
+assert.deepEqual(temperature(39), [['temperatureHigh', 'warning']])
+showTemperature(false)
+console.log('Anaesth temperature limits: decimal profile recovery, visibility, model readings and crossings passed.')

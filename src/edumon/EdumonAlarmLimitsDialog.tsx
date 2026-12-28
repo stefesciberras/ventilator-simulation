@@ -30,9 +30,11 @@ export function EdumonAlarmLimitsDialog({
   const dialogOpen = open || openedFromSharedControl
   const artEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.invasiveBloodPressure)
   const capnographyEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.capnography)
+  const temperatureEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.temperature)
   const displayed = placement?.measurements.filter(id => {
     if (id === 'arterial-pressure') return artEnabled && document.documentElement.getAttribute('data-edumon-invasive-bp-visible') !== 'false'
     if (id === 'etco2') return capnographyEnabled
+    if (id === 'temperature') return temperatureEnabled
     return true
   })
 
