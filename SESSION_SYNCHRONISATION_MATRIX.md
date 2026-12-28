@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 6 · 28 December 2026 · v1.3.1.22** — Only the HR, MAP and SpO₂ alarm limits are shared. The instructor publishes accepted pairs; both monitors restore them on refresh. Silence, acknowledgement, sounds and alarm evaluation remain local.
+
 **Step 5c · 27 December 2026 · v1.3.1.21** — The candidate sends TOF activation and the completed measurement to the instructor only. The instructor sees a two-second amber border. Both roles restore their last displayed reading after refresh without repeating the measurement.
 
 **Step 5b · 27 December 2026 · v1.3.1.20** — NIBP intervals use simulation time. STAT and a hold anywhere on the tile preserve the next automatic deadline. The cuff still runs for eight real seconds.
@@ -190,11 +192,11 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | NIBP STAT / hold tile | Cuff / Link | Room.nibp | Yes | Yes | Both request; I→C result | Both | Measurement | One extra cuff cycle, preserve auto schedule; defer a due cycle until the cuff is free. No repeat on refresh |
 | NIBP 2 / 3 / 5 min, Off | Cuff / Link | Room.nibp | Yes | Yes | Both request; room schedules | Both | Persistent + timer | One simulation-time schedule and countdown, using instructor speed and pause. Restore current cuff, next due time and last value. Off cancels next cycle, not current reading |
 | Alarm limits button, dialog, Done / close | App / Limits / SharedAlarmLimitsControl | alarmLimitsOpen and dialog state | Yes | Yes\* | Local | Local | Preference | Preserve existing launch points and local focus |
-| HR low and high 20–250 | Limits / VerticalDualAlarmSlider | App.alarmLimits.heartRateLow / High | Yes | Yes\* | Local | Both | Persistent | Restore current pair, preserve existing slider constraints |
-| MAP low and high 20–180 | Limits / VerticalDualAlarmSlider | App.alarmLimits.mapLow / High | Yes | Yes\* | Local | Both | Persistent | Restore pair. NIBP evaluates on a completed measurement, not a later limit edit |
-| SpO₂ low and high 50–100 | Limits / VerticalDualAlarmSlider | App.alarmLimits.spo2Low / High | Yes | Yes\* | Local | Both | Persistent | Restore current pair; do not overwrite measured SpO₂ |
-| Silence 2 min / hold 800 ms for 10 min | Hardware / Alarm | localSilenceUntil, alarm lifecycle | Yes | Yes\* | Local | Both | Timed command | Share expiry and remaining time, never restart countdown. Keep existing wall-clock semantics; do not import V2 cap |
-| Acknowledge / clear silence | Alarm / Hardware | acknowledgeCurrent, silenceFor, reset | Indirect | Indirect | Local | Both | Command | No separate V3 acknowledgement button. Associate with applicable alarm instances; clear only once |
+| HR low and high 20–250 | Limits / VerticalDualAlarmSlider | App.alarmLimits.heartRateLow / High | Yes | Yes\* | Both | Both | Persistent | Restore current pair, preserve existing slider constraints |
+| MAP low and high 20–180 | Limits / VerticalDualAlarmSlider | App.alarmLimits.mapLow / High | Yes | Yes\* | Both | Both | Persistent | Restore pair. NIBP evaluates on a completed measurement, not a later limit edit |
+| SpO₂ low and high 50–100 | Limits / VerticalDualAlarmSlider | App.alarmLimits.spo2Low / High | Yes | Yes\* | Both | Both | Persistent | Restore current pair; do not overwrite measured SpO₂ |
+| Silence 2 min / hold 800 ms for 10 min | Hardware / Alarm | localSilenceUntil, alarm lifecycle | Yes | Yes\* | Local | Local | Timed command | Keep silence and expiry local to each monitor |
+| Acknowledge / clear silence | Alarm / Hardware | acknowledgeCurrent, silenceFor, reset | Indirect | Indirect | Local | Local | Command | No separate V3 acknowledgement button; do not transmit acknowledgement or silence |
 | Alarm eligibility and evaluation | alarmDefinitions / alarmSources | Local effective patient, measured MAP, respiratory SpO₂, NIBP and visibility | Read | Read | Local | Local derived | Runtime | No general V3 enable switch. Preserve measured/modelled sources, hidden-parameter rules, VF/asystole and completed-cuff semantics |
 | Freeze / unfreeze | Hardware / useSimulationDisplayControls | App.frozen, frozenSamples | Yes | Yes\* | Local | I→C; candidate local preference | Display state | Share intent, capture locally. Freeze currently stops elapsed RAF; check clock and effects before synchronising. Never transmit trace history |
 | Laser on / off, pointer move, exit | Hardware / TeachingLaserPointerSurface | laserActive, pointer and Teaching session context | Yes | Yes\* | Local / legacy | I→C; local use preserved | Ephemeral | Use existing coordinates, throttle and expire. No stale point on rejoin. No V3 pointer channel today |

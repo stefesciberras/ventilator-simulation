@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.22 — Anaesth V3 alarm limits (28 December 2026)
+
+- Share only HR, MAP and SpO₂ low/high limits in linked Simulation. Either monitor can edit them. The instructor publishes the accepted pairs; its edit takes priority on a conflicting pair.
+- Restore the room's limits on refresh. Keep alarm evaluation, silence, sound and the dialog local. Limit changes do not change the patient or ventilator revision.
+
 ## 1.3.1.21 — Anaesth V3 TOF observations (27 December 2026)
 
 - Relay candidate TOF presses and completed count/ratio to the instructor only. Show an amber instructor border for two seconds on receipt of a fresh press. Instructor measurements stay private.

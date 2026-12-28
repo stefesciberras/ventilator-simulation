@@ -210,6 +210,36 @@ try {
   assert.equal((await request('publish', post, 200)).sequence, 1)
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
+  // Exercise the real gateway and room. Only publish can commit a limit change.
+  const values = { heartRateLow: 45, heartRateHigh: 130, mapLow: 55, mapHigh: 105, spo2Low: 92, spo2High: 100 }
+  const limits = { revision: 0, values }
+  const hostLimits = await request('publish', { ...post, alarmLimits: limits }, 200)
+  assert.deepEqual(hostLimits.alarmLimits, { revision: 1, values })
+  assert.equal(hostLimits.sequence, 1)
+  const proposal = { revision: 1, values: { ...values, mapLow: 65 } }
+  const follower = { ...member, sequence: 1, alarmLimits: proposal }
+  await request('follow', { ...follower, claim: key() }, 410)
+  await request('publish', { ...post, writer: key(), alarmLimits: proposal }, 410)
+  await request('heartbeat', follower, 400)
+  for (const invalid of [{ ...limits, revision: -1 }, { ...limits, silenceUntil: 1000 },
+    { revision: 1, values: { mapLow: 65 } }, ...[
+      { heartRateLow: 19 }, { heartRateHigh: 251 }, { mapLow: 19 }, { mapHigh: 181 },
+      { spo2Low: 49 }, { spo2High: 101 }, { heartRateLow: 131 }, { mapLow: 60.5 },
+      { spo2Low: '90' }, { silenced: true }, { sound: false },
+    ].map(patch => ({ revision: 1, values: { ...values, ...patch } }))]) {
+    await request('follow', { ...follower, alarmLimits: invalid }, 400)
+    await request('publish', { ...post, alarmLimits: invalid }, 400)
+  }
+  const proposed = await request('follow', follower, 200)
+  assert.equal(proposed.alarmLimits.pending, true)
+  assert.deepEqual(proposed.alarmLimits.values, values)
+  const commit = { ...post, alarmLimits: { revision: 1, values: { ...values, heartRateHigh: 145 } } }
+  const published = await request('publish', commit, 200)
+  const expected = { revision: 2, values: { ...values, mapLow: 65, heartRateHigh: 145 } }
+  assert.deepEqual(published.alarmLimits, expected)
+  assert.equal(published.sequence, 1)
+  assert.deepEqual((await request('publish', commit, 200)).alarmLimits, expected)
+  assert.equal((await request('follow', follower, 200)).alarmLimits.pending, false)
   const sub = await request('follow', { ...member, sequence: 1, tof: true }, 200)
   const activation = { scope: sub.tof.scope, revision: 1 }
   assert.equal(sub.tof.revision, 0)
@@ -268,6 +298,7 @@ try {
   assert.equal((await request('follow', { ...propose, base: 2 }, 200)).pending, true)
   const recovered = await host('attach', { session })
   assert.equal(recovered.sequence, 3)
+  assert.deepEqual(recovered.alarmLimits, expected)
   assert.deepEqual(recovered.snapshot, paused)
   assert.equal((await follow(0)).online, false)
   await request('publish', { ...post, sequence: 3 }, 410)
@@ -605,9 +636,10 @@ globalThis.fetch = async (url, opts) => {
   }
   return response
 }
-function monitor(link, settings, adapter, sampleNibp) {
+function monitor(link, settings, adapter, sampleNibp, alarmLimits) {
   const screen = {
-    settings, sampleNibp, applications: 0,
+    settings, sampleNibp, alarmLimits, applications: 0,
+    applyAlarmLimits(next) { screen.alarmLimits = next },
     apply(next) { screen.settings = next; screen.applications++ },
     pause() { screen.settings = { ...screen.settings, paused: true } },
   }
@@ -820,6 +852,72 @@ assert.equal(timers.size, 0)
 console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')
 
 await call('end', { session: activeRoom.session })
+// Run the actual client loops with different tab preferences and a live room.
+{
+  const started = await (await call('start', {})).json()
+  const claim = key()
+  await call('join', { claim, ticket: started.ticket })
+  const host = { role: 'instructor', room: started.room, session: started.session }
+  const guest = { role: 'candidate', room: started.room, claim }
+  const defaults = { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100 }
+  const initial = { ...defaults, heartRateLow: 42, spo2Low: 95 }
+  const connect = (link, limits) => monitor(link, snapshot, undefined, undefined, limits)
+  const edit = (device, changes) => {
+    device.alarmLimits = { ...device.alarmLimits, ...changes }
+    device.changeAlarmLimits(device.alarmLimits)
+  }
+  let primary = connect(host, initial)
+  let follower = connect(guest, defaults)
+  await cycle()
+  assert.deepEqual(follower.alarmLimits, initial)
+  edit(primary, { heartRateHigh: 140 })
+  lose = 'publish'
+  await cycle()
+  await cycle()
+  assert.equal(follower.alarmLimits.heartRateHigh, 140)
+  assert.equal(stored.alarmLimits.revision, 2)
+  edit(follower, { mapLow: 66, mapHigh: 125 })
+  lose = 'follow'
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.equal(primary.alarmLimits.mapLow, 66)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  assert.equal(stored.alarmLimits.revision, 3)
+  const applications = [primary.applications, follower.applications]
+  // Two simultaneous edits to the same pair must preserve the instructor's.
+  edit(follower, { spo2Low: 88 })
+  await cycle()
+  edit(primary, { spo2Low: 93 })
+  await cycle()
+  assert.equal(follower.alarmLimits.spo2Low, 93)
+  assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
+  assert.deepEqual([primary.applications, follower.applications], applications)
+  assert.equal(stored.sequence, 1)
+  follower.requestSetting({ setting: 'peep', value: 7 })
+  await cycle()
+  edit(primary, { heartRateLow: 55 })
+  await cycle()
+  assert.deepEqual(stored.candidate.change, { setting: 'peep', value: 7 })
+  await cycle()
+  assert.equal(follower.settings.patient.respiratory.peepCmH2O, 7)
+  const expected = primary.alarmLimits
+  primary.disconnect()
+  follower.disconnect()
+  primary = connect(host, defaults)
+  follower = connect(guest, defaults)
+  await cycle()
+  await cycle()
+  await cycle()
+  assert.deepEqual(primary.alarmLimits, expected)
+  assert.deepEqual(follower.alarmLimits, expected)
+  assert.equal(stored.alarmLimits.revision, 5)
+  primary.disconnect()
+  follower.disconnect()
+  assert.equal(timers.size, 0)
+  await call('end', { session: started.session })
+}
+console.log('V3 alarm limits: validation, bidirectional edits, priority, retry, independent settings and recovery passed.')
 // TOF is a one-way observation, not an instruction to run the engine again.
 {
   const started = await (await call('start', {})).json()

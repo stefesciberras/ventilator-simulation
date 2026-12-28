@@ -1,6 +1,7 @@
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
 import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
+import { validAlarmLimits } from '../session-management/alarmLimits.mjs'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -450,7 +451,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       effectivePatientRef.current = next.patient
     }
   }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, setElapsed,
-    index => deriveNibpReading(effectivePatientState, index))
+    index => deriveNibpReading(effectivePatientState, index),
+    validAlarmLimits(alarmLimits) ? alarmLimits : DEFAULT_EDUMON_ALARM_LIMITS, setAlarmLimits)
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
   const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
@@ -934,7 +936,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               if (v2PreviewEnabled) {
                 if (v2AlarmState?.role === 'instructor' && v2AlarmState.limits)
                   v2AlarmRequestRef.current?.('alarm.limits.set', { ...v2AlarmState.limits, ...next })
-              } else setAlarmLimits(next)
+              } else {
+                setAlarmLimits(next)
+                connection?.changeAlarmLimits(next)
+              }
             }} onClose={() => setAlarmLimitsOpen(false)} />
           </div>}
           footer={<div className="edumon-control-strip edumon-control-strip-with-ventilator" aria-label="Monitor controls">
