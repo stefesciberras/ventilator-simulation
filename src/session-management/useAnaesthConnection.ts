@@ -12,6 +12,7 @@ import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
 import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
 import type { EdumonAlarmLimits } from '../edumon/alarmDefinitions'
+import { simulationAlarmLog, type LimitAdjustment } from '../edumon/alarmLimitLog'
 import { createAlarmLimitsChannel, type AlarmLimitsReply } from './alarmLimitsChannel'
 import { createTofChannel, type LinkedTof, type TofReply } from './tof'
 import { createNibpChannel, type LinkedNibp, type NibpCommand, type NibpSample, type NibpState } from './nibp'
@@ -46,6 +47,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const active = useRef<ReturnType<typeof connectAnaesth> | null>(null)
   const submit = useRef<((change: SimulationSetting) => void) | null>(null)
   const requestSetting = useCallback((change: SimulationSetting) => submit.current?.(change), [])
+  const completeAlarmLimit = useCallback((adjustment: LimitAdjustment) => active.current?.completeAlarmLimit(adjustment), [])
   const changeAlarmLimits = useCallback((values: EdumonAlarmLimits) => active.current?.changeAlarmLimits(values), [])
   const startTof = useCallback(() => active.current?.startTof(), [])
   const requestNibp = useCallback((command: NibpCommand) => active.current?.requestNibp(command), [])
@@ -123,7 +125,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp, localMonitor: cuffMonitor },
     role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
-  return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, simulation }
+  return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, completeAlarmLimit, simulation }
 }
 
 // Each connection owns a single request loop and one unacknowledged update.
@@ -155,7 +157,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let running = false
   const instructor = link.role === 'instructor'
   const initialLimits = current().alarmLimits
-  const limits = initialLimits && createAlarmLimitsChannel(instructor, initialLimits, values => current().applyAlarmLimits?.(values))
+  const limits = initialLimits && createAlarmLimitsChannel(instructor, initialLimits,
+    values => current().applyAlarmLimits?.(values), simulationAlarmLog(link))
   const tof = createTofChannel(link.role)
   const nibp = createNibpChannel(instructor ? index => current().sampleNibp?.(index) : undefined)
   let lastStatus: Status = { message: 'Connecting…', ready: false }
@@ -332,6 +335,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         onStatus({ ...lastStatus, tof: tof.state })
         wakeTof()
       }
+    },
+    completeAlarmLimit(adjustment: LimitAdjustment) {
+      if (!signal.aborted) limits?.complete(adjustment)
     },
     changeAlarmLimits(values: EdumonAlarmLimits) {
       if (!signal.aborted) limits?.change(values)

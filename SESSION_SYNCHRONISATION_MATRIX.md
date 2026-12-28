@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Anaesth alarm limit logging · 28 December 2026 · v1.3.1.30** — Both roles edit limits as before. The instructor publish records accepted adjustments once for both Session Log views. Each monitor keeps its own log cursor and clear action. Only accepted limit history is shared, never alarm activation, silencing or other local alarm states.
+
 **Anaesth temperature alarms · 28 December 2026 · v1.3.1.29** — Both roles edit the temperature limits. The instructor commits the complete pair. Each monitor controls its own Temp visibility, selected tab, warning and silence.
 
 **Anaesth respiratory alarms · 28 December 2026 · v1.3.1.28** — EtCO₂ and RR join the five existing pairs. Both monitors edit the limits. Capnography visibility, evaluation, silencing and tab selection remain local.

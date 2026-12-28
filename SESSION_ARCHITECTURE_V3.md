@@ -1,5 +1,13 @@
 # loppjuSIM session management V3
 
+## 1.3.1.30 — Anaesth alarm limit logging
+
+The existing slider still updates limits live. Only a completed gesture or arrow-key adjustment produces an `alarm.limit.changed` event. The Session Log uses the catalogue to resolve the parameter, bound, unit and precision. The originating monitor supplies its elapsed simulation time at completion. The generic Anaesth settings differ excludes limit fields in standalone and V3 so hydration and remote updates cannot generate a second row.
+
+In V3 Simulation, use matching clients and worker in a new room. The optional `completed` metadata and `after` cursor travel in the existing alarm-limit exchange. Only an authenticated instructor publish may commit an entry. The room identifies the writer from the accepted pair, not a client-supplied role. It can recognise a drag whose last value was already accepted before release. An instructor conflict rejects the whole candidate pair. Neither completing an adjustment nor reading the log increments the limit revision.
+
+The room retains the latest 2,000 accepted adjustments until it ends or expires. Each monitor imports them into its existing Session Log, scoped locally to the room and role, using a tab-stored cursor and a non-credential log ID that changes when the instructor starts a new session. Clearing the local view retains the cursor. No teaching database write, shared alarm lifecycle, sound, silence or acknowledgement is introduced.
+
 ## 1.3.1.29 — Anaesth temperature limits
 
 The existing exchange carries eight pairs (sixteen fields). Use matching clients and worker in a new room. Local profiles from earlier releases retain valid limits and gain the temperature defaults. The catalogue supplies a 0.1 °C step. Validation checks integer ticks and rejects off-grid values without rounding them into an accepted snapshot. The local temperature switch gates the Temp tab and both warnings, not the stored pair. The tab never takes focus automatically. The rule reads the effective patient's temperature, ignoring absent values and the display's 37 °C fallback. No new alarm timing or shared state is introduced.

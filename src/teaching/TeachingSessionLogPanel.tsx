@@ -8,6 +8,7 @@ import {
   fetchStandaloneSessionLogEntries,
   filterSessionStateChanges,
   getStandaloneSessionLogRunId,
+  getSessionLogRuntimeContext,
   recordSessionLogEvent,
   subscribeToSessionLogEntries,
   subscribeToStandaloneSessionLogEntries,
@@ -58,6 +59,12 @@ function subjectFor(entry: SessionLogEntry, simulationMode: boolean): string {
 function humanSettingMessage(entry: SessionLogEntry, change: SessionLogStateChange): string { const message = `${settingName(change)} ${shortValue(change.from)} → ${shortValue(change.to)}`; return logicalActorRole(entry) === 'standalone' ? message : `${message}, changed by ${actorFor(entry)}` }
 function humanEventMessage(entry: SessionLogEntry): string {
   if (entry.event_type === 'candidate.joined' || entry.event_type === 'session.started' || entry.event_type === 'session.ended') return entry.label
+  if (entry.event_type === 'alarm.limit.changed' && entry.simulation_time_seconds != null) {
+    const seconds = Math.floor(entry.simulation_time_seconds)
+    const time = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(value => String(value).padStart(2, '0')).join(':')
+    return `Sim ${time} · ${actorFor(entry)} · ${entry.label}`
+  }
   if (logicalActorRole(entry) === 'standalone') return entry.label
   return `${entry.label} by ${actorFor(entry)}`
 }
@@ -172,11 +179,16 @@ export function TeachingSessionLogPanel({ productId, sessionId, role }: Teaching
   const standalone = !sessionId
   const standaloneRunId = standalone ? getStandaloneSessionLogRunId(productId) : null
   const canClear = role === 'instructor' || role === 'standalone'
-  const simulationMode = typeof document !== 'undefined' && document.documentElement.dataset.loppjusimRuntimeMode === 'simulation'
+  const localSimulation = standalone && Boolean(getSessionLogRuntimeContext().localRun)
+  const simulationMode = localSimulation || typeof document !== 'undefined' && document.documentElement.dataset.loppjusimRuntimeMode === 'simulation'
 
   useEffect(() => {
     setEntries([]); setError(null)
-    if (!sessionId) { setEntries(fetchStandaloneSessionLogEntries(productId)); return subscribeToStandaloneSessionLogEntries(productId, (entry) => setEntries((current) => mergeEntries(current, [entry]))) }
+    if (!sessionId) {
+      setEntries(fetchStandaloneSessionLogEntries(productId))
+      return subscribeToStandaloneSessionLogEntries(productId,
+        entry => setEntries(current => mergeEntries(current, [entry])), () => setEntries([]))
+    }
     let active = true
     setLoading(true)
     const channel = subscribeToSessionLogEntries(sessionId, (entry) => { if (active) setEntries((current) => mergeEntries(current, [entry])) })
@@ -234,9 +246,9 @@ export function TeachingSessionLogPanel({ productId, sessionId, role }: Teaching
     <section className="teaching-prompt-instructor teaching-session-log" aria-label="Session log">
       <div className="teaching-prompt-section-heading teaching-session-log-heading" onClick={() => setCollapsed((value) => !value)}><div><h3>Session Log</h3></div><div className="teaching-prompt-heading-actions"><button type="button" className={`teaching-workspace-collapse ${collapsed ? 'collapsed' : 'expanded'}`} onClick={(event) => { event.stopPropagation(); setCollapsed((value) => !value) }} aria-expanded={!collapsed} aria-label={collapsed ? 'Expand Session Log' : 'Collapse Session Log'}><span className="teaching-collapse-caret" aria-hidden="true" /></button></div></div>
       {!collapsed && <div className="teaching-session-log-body">
-        {loading && entries.length === 0 ? <div className="teaching-session-log-empty">Loading session log…</div> : rows.length === 0 ? <div className="teaching-session-log-empty">{standalone ? 'Standalone logging is active. Actions will appear here as they occur.' : 'No session log entries yet.'}</div> : <LogRows rows={rows} />}
+        {loading && entries.length === 0 ? <div className="teaching-session-log-empty">Loading session log…</div> : rows.length === 0 ? <div className="teaching-session-log-empty">{standalone && !localSimulation ? 'Standalone logging is active. Actions will appear here as they occur.' : 'No session log entries yet.'}</div> : <LogRows rows={rows} />}
         {error && <div className="teaching-session-log-error">{error}</div>}
-        <div className="teaching-session-log-actions">{panelActions}<small>{rows.length} {rows.length === 1 ? 'entry' : 'entries'} · {sessionId ? `Session ${sessionId.slice(0, 8)}…` : `Standalone ${standaloneRunId?.slice(0, 8)}… · local only`}</small></div>
+        <div className="teaching-session-log-actions">{panelActions}<small>{rows.length} {rows.length === 1 ? 'entry' : 'entries'} · {sessionId ? `Session ${sessionId.slice(0, 8)}…` : `${localSimulation ? 'Simulation' : 'Standalone'} ${standaloneRunId?.slice(0, 8)}… · local only`}</small></div>
       </div>}
     </section>
     {viewerOpen && createPortal(<div className="teaching-session-log-viewer-overlay" role="presentation">

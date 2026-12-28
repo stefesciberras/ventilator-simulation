@@ -12,7 +12,7 @@ import {
   type ProductTeachingMemberTelemetry,
   type ProductTeachingSessionRow,
 } from './productSession'
-import { configureSessionLogRuntime, consumeSessionLogModelState, diffSessionState, filterSessionStateChanges, recordSessionLogEvent, settingChangesLabel } from './sessionLog'
+import { configureSessionLogRuntime, consumeSessionLogModelState, diffSessionState, filterSessionStateChanges, recordSessionLogEvent, settingsWithoutAlarmLimits, settingChangesLabel } from './sessionLog'
 
 export type ProductSessionRuntimeMode = 'simulation' | 'teaching'
 export const PRODUCT_SESSION_RUNTIME_MODE_KEY = 'loppjusim.product-session-runtime-mode'
@@ -125,6 +125,8 @@ interface UseProductTeachingSessionArgs<TState> {
   mergeCandidateState?: (localState: TState, instructorState: TState) => TState
   instructorBroadcastDebounceMs?: number
   discoverRecovery?: boolean
+  localSimulationRun?: string
+  logCompletedAlarmAdjustments?: boolean
 }
 
 export function useProductTeachingSession<TState>({
@@ -134,6 +136,8 @@ export function useProductTeachingSession<TState>({
   mergeCandidateState,
   instructorBroadcastDebounceMs = 120,
   discoverRecovery = true,
+  localSimulationRun,
+  logCompletedAlarmAdjustments = false,
 }: UseProductTeachingSessionArgs<TState>) {
   const repository = useMemo(() => createProductTeachingSessionRepository<TState>(productId), [productId])
   const stateRef = useRef(state)
@@ -309,9 +313,9 @@ export function useProductTeachingSession<TState>({
   }, [core.role, runtimeMode])
 
   useEffect(() => {
-    configureSessionLogRuntime({ productId, sessionId: core.session?.id ?? null, role: core.role })
+    configureSessionLogRuntime({ productId, sessionId: core.session?.id ?? null, role: core.role, localRun: localSimulationRun })
     if (core.role === 'standalone') standaloneStateRef.current = stateRef.current
-  }, [productId, core.role, core.session?.id])
+  }, [productId, core.role, core.session?.id, localSimulationRun])
 
   useEffect(() => {
     if (!isEdumonProduct(productId) || core.role !== 'instructor' || runtimeMode !== 'simulation') return
@@ -399,12 +403,14 @@ export function useProductTeachingSession<TState>({
       const after = stateRef.current
       standaloneStateRef.current = after
       if (consumeSessionLogModelState(after)) return
-      const changes = filterSessionStateChanges(before, after, diffSessionState(before, after))
+      const previous = logCompletedAlarmAdjustments ? settingsWithoutAlarmLimits(before) : before
+      const current = logCompletedAlarmAdjustments ? settingsWithoutAlarmLimits(after) : after
+      const changes = filterSessionStateChanges(previous, current, diffSessionState(previous, current))
       if (!changes.length) return
-      void recordSessionLogEvent({ category: 'settings', eventType: 'standalone.settings.changed', label: settingChangesLabel('Settings changed', changes), details: { before, after, changes } }).catch(() => undefined)
+      void recordSessionLogEvent({ category: 'settings', eventType: 'standalone.settings.changed', label: settingChangesLabel('Settings changed', changes), details: { before: previous, after: current, changes } }).catch(() => undefined)
     }, 300)
     return () => { if (standaloneLogTimerRef.current != null) window.clearTimeout(standaloneLogTimerRef.current) }
-  }, [core.role, state, currentStateSignature])
+  }, [core.role, state, currentStateSignature, logCompletedAlarmAdjustments])
 
   useEffect(() => () => {
     if (simulationMutationTimerRef.current != null) window.clearTimeout(simulationMutationTimerRef.current)

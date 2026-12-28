@@ -258,7 +258,11 @@ try {
   await request('follow', { ...follower, claim: key() }, 410)
   await request('publish', { ...post, writer: key(), alarmLimits: proposal }, 410)
   await request('heartbeat', follower, 400)
+  const adjustment = { id: crypto.randomUUID(), key: 'mapLow', from: 55, to: 65, simulationTime: 22.1 }
   for (const invalid of [{ ...limits, revision: -1 }, { ...limits, silenceUntil: 1000 },
+    { revision: 1, after: -1 }, { revision: 1, logId: 7 }, { revision: 1, completed: [null] },
+    ...[{ actor: 'instructor' }, { id: 'invalid' }, { key: 'silence' }, { from: 65 }, { to: 65.5 },
+      { simulationTime: -1 }, { simulationTime: null }].map(patch => ({ revision: 1, completed: [{ ...adjustment, ...patch }] })),
     { revision: 1, values: { mapLow: 65 } }, ...[
       { heartRateLow: 19 }, { heartRateHigh: 251 }, { mapLow: 19 }, { mapHigh: 181 },
       { spo2Low: 49 }, { spo2High: 101 }, { heartRateLow: 131 }, { mapLow: 60.5 },
@@ -421,6 +425,8 @@ console.log('V3 instructor verification, single candidate, replacement, expiry a
 // Exercise the browser's real invitation and request helpers with a tab-local store.
 const client = await build({
   stdin: { resolveDir: process.cwd(), contents: `
+    export * from './src/teaching/session/sessionLog.ts'
+    export * from './src/edumon/alarmLimitLog.ts'
     export * from './src/session-management/tof.ts'
     export * from './src/session-management/simulationRoom.ts'
     export * from './src/session-management/useAnaesthConnection.ts'
@@ -954,13 +960,23 @@ await call('end', { session: activeRoom.session })
   const initial = { ...defaults, heartRateLow: 42, spo2Low: 95 }
   const connect = (link, limits) => monitor(link, snapshot, undefined, undefined, limits)
   const edit = (device, changes) => {
+    const before = device.alarmLimits
     device.alarmLimits = { ...device.alarmLimits, ...changes }
     device.changeAlarmLimits(device.alarmLimits)
+    for (const [key, to] of Object.entries(changes)) {
+      device.completeAlarmLimit({ key, from: before[key], to, simulationTime: 42.5 })
+    }
+  }
+  const entries = link => {
+    browser.configureSessionLogRuntime({ productId: 'anaesth', sessionId: null, role: 'standalone', localRun: browser.alarmLogRun(link) })
+    return browser.fetchStandaloneSessionLogEntries('anaesth')
   }
   let primary = connect(host, initial)
   let follower = connect(guest, defaults)
   await cycle()
   assert.deepEqual(follower.alarmLimits, initial)
+  assert.deepEqual(entries(host), [])
+  assert.deepEqual(entries(guest), [])
   edit(primary, { heartRateHigh: 140 })
   lose = 'publish'
   await cycle()
@@ -975,6 +991,9 @@ await call('end', { session: activeRoom.session })
   assert.equal(primary.alarmLimits.mapLow, 66)
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   assert.equal(stored.alarmLimits.revision, 3)
+  assert.deepEqual(entries(host).map(row => [row.actor_role, row.details.parameter, row.details.to]),
+    [['instructor', 'heart-rate', 140], ['candidate', 'map', 66], ['candidate', 'map', 125]])
+  assert.deepEqual(entries(guest).map(row => row.details), entries(host).map(row => row.details))
   const applications = [primary.applications, follower.applications]
   // Two simultaneous edits to the same pair must preserve the instructor's.
   edit(follower, { spo2Low: 88 })
@@ -982,6 +1001,7 @@ await call('end', { session: activeRoom.session })
   edit(primary, { spo2Low: 93 })
   await cycle()
   assert.equal(follower.alarmLimits.spo2Low, 93)
+  assert.deepEqual(entries(host).filter(row => row.details.parameter === 'spo2').map(row => row.actor_role), ['instructor'])
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   assert.deepEqual([primary.applications, follower.applications], applications)
   assert.equal(stored.sequence, 1)
@@ -1045,6 +1065,11 @@ await call('end', { session: activeRoom.session })
   assert.deepEqual(follower.alarmLimits, primary.alarmLimits)
   const expected = primary.alarmLimits
   const revision = stored.alarmLimits.revision
+  const logged = entries(host)
+  assert.deepEqual(entries(guest).map(row => row.details), logged.map(row => row.details))
+  assert.ok(logged.every(row => row.simulation_time_seconds === 42.5))
+  assert.deepEqual(logged.map(row => row.details.to), [140, 66, 125, 93, 55, 190, 55, 85, 105, 32, 9, 54, 35.6, 29, 38.2])
+  assert.equal(stored.alarmLimitLog.entries.length, logged.length)
   primary.disconnect()
   follower.disconnect()
   primary = connect(host, defaults)
@@ -1055,10 +1080,29 @@ await call('end', { session: activeRoom.session })
   assert.deepEqual(primary.alarmLimits, expected)
   assert.deepEqual(follower.alarmLimits, expected)
   assert.equal(stored.alarmLimits.revision, revision)
+  assert.deepEqual(entries(host), logged)
+  assert.deepEqual(entries(guest).map(row => row.details), logged.map(row => row.details))
   primary.disconnect()
   follower.disconnect()
   assert.equal(timers.size, 0)
   await call('end', { session: started.session })
+  // The same instructor starts a different session in the same Durable Object.
+  const next = await (await call('start', {})).json()
+  assert.equal(next.room, started.room)
+  const nextClaim = key()
+  await call('join', { claim: nextClaim, ticket: next.ticket })
+  primary = connect({ ...host, session: next.session }, defaults)
+  follower = connect({ ...guest, claim: nextClaim }, defaults)
+  await cycle()
+  assert.deepEqual(entries(host), [])
+  assert.deepEqual(entries(guest), [])
+  edit(primary, { heartRateHigh: 135 })
+  await cycle()
+  assert.deepEqual(entries(host).map(row => row.details.to), [135])
+  assert.deepEqual(entries(guest).map(row => row.details.to), [135])
+  primary.disconnect()
+  follower.disconnect()
+  await call('end', { session: next.session })
 }
 console.log('V3 alarm limits: validation, bidirectional edits, priority, retry, independent settings and recovery passed.')
 // TOF is a one-way observation, not an instruction to run the engine again.

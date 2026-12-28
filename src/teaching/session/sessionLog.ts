@@ -22,7 +22,7 @@ export interface SessionLogEntry {
 }
 
 export interface SessionLogStateChange { path: string; from: unknown; to: unknown }
-interface SessionLogRuntimeContext { productId: string | null; sessionId: string | null; role: TeachingRole }
+interface SessionLogRuntimeContext { productId: string | null; sessionId: string | null; role: TeachingRole; localRun?: string }
 interface RecordSessionLogEventInput {
   category: SessionLogCategory
   eventType: string
@@ -31,12 +31,12 @@ interface RecordSessionLogEventInput {
   simulationTimeSeconds?: number | null
   sessionId?: string | null
 }
-interface StandaloneLog { runId: string; nextId: number; entries: SessionLogEntry[] }
+interface StandaloneLog { runId: string; nextId: number; alarmCursor?: number; alarmLogId?: string; entries: SessionLogEntry[] }
 
 const MAX_STANDALONE_LOG_ENTRIES = 2000
 const MAX_MODEL_STATE_SIGNATURES = 50
 const standaloneMemory = new Map<string, StandaloneLog>()
-const standaloneListeners = new Map<string, Set<(entry: SessionLogEntry) => void>>()
+const standaloneListeners = new Map<string, Set<(entry: SessionLogEntry | null) => void>>()
 const modelStateSignatures = new Set<string>()
 let runtimeContext: SessionLogRuntimeContext = { productId: null, sessionId: null, role: 'standalone' }
 
@@ -71,6 +71,12 @@ function inferProductId(): string | null {
   return 'eduvent'
 }
 
+// A V3 room is not a teaching session ID. Keep its local view separate
+// from standalone runs and never use a room identifier as a Supabase key.
+function localKey(productId: string, run = runtimeContext.productId === productId ? runtimeContext.localRun : undefined) {
+  return run ? productId + '.simulation.' + run : productId
+}
+
 function standaloneLog(productId: string): StandaloneLog {
   const cached = standaloneMemory.get(productId)
   if (cached) return cached
@@ -81,7 +87,7 @@ function standaloneLog(productId: string): StandaloneLog {
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<StandaloneLog>
         if (typeof parsed.runId === 'string' && Array.isArray(parsed.entries)) {
-          loaded = { runId: parsed.runId, nextId: Number(parsed.nextId) || parsed.entries.length + 1, entries: (parsed.entries as SessionLogEntry[]).slice(-MAX_STANDALONE_LOG_ENTRIES) }
+          loaded = { runId: parsed.runId, alarmCursor: parsed.alarmCursor, alarmLogId: parsed.alarmLogId, nextId: Number(parsed.nextId) || parsed.entries.length + 1, entries: (parsed.entries as SessionLogEntry[]).slice(-MAX_STANDALONE_LOG_ENTRIES) }
         }
       }
     } catch { /* memory-only fallback */ }
@@ -97,16 +103,19 @@ function saveStandaloneLog(productId: string, log: StandaloneLog) {
   try { window.sessionStorage.setItem(storageKey(productId), JSON.stringify(log)) } catch { /* optional persistence */ }
 }
 
-function appendStandalone(productId: string, input: RecordSessionLogEventInput) {
-  const log = standaloneLog(productId)
+function appendStandalone(productId: string, input: RecordSessionLogEventInput,
+  actor: SessionLogActorRole = 'standalone', run?: string, alarmCursor?: number) {
+  const key = localKey(productId, run)
+  const log = standaloneLog(key)
+  if (alarmCursor !== undefined && alarmCursor <= (log.alarmCursor ?? 0)) return
   const now = new Date().toISOString()
   const entry: SessionLogEntry = {
     id: log.nextId,
     session_id: `local:${log.runId}`,
     product_id: productId,
     actor_user_id: 'local',
-    actor_role: 'standalone',
-    actor_name: 'Standalone',
+    actor_role: actor,
+    actor_name: actor === 'candidate' ? 'Candidate' : actor === 'instructor' ? 'Instructor' : 'Standalone',
     category: input.category,
     event_type: input.eventType.slice(0, 100),
     label: input.label.slice(0, 240),
@@ -115,26 +124,58 @@ function appendStandalone(productId: string, input: RecordSessionLogEventInput) 
     client_occurred_at: now,
     created_at: now,
   }
-  saveStandaloneLog(productId, { runId: log.runId, nextId: log.nextId + 1, entries: [...log.entries, entry].slice(-MAX_STANDALONE_LOG_ENTRIES) })
-  for (const listener of standaloneListeners.get(productId) ?? []) listener(entry)
+  saveStandaloneLog(key, { ...log, alarmCursor: alarmCursor ?? log.alarmCursor, nextId: log.nextId + 1, entries: [...log.entries, entry].slice(-MAX_STANDALONE_LOG_ENTRIES) })
+  for (const listener of standaloneListeners.get(key) ?? []) listener(entry)
+}
+
+// Hide limits from both the generic settings differ and the viewer, which
+// re-expands its stored snapshots. Other settings in the same poll survive.
+export function settingsWithoutAlarmLimits<T>(state: T) {
+  if (!isPlainObject(state)) return state
+  const copy = { ...state }
+  delete copy.alarmLimits
+  return copy
+}
+
+export function localAlarmLogCursor(productId: string, run: string) {
+  const log = standaloneLog(localKey(productId, run))
+  return { after: log.alarmCursor ?? 0, logId: log.alarmLogId }
+}
+
+export function selectAlarmLog(productId: string, run: string, logId: string) {
+  const key = localKey(productId, run)
+  const log = standaloneLog(key)
+  if (log.alarmLogId === logId) return
+  const next = log.alarmLogId ? { runId: makeRunId(), nextId: 1, entries: [] } : log
+  saveStandaloneLog(key, { ...next, alarmLogId: logId })
+  if (log.alarmLogId) for (const listener of standaloneListeners.get(key) ?? []) listener(null)
+}
+
+export function recordAcceptedAlarmLimit(productId: string, run: string, actor: 'instructor' | 'candidate',
+  sequence: number, event: RecordSessionLogEventInput) {
+  appendStandalone(productId, event, actor, run, sequence)
 }
 
 export function configureSessionLogRuntime(context: SessionLogRuntimeContext): void {
   runtimeContext = { ...context }
-  if (context.role === 'standalone' && context.productId) standaloneLog(context.productId)
+  if (context.role === 'standalone' && context.productId) standaloneLog(localKey(context.productId))
 }
 
 export function getSessionLogRuntimeContext(): SessionLogRuntimeContext { return { ...runtimeContext } }
-export function getStandaloneSessionLogRunId(productId: string): string { return standaloneLog(productId).runId }
-export function fetchStandaloneSessionLogEntries(productId: string): SessionLogEntry[] { return [...standaloneLog(productId).entries] }
+export function getStandaloneSessionLogRunId(productId: string): string { return standaloneLog(localKey(productId)).runId }
+export function fetchStandaloneSessionLogEntries(productId: string): SessionLogEntry[] { return [...standaloneLog(localKey(productId)).entries] }
 export function clearStandaloneSessionLog(productId: string): void {
-  saveStandaloneLog(productId, { runId: makeRunId(), nextId: 1, entries: [] })
+  const key = localKey(productId)
+  saveStandaloneLog(key, { ...standaloneLog(key), runId: makeRunId(), nextId: 1, entries: [] })
 }
-export function subscribeToStandaloneSessionLogEntries(productId: string, onEntry: (entry: SessionLogEntry) => void): () => void {
-  const listeners = standaloneListeners.get(productId) ?? new Set<(entry: SessionLogEntry) => void>()
-  listeners.add(onEntry)
-  standaloneListeners.set(productId, listeners)
-  return () => { listeners.delete(onEntry); if (!listeners.size) standaloneListeners.delete(productId) }
+export function subscribeToStandaloneSessionLogEntries(productId: string, onEntry: (entry: SessionLogEntry) => void,
+  onReset?: () => void): () => void {
+  const key = localKey(productId)
+  const listeners = standaloneListeners.get(key) ?? new Set<(entry: SessionLogEntry | null) => void>()
+  const listener = (entry: SessionLogEntry | null) => entry ? onEntry(entry) : onReset?.()
+  listeners.add(listener)
+  standaloneListeners.set(key, listeners)
+  return () => { listeners.delete(listener); if (!listeners.size) standaloneListeners.delete(key) }
 }
 
 export async function recordSessionLogEvent(input: RecordSessionLogEventInput): Promise<void> {

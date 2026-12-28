@@ -76,3 +76,17 @@ export function createAlarmLimitSet(pairs) {
 const select = predicate => Object.fromEntries(Object.entries(catalogue).filter(([, pair]) => predicate(pair)))
 export const edumonAlarmLimits = createAlarmLimitSet(select(pair => pair.platforms.includes('anaesth')))
 export const legacyAlarmLimits = createAlarmLimitSet(select(pair => pair.legacy))
+
+// A poll can carry several completed gestures on the same handle. Follow the
+// chain back from the accepted endpoint, excluding superseded proposals.
+export function matchingAdjustments(completed, values) {
+  const endpoints = { ...values }
+  const matches = []
+  for (let i = completed.length - 1; i >= 0; i--) {
+    const edit = completed[i]
+    if (edit.to !== endpoints[edit.key]) continue
+    matches.push(edit)
+    endpoints[edit.key] = edit.from
+  }
+  return matches.reverse()
+}

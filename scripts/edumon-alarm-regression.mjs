@@ -185,6 +185,46 @@ assert.deepEqual(candidate.request().values, { ...defaults, systolicHigh: 185, d
 assert.throws(() => candidate.receive({ revision: 1, values: defaults }), /Invalid shared alarm limits/)
 console.log('Alarm retries, queued drags, stale reply protection and pair conflicts passed.')
 
+// Completion can follow a published drag or share a poll with another
+// deliberate gesture. Neither case should create extra limit revisions.
+for (const instructor of [false, true]) {
+  const room = { candidate: {}, alarmLimits: { revision: 1, values: defaults } }
+  const events = []
+  const channel = monitor.createAlarmLimitsChannel(instructor, defaults, () => {}, {
+    cursor: () => ({ after: events.length, logId: room.alarmLimitLog?.id }), accept: rows => events.push(...rows),
+  })
+  channel.receive(room.alarmLimits)
+  const poll = () => channel.receive(exchangeAlarmLimits(room, channel.request(), instructor))
+  const commit = () => {
+    poll()
+    if (!instructor) {
+      exchangeAlarmLimits(room, { revision: room.alarmLimits.revision }, true)
+      poll()
+    }
+  }
+  for (const heartRateLow of [48, 46, 45]) {
+    channel.change({ ...defaults, heartRateLow })
+    commit()
+  }
+  assert.equal(events.length, 0)
+  const complete = (from, to) => channel.complete({ key: 'heartRateLow', from, to, simulationTime: 123 })
+  complete(50, 45)
+  commit()
+  assert.equal(room.alarmLimits.revision, 4)
+  assert.deepEqual(events.map(row => [row.from, row.to]), [[50, 45]])
+  channel.change({ ...defaults, heartRateLow: 44 })
+  complete(45, 44)
+  channel.change({ ...defaults, heartRateLow: 43 })
+  complete(44, 43)
+  commit()
+  assert.equal(room.alarmLimits.revision, 5)
+  assert.deepEqual(events.map(row => [row.from, row.to]), [[50, 45], [45, 44], [44, 43]])
+  assert.ok(events.every(row => row.actor === (instructor ? 'instructor' : 'candidate')))
+  commit()
+  assert.equal(events.length, 3)
+}
+console.log('Alarm log: multi-poll drags and separate adjustments in one poll passed for both roles.')
+
 // Reuse the same evaluations across model steps, as the shared controller does.
 const showCapnography = value => setInstructorMonitorDisplay('monitor-capnography', value)
 const targetRate = { ...patient, respiratory: { ...patient.respiratory, respiratoryRate: 35, spontaneousRespiratoryRate: 35 } }

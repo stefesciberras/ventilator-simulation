@@ -2,6 +2,7 @@ import { lobbyPath, monitorLink, type SimulationLink } from '../session-manageme
 import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
 import { edumonAlarmLimits, legacyAlarmLimits } from './alarmLimits.mjs'
+import { alarmLogRun, recordStandaloneLimit } from './alarmLimitLog'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -455,6 +456,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
     productId: teachingHost.appId,
     discoverRecovery: !v2PreviewEnabled && !link,
+    localSimulationRun: link ? alarmLogRun(link) : undefined,
+    logCompletedAlarmAdjustments: productId === 'anaesth' && !v2PreviewEnabled,
     state: sharedTeachingState,
     mergeCandidateState: (localState, instructorState) => ({
       ...instructorState,
@@ -936,6 +939,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             <TeachingLaserPointerSurface role={teachingSession.role} sessionId={teachingSession.session?.id ?? null} enabled={laserActive} onEnabledChange={setLaserActive} />
             <EdumonAlarmLimitsDialog
               placement={extendedLimits ? { platform: productId, measurements: module.monitorProfile.common.measurements } : undefined}
+              onAdjustmentComplete={extendedLimits ? (key, from, to) => {
+                const adjustment = { key, from, to, simulationTime: elapsed }
+                if (link) connection?.completeAlarmLimit(adjustment)
+                else recordStandaloneLimit(adjustment)
+              } : undefined}
               open={alarmLimitsOpen} limits={alarmLimits} disabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')} contained onChange={next => {
               if (v2PreviewEnabled) {
                 if (v2AlarmState?.role === 'instructor' && v2AlarmState.limits)

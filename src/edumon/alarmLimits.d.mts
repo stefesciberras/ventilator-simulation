@@ -23,3 +23,6 @@ export function createAlarmLimitSet<K extends string>(pairs: Record<K, Pair>): {
 }
 export const edumonAlarmLimits: ReturnType<typeof createAlarmLimitSet<keyof typeof catalogue>>
 export const legacyAlarmLimits: ReturnType<typeof createAlarmLimitSet<LegacyPrefix>>
+
+export function matchingAdjustments<T extends { key: keyof EdumonAlarmLimits; from: number; to: number }>(
+  completed: T[], values: EdumonAlarmLimits): T[]

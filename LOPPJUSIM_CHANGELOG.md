@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.30 — Anaesth alarm limit logging (28 December 2026)
+
+- Record one Session Log event per completed lower or upper limit adjustment across all eight Anaesth parameters. Include the actor, simulation time, old value, new value and catalogue unit in the viewer and CSV.
+- Keep standalone entries local. In V3 Simulation, the instructor publish records only accepted edits. Both monitors can read the same accepted history without duplicating entries on retry, refresh or synchronisation.
+- Leave live slider behaviour, limit revisions, instructor precedence, alarm evaluation, silencing and simulation engines unchanged.
+
 ## 1.3.1.29 — Anaesth temperature alarms (28 December 2026)
 
 - Add low and high temperature warnings at 35.5 and 38 °C. Use the effective model value only, not the display fallback. The Temp tab appears when monitoring is enabled and never selects itself.
