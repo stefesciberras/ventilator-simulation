@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.32 — Anaesth Patient slider targets
+
+The instructor's HR, SYS, DIA, SpO₂ ceiling and peripheral perfusion controls read the selected patient state. Each edit updates that state rather than copying the interpolated patient. The pressure coupling option remains local: only the resulting pair is published. The existing snapshot restores the selected targets on reattachment. Each monitor still calculates its own readings, and refreshing does not transfer ramp progress.
+
 ## 1.3.1.31 — Anaesth instructor Session Log
 
 The instructor panel follows the active local log scope even if it mounted before the room was configured. It reloads the room's stored entries and replaces the old subscription when that scope changes. The accepted intervention supplies the author, ID and simulation time. The viewer distinguishes separate interventions at the same time by ID. The alarm history cursor remains independent.

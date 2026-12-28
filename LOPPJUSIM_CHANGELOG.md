@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.32 — Anaesth Patient slider targets (28 December 2026)
+
+- Keep SYS, DIA, SpO₂ ceiling and peripheral perfusion controls at their selected targets during transitions. Preserve the existing linked HR target and standalone HR readout.
+- Merge edits into the latest selected patient state. Uncoupled pressure changes retain the other target. Coupled changes use the existing 30% adjustment and pressure ordering.
+- Use the existing instructor snapshot and recovery path. Monitor readings and alarms still use the modelled patient. No changes to temperature behaviour, engines, alarm states, session reset or logging rules.
+- Add a mounted monitor regression for overlapping adjustments, pressure coupling, measured values, candidate access, recovery and logger attribution.
+
 ## 1.3.1.31 — Anaesth V3 instructor Session Log recovery (28 December 2026)
 
 - Rebind the instructor panel to the active room log after the parent configures it. Restore live rows and saved history without mixing standalone and linked sessions.
