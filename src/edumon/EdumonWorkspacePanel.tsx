@@ -211,11 +211,11 @@ export function EdumonWorkspacePanel({
     onPatientStateChange({ ...patientState, respiratory: nextRespiratory })
   }
 
-  // Preserve the existing standalone HR readout; linked HR uses the selected target.
-  const sliderHeartRate = simulation?.role === 'instructor' && patientTargets
-    ? patientTargets.value.heartRate : modelledPatientState.heartRate
-  const pressureTargets = patientTargets?.value ?? modelledPatientState
-  const oxygenTargets = patientTargets?.value ?? patientState
+  // Use the selected state for Anaesth targets, independent of session mode.
+  const selected = patientTargets?.value
+  const sliderHeartRate = selected?.heartRate ?? modelledPatientState.heartRate
+  const pressureTargets = selected ?? modelledPatientState
+  const patientSettings = selected ?? patientState
   const updateHeartRate = (value: number) => {
     if (patientControlsLocked) return
     const desired = clamp(value, 30, 220)
@@ -280,7 +280,7 @@ export function EdumonWorkspacePanel({
 
   const morphology = patientState.ecgMorphology ?? 'nil'
   const morphologySeverity = patientState.morphologySeverity ?? 50
-  const temperatureC = patientState.temperatureC ?? 37
+  const temperatureC = patientSettings.temperatureC ?? 37
 
   const profiles: Array<SimulationControlProfileDefinition<string>> = Object.keys(resolvedProfiles).map((candidate) => ({
     id: candidate,
@@ -335,8 +335,8 @@ export function EdumonWorkspacePanel({
           </div>
           <label className="edumon-signal-control edumon-signal-art"><span>Systolic pressure <b>{Math.round(pressureTargets.systolicPressure)}</b></span><input disabled={patientControlsLocked} type="range" min="40" max="220" step="1" value={clamp(pressureTargets.systolicPressure, 40, 220)} onChange={(event) => updateSystolicPressure(Number(event.target.value))} /></label>
           <label className="edumon-signal-control edumon-signal-art"><span>Diastolic pressure <b>{Math.round(pressureTargets.diastolicPressure)}</b></span><input disabled={patientControlsLocked} type="range" min="20" max="140" step="1" value={clamp(pressureTargets.diastolicPressure, 20, 140)} onChange={(event) => updateDiastolicPressure(Number(event.target.value))} /></label>
-          <label className="edumon-signal-control edumon-signal-spo2"><span>SpO₂ ceiling <b>{Math.round(oxygenTargets.spo2)}%</b></span><input disabled={patientControlsLocked} type="range" min="50" max="100" step="1" value={oxygenTargets.spo2} onChange={(event) => updatePatient({ spo2: Number(event.target.value) })} /></label>
-          <label className="edumon-signal-control edumon-signal-spo2"><span>Peripheral perfusion <b>{oxygenTargets.peripheralPerfusion.toFixed(1)}</b></span><input disabled={patientControlsLocked} type="range" min="0" max="1" step="0.1" value={oxygenTargets.peripheralPerfusion} onChange={(event) => updatePatient({ peripheralPerfusion: Number(event.target.value) })} /></label>
+          <label className="edumon-signal-control edumon-signal-spo2"><span>SpO₂ ceiling <b>{Math.round(patientSettings.spo2)}%</b></span><input disabled={patientControlsLocked} type="range" min="50" max="100" step="1" value={patientSettings.spo2} onChange={(event) => updatePatient({ spo2: Number(event.target.value) })} /></label>
+          <label className="edumon-signal-control edumon-signal-spo2"><span>Peripheral perfusion <b>{patientSettings.peripheralPerfusion.toFixed(1)}</b></span><input disabled={patientControlsLocked} type="range" min="0" max="1" step="0.1" value={patientSettings.peripheralPerfusion} onChange={(event) => updatePatient({ peripheralPerfusion: Number(event.target.value) })} /></label>
           <label className="edumon-signal-control edumon-signal-temperature"><span>Temperature <b>{temperatureC.toFixed(1)} °C</b></span><input disabled={patientControlsLocked} type="range" min="30" max="42" step="0.1" value={temperatureC} onChange={(event) => updatePatient({ temperatureC: Number(event.target.value) })} /></label>
         </section>
       ),

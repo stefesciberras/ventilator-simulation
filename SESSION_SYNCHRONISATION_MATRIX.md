@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**Anaesth Patient targets · 28 December 2026 · v1.3.1.33** — HR, SYS, DIA, SpO₂ ceiling, peripheral perfusion and temperature show the selected values. Only the instructor edits these targets in linked Simulation. The existing snapshot carries the targets, not the measured readings. Classroom rehearsal, Remote assignments and Standalone keep their targets local.
+
 **Anaesth Session Log · 28 December 2026 · v1.3.1.31** — The instructor sees accepted clinical actions and limit changes from either role, plus acknowledged settings changes. Display, local history and clearing stay local. The candidate has no Teaching or Session Log access. No new synchronisation fields.
 
 **Anaesth alarm limit logging · 28 December 2026 · v1.3.1.30** — Both roles edit limits as before. The instructor publish records accepted adjustments once for the monitors’ local log stores. Each monitor keeps its own log cursor and clear action. Only accepted limit history is shared, never alarm activation, silencing or other local alarm states.
