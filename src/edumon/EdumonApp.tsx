@@ -1,3 +1,5 @@
+import { useTeachingClock } from '../teaching/session/useTeachingClock'
+import { createSessionClock } from '../core/sessionClock.mjs'
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
 import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
@@ -318,6 +320,13 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const simulationSpeedRef = useRef<EdumonSimulationSpeed>(1)
   const scenarioTransitionRef = useRef<EdumonScenarioPatientTransition | null>(null)
   const [elapsed, setElapsed] = useState(TRACE_WINDOW_SECONDS)
+  const elapsedRef = useRef(elapsed)
+  elapsedRef.current = elapsed
+  const timing = useMemo(() => ({
+    read: () => elapsedRef.current,
+    restore: (seconds: number) => setElapsed(current => Math.max(current, seconds)),
+    follower: createSessionClock(),
+  }), [link])
   const [simulationPaused, setSimulationPaused] = useState(following)
   const [simulationSpeed, setSimulationSpeed] = useState<EdumonSimulationSpeed>(1)
   const [resetRevision, setResetRevision] = useState<string | null>(null)
@@ -347,29 +356,6 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     syncActionEvent()
     return subscribeToActionRuntime(syncActionEvent)
   }, [])
-
-  // In V3 the clock drives measurements and drug effects even while the
-  // local canvases show a held frame. Unlinked monitors retain their old freeze.
-  const freezeClock = !link && frozen
-  useEffect(() => {
-    if (freezeClock || simulationPaused || v2PreviewEnabled) return
-    let frame = 0
-    let last = performance.now()
-    const tick = (now: number) => {
-      const deltaSeconds = Math.min(0.1, Math.max(0, (now - last) / 1000))
-      const gapMs = now - last
-      last = now
-      if (v2PreviewEnabled && waveformDiagnosticsEnabled() && gapMs > 40)
-        recordWaveformDiagnostic('raf-frame-gap', {
-          gapMs: Math.round(gapMs * 10) / 10, visibility: document.visibilityState,
-          simulationSpeed,
-        })
-      setElapsed((current) => current + deltaSeconds * simulationSpeed)
-      frame = requestAnimationFrame(tick)
-    }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [freezeClock, simulationPaused, simulationSpeed, v2PreviewEnabled])
 
   // v2 already publishes canonical simulated time in each authoritative
   // snapshot. Do not maintain a second 250-ms React state clock in the parent:
@@ -448,9 +434,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       patientTransitionRef.current = null
       effectivePatientRef.current = next.patient
     }
-  }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, setElapsed,
+  }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, timing.restore,
     index => deriveNibpReading(effectivePatientState, index),
-    edumonAlarmLimits.valid(alarmLimits) ? alarmLimits : DEFAULT_EDUMON_ALARM_LIMITS, setAlarmLimits)
+    edumonAlarmLimits.valid(alarmLimits) ? alarmLimits : DEFAULT_EDUMON_ALARM_LIMITS, setAlarmLimits, timing)
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
   const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits: legacyAlarmLimits.restore(alarmLimits), resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
@@ -473,7 +459,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         anaestheticGases: localState.patient.anaestheticGases ?? instructorState.patient.anaestheticGases,
       },
     }),
-    setState: (next) => {
+    setState: (next, managedClock) => {
       if (v2PreviewEnabled) return
       // A candidate's EtSevo/BIS time-series is local derived state and must be
       // explicitly cleared when the instructor resets the shared Simulation.
@@ -485,11 +471,63 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       }
       setPatientState(next.patient)
       setPatientTransitionSeconds(next.patientTransitionSeconds ?? 0)
-      setSimulationPaused(next.simulationPaused)
-      setSimulationSpeed(next.simulationSpeed)
+      // The product snapshot may arrive after a newer clock publication.
+      if (!managedClock || productId !== 'anaesth') {
+        setSimulationPaused(next.simulationPaused)
+        setSimulationSpeed(next.simulationSpeed)
+      }
       setAlarmLimits(current => ({ ...current, ...legacyAlarmLimits.restore(next.alarmLimits) }))
     },
   })
+  // In V3 the clock drives measurements and drug effects even while the
+  // local canvases show a held frame. Unlinked monitors retain their old freeze.
+  const liveTeaching = !link && !v2PreviewEnabled && productId === 'anaesth' && teachingSession.role !== 'standalone'
+  const teachingClock = useTeachingClock({
+    session: liveTeaching ? teachingSession.session : null,
+    role: liveTeaching ? teachingSession.role : 'standalone', mode: teachingSession.runtimeMode,
+    elapsedMs: elapsed * 1000, originMs: 0, paused: simulationPaused, speed: simulationSpeed, resetToken: resetRevision,
+    connected: teachingSession.connection === 'connected', members: teachingSession.members.length,
+    controls: { pause: setSimulationPaused, speed: setSimulationSpeed, restore: ms => timing.restore(ms / 1000) },
+  })
+  const isTeachingFollower = liveTeaching && teachingSession.role === 'candidate'
+  const follower = following ? timing.follower : isTeachingFollower ? teachingClock.follower : undefined
+  const clockMode = following ? 'simulation' : teachingSession.runtimeMode
+  const lessonMs = isTeachingFollower && clockMode === 'teaching' ? teachingClock.follower.lessonTime() : undefined
+  const freezeClock = !link && frozen
+  useEffect(() => {
+    if (freezeClock || simulationPaused || v2PreviewEnabled) return
+    let frame = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      const deltaSeconds = Math.min(0.1, Math.max(0, (now - last) / 1000))
+      const gapMs = now - last
+      last = now
+      if (v2PreviewEnabled && waveformDiagnosticsEnabled() && gapMs > 40)
+        recordWaveformDiagnostic('raf-frame-gap', {
+          gapMs: Math.round(gapMs * 10) / 10, visibility: document.visibilityState,
+          simulationSpeed,
+        })
+      const delta = follower
+        ? follower.advance(clockMode, elapsedRef.current * 1000, deltaSeconds * 1000,
+          simulationPaused, simulationSpeed, 250) / 1000
+        : deltaSeconds * simulationSpeed
+      if (delta > 0) setElapsed(current => current + delta)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [freezeClock, simulationPaused, simulationSpeed, v2PreviewEnabled, follower, clockMode])
+
+  // A pause may arrive after an interruption. Only drain the missed interval
+  // up to that confirmed pause, without restarting the regular animation loop.
+  useEffect(() => {
+    if (!simulationPaused || !follower || freezeClock || v2PreviewEnabled || clockMode !== 'simulation') return
+    const delta = follower.advance(clockMode, elapsed * 1000, 0, true, simulationSpeed, 250)
+    if (delta <= 0) return
+    const frame = requestAnimationFrame(() => setElapsed(current => current + delta / 1000))
+    return () => cancelAnimationFrame(frame)
+  }, [simulationPaused, follower, follower?.anchor, elapsed, freezeClock, v2PreviewEnabled, clockMode, simulationSpeed])
+
   const teachingPrompts = useTeachingPrompts(teachingSession.role, teachingSession.session?.id ?? null, teachingHost)
   const liveTeachingMedia = useTeachingMediaPresentation(teachingSession.role, teachingSession.session?.id ?? null)
   useEffect(() => {
@@ -871,12 +909,12 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         module={module}
         simulationPaused={v2PreviewEnabled ? !v2RespiratoryState.clockRunning : simulationPaused}
         simulationSpeed={v2PreviewEnabled ? v2RespiratoryState.clockSpeed as EdumonSimulationSpeed : simulationSpeed}
-        elapsedSeconds={v2PreviewEnabled ? v2RespiratoryState.simulationTime ?? 0 : elapsed}
+        elapsedSeconds={v2PreviewEnabled ? v2RespiratoryState.simulationTime ?? 0 : lessonMs === undefined ? elapsed : lessonMs / 1000}
         onPausedChange={setSimulationPaused}
         beforeReset={connection?.simulation.reset}
         onSpeedChange={setSimulationSpeed}
         pauseLocked={following}
-        speedLocked={following}
+        speedLocked={following || isTeachingFollower}
         simulationControlsLocked={candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
         accountAction={<InstructorAccountButton auth={accountAuth} />}
@@ -939,7 +977,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               <ValuePanel label="ART" value={measurements.systolicPressure == null ? '—/—' : `${measurements.systolicPressure}/${measurements.diastolicPressure}`} unit="mmHg" detail={measurements.meanPressure == null ? 'MAP —' : `MAP ${measurements.meanPressure}`} className="art" />
               <ValuePanel label="SpO₂" value={measurements.spo2 == null ? '—' : `${measurements.spo2}`} unit="%" className="spo2" />
             </aside>
-            <TeachingLaserPointerSurface role={teachingSession.role} sessionId={teachingSession.session?.id ?? null} enabled={laserActive} onEnabledChange={setLaserActive} />
+            <TeachingLaserPointerSurface managedClock={productId === 'anaesth'} role={teachingSession.role} sessionId={teachingSession.session?.id ?? null} enabled={laserActive} onEnabledChange={setLaserActive} />
             <EdumonAlarmLimitsDialog
               placement={extendedLimits ? { platform: productId, measurements: module.monitorProfile.common.measurements } : undefined}
               onAdjustmentComplete={extendedLimits ? (key, from, to) => {

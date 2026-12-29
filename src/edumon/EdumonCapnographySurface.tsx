@@ -274,7 +274,12 @@ export function EdumonCapnographySurface({ simulation, patientState, v2Respirato
         return
       }
 
-      if (!simulationIsPaused()) simulationTimeRef.current += wallDeltaSeconds * currentSimulationSpeed()
+      // Consume the same time as the linked monitor, including bounded
+      // catch-up. Standalone retains its original independent frame clock.
+      if (simulation?.readTime) {
+        const target = simulation.readTime()
+        simulationTimeRef.current = Math.max(simulationTimeRef.current, Math.min(target, simulationTimeRef.current + 0.65))
+      } else if (!simulationIsPaused()) simulationTimeRef.current += wallDeltaSeconds * currentSimulationSpeed()
 
       const simulationTime = simulationTimeRef.current
       let nextSampleTime = lastSampleTimeRef.current + SAMPLE_INTERVAL
@@ -309,7 +314,7 @@ export function EdumonCapnographySurface({ simulation, patientState, v2Respirato
 
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [v2RespiratoryState !== undefined, linked, generation])
+  }, [v2RespiratoryState !== undefined, linked, generation, simulation?.readTime])
 
   useEffect(() => {
     if (v2RespiratoryState === undefined) return

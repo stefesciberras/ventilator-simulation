@@ -1,3 +1,5 @@
+import { useTeachingClock, type TeachingAnchor } from '../teaching/session/useTeachingClock'
+import type { LoppjuSimRuntimeMode } from '../core/runtimeModes'
 import { useEffect, useRef, useState } from 'react'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
 import type { AlarmLimits, CandidateAlarmLevel } from '../alarmTypes'
@@ -11,6 +13,7 @@ import { eduventTeachingSessionRepository, type EduventTeachingSessionCreateInpu
 import {
   LocalRuntimeTransport,
   getDefaultLocalRuntimeUrl,
+  getNegotiatedLocalSessionRuntimeMode,
   getLocalRuntimeProfile,
   type LocalRuntimeConnection,
   type LocalRuntimeEnvelope,
@@ -43,6 +46,9 @@ interface UseTeachingSessionArgs {
   setAlarmLimits: (next: AlarmLimits) => void
   setPatientTransitionSeconds: (seconds: number) => void
   candidateAlarmLevel: CandidateAlarmLevel
+  restoreClock: (elapsedMs: number) => void
+  clockOriginMs: number
+  runtimeMode: LoppjuSimRuntimeMode
   simulationPaused: boolean
   setSimulationPaused: (paused: boolean) => void
   simulationSpeed: SimulationSpeed
@@ -73,6 +79,9 @@ export function useTeachingSession({
   setAlarmLimits,
   setPatientTransitionSeconds,
   candidateAlarmLevel,
+  clockOriginMs,
+  restoreClock,
+  runtimeMode,
   simulationPaused,
   setSimulationPaused,
   simulationSpeed,
@@ -82,7 +91,9 @@ export function useTeachingSession({
   const [localRuntimeConnection, setLocalRuntimeConnection] = useState<LocalRuntimeConnection>('disabled')
   const [localRuntimeUrl, setLocalRuntimeUrl] = useState<string | null>(() => getDefaultLocalRuntimeUrl())
   const [runtimeTransportKind, setRuntimeTransportKind] = useState<RuntimeTransportKind>(() => getDefaultLocalRuntimeUrl() ? getLocalRuntimeProfile() : 'webrtc')
-  const [scenarioClockSync, setScenarioClockSync] = useState<{ elapsedMs: number; receivedAt: number; paused: boolean; speed: SimulationSpeed } | null>(null)
+  const [liveAnchor, setLiveAnchor] = useState<TeachingAnchor>()
+  const localClockRevisionRef = useRef(0)
+  const publishedClockRef = useRef<TeachingAnchor | undefined>(undefined)
   const roleRef = useRef<SessionRole>('standalone')
   const sessionRef = useRef<TeachingSessionRow | null>(null)
   const patientRef = useRef(patient)
@@ -130,7 +141,8 @@ export function useTeachingSession({
         alarmRevisionRef.current = Number(row.alarm_revision ?? 0)
         pauseRevisionRef.current = Number(row.pause_revision ?? 0)
         if (phase === 'resume' || !input) {
-          setSimulationPaused(Boolean(row.simulation_paused))
+          setSimulationPaused(row.session_clock?.paused ?? Boolean(row.simulation_paused))
+          if (isSimulationSpeed(row.session_clock?.speed)) setSimulationSpeed(row.session_clock.speed)
           return row
         }
         const patch: Partial<TeachingSessionRow> = {}
@@ -154,7 +166,7 @@ export function useTeachingSession({
         localTransportRef.current = null
         localRuntimeConnectionRef.current = 'disabled'
         setLocalRuntimeConnection('disabled')
-        setScenarioClockSync(null)
+        setLiveAnchor(undefined)
         setSimulationPaused(false)
         setSimulationSpeed(1)
       },
@@ -173,6 +185,16 @@ export function useTeachingSession({
     ? 'connected'
     : coreConnection
   const error = hostError ?? teachingCore.error
+  const mode = runtimeMode === 'simulation' ? 'simulation' : 'teaching'
+  const clock = useTeachingClock({
+    session, role, mode, elapsedMs: scenarioElapsedMsRef.current, originMs: clockOriginMs,
+    paused: simulationPaused, speed: simulationSpeed, live: liveAnchor,
+    connected: connection === 'connected', members: members.length,
+    controls: { pause: setSimulationPaused, speed: value => {
+      if (isSimulationSpeed(value)) setSimulationSpeed(value)
+    }, restore: restoreClock },
+  })
+  publishedClockRef.current = clock.published
 
   const storeSession = (next: TeachingSessionRow) => {
     sessionRef.current = next
@@ -195,7 +217,7 @@ export function useTeachingSession({
     simulationPausedRef.current = false
     setSimulationPaused(false)
     setSimulationSpeed(1)
-    setScenarioClockSync(null)
+    setLiveAnchor(undefined)
   }, [role])
 
   const buildLocalRuntimeSnapshot = (row = sessionRef.current): LocalRuntimeSnapshot | null => {
@@ -205,6 +227,10 @@ export function useTeachingSession({
       sessionKey: row.session_key,
       status: row.status,
       sentAt: Date.now(),
+      clock: publishedClockRef.current && {
+        ...publishedClockRef.current, elapsedMs: scenarioElapsedMsRef.current,
+        speed: simulationSpeedRef.current, paused: simulationPausedRef.current,
+      },
       scenarioElapsedMs: Math.max(0, Math.round(scenarioElapsedMsRef.current)),
       simulationSpeed: simulationSpeedRef.current,
       patient: patientRef.current,
@@ -234,7 +260,7 @@ export function useTeachingSession({
     return snapshot ? Boolean(localTransportRef.current?.publish({ type: 'snapshot', snapshot })) : false
   }
 
-  const applyLocalRuntimeSnapshot = (snapshot: LocalRuntimeSnapshot) => {
+  const applyLocalRuntimeSnapshot = (snapshot: LocalRuntimeSnapshot, sequence: number) => {
     if (roleRef.current !== 'candidate') return
     const current = sessionRef.current
     if (!current || snapshot.sessionId !== current.id || snapshot.sessionKey !== current.session_key) return
@@ -243,6 +269,8 @@ export function useTeachingSession({
       return
     }
 
+    if (sequence <= localClockRevisionRef.current) return
+    localClockRevisionRef.current = sequence
     const merged: TeachingSessionRow = {
       ...current,
       status: snapshot.status,
@@ -278,27 +306,30 @@ export function useTeachingSession({
       window.setTimeout(() => { suppressVentilatorBroadcastRef.current = false }, 0)
     }
     if (snapshot.policy.syncAlarms) setAlarmLimits(snapshot.alarmLimits)
-    setSimulationPaused(snapshot.simulationPaused)
     const runtimeSpeed = isSimulationSpeed(snapshot.simulationSpeed) ? snapshot.simulationSpeed : 1
-    setSimulationSpeed(runtimeSpeed)
     if (typeof snapshot.scenarioElapsedMs === 'number' && Number.isFinite(snapshot.scenarioElapsedMs)) {
-      setScenarioClockSync({
+      const anchor = snapshot.clock
+      setLiveAnchor({
+        revision: sequence, generation: anchor?.generation ?? 0,
+        originMs: anchor?.originMs ?? 0, mode: anchor?.mode ?? getNegotiatedLocalSessionRuntimeMode(snapshot.sessionId) ?? mode,
         elapsedMs: Math.max(0, snapshot.scenarioElapsedMs),
-        receivedAt: Date.now(),
-        paused: snapshot.simulationPaused,
-        speed: runtimeSpeed,
+        paused: snapshot.simulationPaused, speed: runtimeSpeed,
       })
+    } else {
+      setSimulationPaused(snapshot.simulationPaused)
+      setSimulationSpeed(runtimeSpeed)
     }
   }
 
   const handleLocalRuntimeEnvelope = (envelope: LocalRuntimeEnvelope) => {
-    if (envelope.payload.type === 'snapshot') applyLocalRuntimeSnapshot(envelope.payload.snapshot)
+    if (envelope.payload.type === 'snapshot') applyLocalRuntimeSnapshot(envelope.payload.snapshot, envelope.sequence)
     for (const listener of runtimeEventListenersRef.current) listener(envelope)
   }
 
   const attachLocalRuntime = (nextRole: 'instructor' | 'candidate', row: TeachingSessionRow) => {
     localTransportRef.current?.disconnect()
     localTransportRef.current = null
+    localClockRevisionRef.current = 0
     const url = getDefaultLocalRuntimeUrl()
     setLocalRuntimeUrl(url)
 
@@ -311,6 +342,10 @@ export function useTeachingSession({
       sessionId: row.id,
       clientId,
       onConnection: (state: LocalRuntimeConnection) => {
+        if (nextRole === 'candidate' && state === 'reconnecting') {
+          setLiveAnchor(undefined)
+          localClockRevisionRef.current = 0
+        }
         localRuntimeConnectionRef.current = state
         setLocalRuntimeConnection(state)
         appendScenarioLog('runtime.connection', { role: nextRole, sessionId: row.id, sessionKey: row.session_key, state, transport: url ? getLocalRuntimeProfile() : 'webrtc' })
@@ -382,7 +417,7 @@ export function useTeachingSession({
       setAlarmLimits(next.alarm_settings)
     }
 
-    if (pauseChanged) setSimulationPaused(Boolean(next.simulation_paused))
+    if (pauseChanged && !next.session_clock && localRuntimeConnectionRef.current !== 'connected') setSimulationPaused(Boolean(next.simulation_paused))
 
     patientRevisionRef.current = Math.max(patientRevisionRef.current, nextPatientRevision)
     ventilatorRevisionRef.current = Math.max(ventilatorRevisionRef.current, nextVentilatorRevision)
@@ -653,6 +688,7 @@ export function useTeachingSession({
     simulationPaused,
     simulationSpeed,
     localRuntimeConnection,
+    clock.published,
   ])
 
   useEffect(() => {
@@ -695,7 +731,7 @@ export function useTeachingSession({
     localRuntimeConnection,
     localRuntimeUrl,
     runtimeTransportKind,
-    scenarioClockSync,
+    clock,
     session,
     members,
     error,

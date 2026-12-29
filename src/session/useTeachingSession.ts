@@ -33,6 +33,8 @@ interface UseTeachingSessionArgs {
   setAlarmLimits: (next: AlarmLimits) => void
   setPatientTransitionSeconds: (seconds: number) => void
   candidateAlarmLevel: CandidateAlarmLevel
+  restoreClock: (elapsedMs: number) => void
+  clockOriginMs: number
   simulationPaused: boolean
   setSimulationPaused: (paused: boolean) => void
   simulationSpeed: SimulationSpeed
@@ -62,8 +64,10 @@ export function useTeachingSession(args: UseTeachingSessionArgs) {
   const roleRef = useRef<'standalone' | 'instructor' | 'candidate'>('standalone')
   const teachingCandidateVentilatorSeededRef = useRef(false)
 
+  const [runtimeMode, setRuntimeMode] = useState<LoppjuSimRuntimeMode>('standalone')
   const base = useTeachingSessionBase({
     ...args,
+    runtimeMode,
     setVentilator: (next) => {
       if (roleRef.current === 'candidate' && runtimeModeRef.current === 'teaching') {
         if (teachingCandidateVentilatorSeededRef.current) return
@@ -72,7 +76,6 @@ export function useTeachingSession(args: UseTeachingSessionArgs) {
       args.setVentilator(next)
     },
   })
-  const [runtimeMode, setRuntimeMode] = useState<LoppjuSimRuntimeMode>('standalone')
   const actorIdRef = useRef(typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `candidate-${Date.now()}`)
   const canonicalPatientRef = useRef('')
   const canonicalVentilatorRef = useRef('')
@@ -125,9 +128,12 @@ export function useTeachingSession(args: UseTeachingSessionArgs) {
       setRuntimeMode(next)
     }
     const current = getNegotiatedLocalSessionRuntimeMode(sessionId)
-    if (current) applyRuntimeMode(current)
+    if (base.session?.session_clock && base.localRuntimeConnection !== 'connected') applyRuntimeMode(base.session.session_clock.mode)
+    else if (current) applyRuntimeMode(current)
+    else if (base.session?.session_clock) applyRuntimeMode(base.session.session_clock.mode)
+    else if (base.role === 'instructor') applyRuntimeMode(getPreferredLocalSessionRuntimeMode())
     return subscribeLocalSessionRuntimeMode(sessionId, applyRuntimeMode)
-  }, [base.role, sessionId])
+  }, [base.role, sessionId, base.session?.session_clock?.mode, base.localRuntimeConnection])
 
   useEffect(() => {
     if (!sessionId) return
@@ -152,9 +158,6 @@ export function useTeachingSession(args: UseTeachingSessionArgs) {
       } else if (command.type === 'alarm.set') {
         const next = statePayload<AlarmLimits>(command.payload)
         if (next) args.setAlarmLimits(next)
-      } else if (command.type === 'simulation.pause.set') {
-        const paused = (command.payload as { paused?: unknown } | null)?.paused
-        if (typeof paused === 'boolean') args.setSimulationPaused(paused)
       }
     })
   }, [args, base.role, runtimeMode, sessionId])
@@ -169,7 +172,7 @@ export function useTeachingSession(args: UseTeachingSessionArgs) {
       type,
       product: 'mv',
       payload,
-      simulationTime: Math.max(0, (base.scenarioClockSync?.elapsedMs ?? 0) / 1000),
+      simulationTime: (base.clock.follower.lessonTime() ?? 0) / 1000,
       clientTime: Date.now(),
     }
     return publishLocalSimulationCommand(sessionId, command)

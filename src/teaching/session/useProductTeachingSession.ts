@@ -120,7 +120,7 @@ function isEdumonProduct(productId: SimulationProductId) {
 interface UseProductTeachingSessionArgs<TState> {
   productId: SimulationProductId
   state: TState
-  setState: (state: TState) => void
+  setState: (state: TState, managedClock?: boolean) => void
   /** Teaching-mode candidates preserve these local fields when instructor state arrives. */
   mergeCandidateState?: (localState: TState, instructorState: TState) => TState
   instructorBroadcastDebounceMs?: number
@@ -211,7 +211,7 @@ export function useProductTeachingSession<TState>({
           canonicalRevisionRef.current = Number(row.product_state_revision ?? 0)
           applyCanonicalAction(row.product_state)
           stateRef.current = row.product_state
-          setState(row.product_state)
+          setState(row.product_state, Boolean(row.session_clock))
           candidateStateInitialisedRef.current = true
           return
         }
@@ -222,13 +222,13 @@ export function useProductTeachingSession<TState>({
             : row.product_state
           candidateStateInitialisedRef.current = true
           stateRef.current = nextState
-          setState(nextState)
+          setState(nextState, Boolean(row.session_clock))
           return
         }
 
         if (nextRole === 'instructor' && force && source === 'resume') {
           stateRef.current = row.product_state
-          setState(row.product_state)
+          setState(row.product_state, Boolean(row.session_clock))
         }
       },
       onSessionCleared: () => {

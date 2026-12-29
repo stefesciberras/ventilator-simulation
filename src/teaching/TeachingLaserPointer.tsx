@@ -225,11 +225,13 @@ export function TeachingLaserPointerSurface({
   enabled,
   onEnabledChange,
   onSharedMetricsChange,
+  managedClock = false,
 }: {
   role: TeachingRole
   sessionId: string | null
   enabled: boolean
   onEnabledChange?: (enabled: boolean) => void
+  managedClock?: boolean
   onSharedMetricsChange?: (metrics: TeachingMetricSnapshot[] | null) => void
 }) {
   const [remotePointer, setRemotePointer] = useState<TeachingLaserPointerState | null>(null)
@@ -266,10 +268,10 @@ export function TeachingLaserPointerSurface({
 
   useEffect(() => {
     if (!clockTarget) return
-    const shouldSync = role === 'candidate' && Boolean(remoteClock)
+    const shouldSync = !managedClock && role === 'candidate' && Boolean(remoteClock)
     clockTarget.classList.toggle('teaching-clock-synced', shouldSync)
     return () => clockTarget.classList.remove('teaching-clock-synced')
-  }, [clockTarget, role, remoteClock])
+  }, [clockTarget, role, remoteClock, managedClock])
 
   const sendPointer = (next: TeachingLaserPointerState, force = false) => {
     if (role !== 'instructor' || !sessionId) return
@@ -315,7 +317,7 @@ export function TeachingLaserPointerSurface({
       if (snapshot) void sendTeachingBroadcast(sessionId, SNAPSHOT_EVENT, { active: true, snapshot } satisfies TeachingWaveformSnapshotMessage)
     })
     const unsubClock = subscribeTeachingBroadcast(sessionId, CLOCK_EVENT, (payload) => {
-      if (role !== 'candidate' || !isClockState(payload)) return
+      if (managedClock || role !== 'candidate' || !isClockState(payload)) return
       lastClockReceivedAtRef.current = Date.now()
       setRemoteClock(payload)
     })
@@ -332,10 +334,10 @@ export function TeachingLaserPointerSurface({
         void sendTeachingBroadcast(sessionId, SNAPSHOT_EVENT, { active: false } satisfies TeachingWaveformSnapshotMessage)
       }
     }
-  }, [role, sessionId])
+  }, [role, sessionId, managedClock])
 
   useEffect(() => {
-    if (role !== 'instructor' || !sessionId) return
+    if (managedClock || role !== 'instructor' || !sessionId) return
     const broadcastClock = () => {
       const text = readVisibleClockText()
       if (!text) return
@@ -344,7 +346,7 @@ export function TeachingLaserPointerSurface({
     broadcastClock()
     const timer = window.setInterval(broadcastClock, CLOCK_BROADCAST_MS)
     return () => window.clearInterval(timer)
-  }, [role, sessionId])
+  }, [role, sessionId, managedClock])
 
   useEffect(() => {
     if (!isController) return
@@ -458,7 +460,7 @@ export function TeachingLaserPointerSurface({
   })()
   const visible = Boolean(displayed?.active) && (role === 'candidate' || enabled)
 
-  const clockPortal = role === 'candidate' && remoteClock && clockTarget
+  const clockPortal = !managedClock && role === 'candidate' && remoteClock && clockTarget
     ? createPortal(<strong className="teaching-shared-session-clock">{remoteClock.text}</strong>, clockTarget)
     : null
 

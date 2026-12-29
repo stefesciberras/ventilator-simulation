@@ -6,6 +6,7 @@ import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
 import { createAlarmLimitSet, edumonAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../src/session-management/anaesthSnapshot.mjs'
 import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
+import { createSessionClock } from '../src/core/sessionClock.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
 import { exchangeTof } from '../worker/sessionV3Tof.mjs'
@@ -736,9 +737,9 @@ globalThis.fetch = async (url, opts) => {
   }
   return response
 }
-function monitor(link, settings, adapter, sampleNibp, alarmLimits) {
+function monitor(link, settings, adapter, sampleNibp, alarmLimits, timing) {
   const screen = {
-    settings, sampleNibp, alarmLimits, applications: 0,
+    settings, sampleNibp, alarmLimits, timing, applications: 0,
     applyAlarmLimits(next) { screen.alarmLimits = next },
     apply(next) { screen.settings = next; screen.applications++ },
     pause() { screen.settings = { ...screen.settings, paused: true } },
@@ -1346,3 +1347,75 @@ for (const remaining of [60000, 3000]) {
 console.log('V3 NIBP: role permissions, speed, pause, STAT, retry, cycling and recovery passed.')
 await testInterventionClients({ browser, monitor, tick, call, snapshot, key, loseReply: action => { lose = action } })
 await testInterventionStorage(snapshot)
+
+// Real poll loops, including a lost follower response and a fresh instructor
+// page. Advancing wall time must not itself write a new patient revision.
+{
+  const started = await (await call('start', {})).json()
+  const claim = key()
+  await call('join', { claim, ticket: started.ticket })
+  const host = { role: 'instructor', room: started.room, session: started.session }
+  const guest = { role: 'candidate', room: started.room, claim }
+  let now = Date.now()
+  const originalNow = Date.now
+  Date.now = () => now
+  const screen = (link, elapsed) => {
+    const timing = { read: () => elapsed, restore: at => { elapsed = at }, follower: createSessionClock(() => now) }
+    return monitor(link, { ...snapshot, paused: false, speed: 2 }, undefined, undefined, undefined, timing)
+  }
+  try {
+    let primary = screen(host, 15)
+    const learner = screen(guest, 8)
+    await cycle()
+    assert.equal(learner.timing.read(), 15)
+    assert.equal(stored.clock.revision, 1)
+    await cycle()
+    await cycle() // Service the initial join request on the next instructor publish.
+    const before = stored.clock.revision
+    for (let i = 0; i < 3; i++) {
+      now += 1000
+      primary.timing.restore(15 + (i + 1) * 2)
+      await cycle()
+    }
+    assert.equal(stored.clock.revision, before)
+    lose = 'follow'
+    await cycle()
+    assert.equal(learner.settings.paused, true)
+    const held = learner.timing.follower.lessonTime()
+    for (let i = 0; i < 10; i++) {
+      // The retry fails before reaching the room, not after delivery.
+      primary.timing.restore(23 + i * 2)
+      now += 1000
+      await tick()
+      if (i < 9) {
+        const send = globalThis.fetch
+        globalThis.fetch = async () => { throw new TypeError('Network unavailable') }
+        try { await tick() } finally { globalThis.fetch = send }
+      }
+    }
+    assert.equal(learner.timing.follower.lessonTime(), held)
+    await tick()
+    assert.equal(learner.settings.paused, true)
+    await cycle() // The room requests a fresh clock on the next instructor exchange.
+    await cycle()
+    assert.equal(learner.settings.paused, false)
+    assert.equal(learner.timing.follower.anchor.elapsedMs, 41000)
+    assert.equal(learner.timing.read(), 15)
+    assert.equal(stored.sequence, 1)
+    primary.settings = { ...primary.settings, paused: true }
+    await cycle()
+    assert.equal(learner.settings.paused, true)
+    assert.equal(learner.timing.follower.lessonTime(), 41000)
+    primary.disconnect()
+    learner.disconnect()
+    now += 9000
+    primary = screen(host, 8)
+    await tick()
+    assert.equal(primary.timing.read(), 41)
+    assert.equal(primary.settings.paused, true)
+    primary.disconnect()
+    assert.equal(timers.size, 0)
+    await call('end', { session: started.session })
+  } finally { Date.now = originalNow }
+  console.log('Anaesth clock: current poll clients, interrupted follow, pause and instructor refresh passed.')
+}
