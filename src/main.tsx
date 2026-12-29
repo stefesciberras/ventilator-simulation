@@ -1,5 +1,6 @@
 import './session-v2/cloudEntry'
-import { StrictMode } from 'react'
+import { lazy, StrictMode, Suspense } from 'react'
+import { EDUSIM_ROUTES } from './edusimRoutes'
 import { isRecoveryRoute, watchPasswordRecovery } from './teaching/account/InstructorPasswordRecovery'
 import { PasswordRecovery } from './components/PasswordRecovery'
 import { createRoot } from 'react-dom/client'
@@ -36,6 +37,7 @@ import './scenario-builder/scenarioNavigation.css'
 import './simulationInteractionRuntime.css'
 
 const pathname = window.location.pathname
+const SettingsPage = lazy(() => import('./settings/SettingsPage').then(module => ({ default: module.SettingsPage })))
 const isLandingRoute = pathname === '/'
 const isEduventRoute = pathname === '/eduvent' || pathname.startsWith('/eduvent/')
 const isEdumonRoute = pathname === '/edumon' || pathname.startsWith('/edumon/')
@@ -62,6 +64,7 @@ const recovery = isRecoveryRoute(location) ? watchPasswordRecovery() : null
 
 function RoutedApp() {
   if (recovery) return <PasswordRecovery recovery={recovery} />
+  if (pathname === EDUSIM_ROUTES.settings || pathname === EDUSIM_ROUTES.settings + '/') return <Suspense fallback={<p role="status">Loading configuration…</p>}><SettingsPage /></Suspense>
   if (isActionEditorRoute) return <ActionEditorApp />
   if (isScenarioBuilderRoute) return <ScenarioBuilderApp />
   if (isEdumonRoute) return <EdumonApp />

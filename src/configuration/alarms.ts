@@ -33,7 +33,7 @@ function factory(): AlarmConfiguration {
 
 // Match the existing MV control ranges, including the saved CO₂ fields.
 // A configuration document must be valid as supplied, not silently clamped.
-const mvRanges: Record<keyof AlarmLimits, readonly [number, number, number]> = {
+export const mvRanges: Record<keyof AlarmLimits, readonly [number, number, number]> = {
   pressureLimit: [5, 60, 1], peakPressure: [0, 60, 1], apneaTime: [15, 120, 5],
   co2Min: [0, 100, 1], co2Max: [0, 100, 1],
   minuteVentilationMin: [0, 20, 0.5], minuteVentilationMax: [0, 20, 0.5],

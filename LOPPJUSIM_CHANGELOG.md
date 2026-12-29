@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.38 — Settings v0.5.0.0 (29 December 2026)
+
+- Add [Configuration](docs/CONFIGURATION.md) to the dashboard with a separate Settings version registry entry. Edit Anaesth, MV and ICU default limits and banner priorities in organisation or personal scope.
+- Reuse instructor authentication and existing organisation roles. Prepare a Supabase migration for isolated, validated drafts, publication, revision history, rollback and conflict detection. Factory reset requires explicit saving and publishing.
+- Add isolated PostgreSQL and page regression tests. No production migration or simulator integration. Existing alarms, saved preferences, engines and session synchronisation are unchanged.
+
 ## 1.3.1.37 — Anaesth V3 Simulation connection fix (29 December 2026)
 
 - Accept and forward the instructor clock on publish and the candidate clock revision on follow. The V3 gateway previously rejected these fields alongside normal monitor exchanges, leaving the candidate paused at the initial 8-second display.
