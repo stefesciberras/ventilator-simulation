@@ -61,7 +61,7 @@ async function geometry(page, expected) {
     const visible = selector => [...root.querySelectorAll(selector)].filter(el => el.getClientRects().length)
     const getRows = (selector, prefix) => visible(selector).map(el => {
       const { top, bottom, height, width } = el.getBoundingClientRect()
-      const key = el.dataset.monitorSignal ?? [...el.classList].find(name => name.startsWith(prefix))?.slice(prefix.length)
+      const key = el.dataset.monitorSignal ?? [...el.classList].find(name => name.startsWith(prefix) && name !== 'edumon-value-panel')?.slice(prefix.length)
       return { key, top, bottom, height, width }
     }).sort((a, b) => a.top - b.top)
     return {
