@@ -1,3 +1,5 @@
+import { anaesthClockChannel, type AnaesthClock } from './anaesthClock'
+import type { ClockAnchor } from '../core/sessionClock.mjs'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type AnaesthSnapshot, type SimulationSetting, validSnapshot, validSetting, settingValue, withFiSevo } from './anaesthSnapshot.mjs'
 import type { MonitorPatientState } from '../edumon/types'
@@ -20,6 +22,7 @@ import { createNibpChannel, type LinkedNibp, type NibpCommand, type NibpSample, 
 
 export type SimulationActions = {
   generation?: number
+  readTime?: () => number
   localMonitor?: CandidateMonitor
   nibp?: LinkedNibp
   tof?: LinkedTof
@@ -35,12 +38,12 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
 }
 
 type Status = { tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
-type Update = { alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
+type Update = { clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
   fallback: EdusimActionDefinition[], restoreTime: (at: number) => void, sampleNibp: (index: number) => NibpSample,
-  alarmLimits: EdumonAlarmLimits, applyAlarmLimits: (values: EdumonAlarmLimits) => void) {
+  alarmLimits: EdumonAlarmLimits, applyAlarmLimits: (values: EdumonAlarmLimits) => void, timing?: AnaesthClock) {
   const [status, setStatus] = useState<Status>({ message: 'Connecting…', ready: false })
   const [actions, setActions] = useState<AnaesthActions>()
   const [actionMessage, setActionMessage] = useState('')
@@ -53,8 +56,8 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const startTof = useCallback(() => active.current?.startTof(), [])
   const requestNibp = useCallback((command: NibpCommand) => active.current?.requestNibp(command), [])
   const onPublished = link?.role === 'instructor' ? logPublishedSettings : undefined
-  const current = useRef({ settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished })
-  current.current = { settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished }
+  const current = useRef({ settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished, timing })
+  current.current = { settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished, timing }
 
   useEffect(() => {
     if (!link) return
@@ -125,7 +128,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const simulation: SimulationActions = {
     tof: { state: status.tof, start: startTof },
     nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp, localMonitor: cuffMonitor },
-    role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
+    readTime: timing?.read, role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
   return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, completeAlarmLimit, simulation }
 }
@@ -138,10 +141,13 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   sampleNibp?: (index: number) => NibpSample
   alarmLimits?: EdumonAlarmLimits
   applyAlarmLimits?: (values: EdumonAlarmLimits) => void
+  timing?: AnaesthClock
   onPublished?: typeof logPublishedSettings
 }, onStatus: (status: Status) => void, adapter?: InterventionAdapter) {
   // Catalogue loading must not delay the existing settings/ventilator relay.
   let interventions = adapter && createInterventionChannel(link.role, adapter)
+  const timing = current().timing
+  const clock = timing && anaesthClockChannel(timing)
   const controller = new AbortController()
   const { signal } = controller
   let timer: ReturnType<typeof setTimeout>
@@ -176,6 +182,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   const stop = () => {
     running = false
     interventions?.suspend()
+    clock?.suspend()
     proposal = undefined
     queued.clear()
     received = undefined
@@ -206,6 +213,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           const result = await request<Update & { writer: string }>('attach', { session: link.session }, true)
           if (signal.aborted) return
           writer = result.writer
+          clock?.attach(result)
           sequence = result.sequence
           limits?.receive(result.alarmLimits)
           if (result.snapshot) {
@@ -221,12 +229,14 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const next = sequence + (pending ? 1 : 0)
         const sentInterventions = interventions?.request()
         const reply = await request<Update & { candidate: string | null; change?: SimulationSetting }>('publish', {
+          clock: clock?.publish(pending ?? current().settings, Boolean(interventions && !interventions.ready)),
           room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
           alarmLimits: limits?.request(),
         })
         if (signal.aborted) return
         if (reply.sequence !== next) throw new RoomError(409, 'Settings are out of date.')
         sequence = next
+        clock?.acknowledge(reply)
         // An instructor edit during the request wins over any earlier proposal.
         if (!pending && validSetting(reply.change, current().settings) && JSON.stringify(current().settings) === sent) {
           const settings = current().settings
@@ -257,7 +267,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         const outgoing = proposal
         const sentInterventions = interventions?.request()
+        const startedAt = performance.now()
         const result = await request<Update & { online: boolean; pending?: boolean }>('follow', {
+          clockRevision: clock?.follow(running),
           room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
           alarmLimits: limits?.request(),
         })
@@ -285,6 +297,18 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           noticeUntil = Date.now() + 3000
           proposal = undefined
         }
+        // Apply the clinical suffix before releasing a disconnected clock.
+        // The first page may seed time; a live page only advances forwards.
+        if (sentInterventions) interventions?.receive(result.interventions)
+        if (clock && (result.clockRecovering || (interventions && !interventions.ready && !running))) {
+          stop()
+          update('Restoring simulation · Paused')
+          return
+        }
+        if (clock && !clock.receive(result, performance.now() - startedAt, initial)) {
+          update('Restoring simulation · Paused')
+          return
+        }
         if (received && (result.snapshot || rejected)) {
           // A newer instructor edit takes precedence, including when a
           // proposal was rejected without another snapshot being returned.
@@ -300,7 +324,6 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         nibp.receive(result.nibp)
         tof.receive(result.tof)
         limits?.receive(result.alarmLimits)
-        if (sentInterventions) interventions?.receive(result.interventions)
         update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }
     } catch (cause) {

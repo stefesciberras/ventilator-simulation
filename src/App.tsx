@@ -536,6 +536,13 @@ export default function App() {
     setAlarmLimits,
     setPatientTransitionSeconds,
     candidateAlarmLevel: candidateAlarmLevelForSession,
+    clockOriginMs: Math.max(0, scenarioClockOriginRef.current * 1000),
+    restoreClock: elapsedMs => {
+      // Preserve the model's sample history; restore the scenario origin, not
+      // the ventilator integrator's internal time or patient state.
+      scenarioClockOriginRef.current = simulationTimeRef.current - elapsedMs / 1000
+      teachingSession.updateScenarioElapsedMs(elapsedMs)
+    },
     simulationPaused,
     setSimulationPaused,
     simulationSpeed,
@@ -839,10 +846,20 @@ export default function App() {
   engineHoldOptionsRef.current = holdOptions
   engineSimulationSpeedRef.current = simulationSpeed
 
+  const followingClock = teachingSession.role === 'candidate'
+  const sessionClock = teachingSession.clock.follower
+  const sharedSimulation = teachingSession.runtimeMode === 'simulation'
   useEffect(() => {
-    if (simulationPaused) return
+    if (simulationPaused && !followingClock) return
     const timer = window.setInterval(() => {
       const startTime = simulationTimeRef.current
+      const elapsedMs = Math.max(0, startTime - scenarioClockOriginRef.current) * 1000
+      const budget = followingClock
+        ? sessionClock.advance(teachingSession.runtimeMode, elapsedMs, TICK_STEPS * DT * 1000,
+            simulationPaused, engineSimulationSpeedRef.current, 500)
+        : simulationPaused ? 0 : TICK_STEPS * DT * 1000 * engineSimulationSpeedRef.current
+      const tickSteps = Math.round(budget / (DT * 1000))
+      if (tickSteps <= 0) return
       const transition = patientTransitionRef.current
       const targetPatient = enginePatientRef.current
       let simulationPatient = targetPatient
@@ -858,7 +875,6 @@ export default function App() {
       } else {
         effectivePatientRef.current = { ...targetPatient }
       }
-      const tickSteps = Math.max(1, Math.round(TICK_STEPS * engineSimulationSpeedRef.current))
       const nextSamples = advanceSimulation(
         simulationStateRef.current,
         engineVentilatorRef.current,
@@ -875,7 +891,7 @@ export default function App() {
       })
     }, 100)
     return () => window.clearInterval(timer)
-  }, [simulationPaused])
+  }, [simulationPaused, followingClock, sessionClock, teachingSession.runtimeMode])
 
   const movingSamples = useMemo(() => timeline.slice(-WINDOW_SAMPLES), [timeline])
   const displayControls = useSimulationDisplayControls<Sample[]>({
@@ -930,10 +946,10 @@ export default function App() {
   const activeMode = latestSample?.mode ?? ventilator.mode
   const currentSimulationTime = latestSample?.time ?? simulationTimeRef.current
   const scenarioElapsedTime = Math.max(0, currentSimulationTime - scenarioClockOriginRef.current)
-  const scenarioClockSync = teachingSession.scenarioClockSync
-  const displayedScenarioElapsedTime = teachingSession.role === 'candidate' && scenarioClockSync
-    ? Math.max(0, scenarioClockSync.elapsedMs / 1000 + (scenarioClockSync.paused ? 0 : ((Date.now() - scenarioClockSync.receivedAt) / 1000) * scenarioClockSync.speed))
-    : scenarioElapsedTime
+  // Teaching shares the lesson clock, not the learner's stage progress.
+  // Simulation displays the time actually reached by the ventilator model.
+  const lessonMs = followingClock && !sharedSimulation ? sessionClock.lessonTime() : undefined
+  const displayedScenarioElapsedTime = lessonMs === undefined ? scenarioElapsedTime : lessonMs / 1000
 
   useEffect(() => {
     if (teachingSession.role !== 'candidate') teachingSession.updateScenarioElapsedMs(scenarioElapsedTime * 1000)
@@ -1282,7 +1298,7 @@ export default function App() {
       connection: teachingSession.connection,
       runtimeTransport: teachingSession.runtimeTransportKind,
       runtimeConnection: teachingSession.localRuntimeConnection,
-      scenarioElapsedSeconds: displayedScenarioElapsedTime,
+      scenarioElapsedSeconds: scenarioElapsedTime,
       simulationPaused,
       simulationSpeed,
       candidateCount: teachingSession.members.filter((member) => member.role === 'candidate').length,
@@ -1304,10 +1320,10 @@ export default function App() {
         candidateCount: teachingSession.members.filter((member) => member.role === 'candidate').length,
       },
       runtime: {
-        scenarioElapsedSeconds: displayedScenarioElapsedTime,
+        scenarioElapsedSeconds: scenarioElapsedTime,
         simulationPaused,
         simulationSpeed,
-        stageElapsedSeconds: active ? Math.max(0, displayedScenarioElapsedTime - active.stageStartedAtSeconds) : null,
+        stageElapsedSeconds: active ? Math.max(0, scenarioElapsedTime - active.stageStartedAtSeconds) : null,
         activeScenario: active,
       },
       currentAppliedScenario: currentInstructorScenario,
@@ -1512,7 +1528,7 @@ export default function App() {
               simulationPaused={simulationPaused}
               onSimulationPausedChange={setSimulationPaused}
               physiologyMeasurements={physiologyMeasurements}
-              scenarioElapsedSeconds={displayedScenarioElapsedTime}
+              scenarioElapsedSeconds={scenarioElapsedTime}
               sessionMembers={teachingSession.members}
               runtimeHost={dynamicScenarioRuntimeHost}
               onStartInstructorSession={startInstructorSession}
@@ -1644,6 +1660,7 @@ export default function App() {
           </div>}
           display={<div className="screen-body teaching-laser-target">
             <TeachingLaserPointerSurface
+              managedClock
               role={teachingSession.role}
               sessionId={teachingSession.session?.id ?? null}
               enabled={teachingLaserEnabled}

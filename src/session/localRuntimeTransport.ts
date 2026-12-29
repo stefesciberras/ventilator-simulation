@@ -1,3 +1,4 @@
+import type { TeachingAnchor } from '../teaching/session/useTeachingClock'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
 import type { AlarmLimits } from '../alarmTypes'
 import type { SimulationSpeed } from '../simulationSpeed'
@@ -25,6 +26,7 @@ export interface LocalRuntimeSnapshot {
   sessionKey: string
   status: 'active' | 'paused' | 'ended'
   sentAt: number
+  clock?: TeachingAnchor
   scenarioElapsedMs?: number
   simulationSpeed?: SimulationSpeed
   patient: PatientSettings

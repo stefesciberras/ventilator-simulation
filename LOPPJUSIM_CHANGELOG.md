@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.34 — Shared instructor clock for Anaesth and MV (29 December 2026)
+
+- Run the clock locally between instructor references. In linked Simulation, hold on disconnect and reconcile to instructor time on recovery without rewinding the model. Pause and speed remain instructor decisions. No one-second clock messages.
+- Use the same timing rules for existing live Teaching sessions in preparation for Classroom. Keep the lesson clock separate from each learner's scenario progress. Classroom rehearsal, Standalone and Remote remain local.
+- Use the existing Anaesth V3 exchanges and MV snapshots. For recovery on the shared Teaching database, apply `supabase/migrations/20261229_session_clock.sql` separately. No production migration is part of this release build.
+- Test pause, speed, elapsed time, connection loss, refresh, stale references, instructor replacement, room isolation and independent learner clocks. No changes to the clinical engines, local waveform freeze or alarm rules.
+
 ## 1.3.1.33 — Anaesth Patient slider targets across modes (28 December 2026)
 
 - Show the selected HR and temperature in the Patient controls, alongside SYS, DIA, SpO₂ ceiling and peripheral perfusion. Standalone HR no longer follows the measured pulse, and the temperature slider no longer falls back to 37 °C during a manual transition.

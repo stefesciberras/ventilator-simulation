@@ -1,5 +1,15 @@
 # loppjuSIM session management V3
 
+## 1.3.1.34 — Instructor time and recovery
+
+`src/core/sessionClock.mjs` defines the common clock policy. Time is simulation milliseconds, not a browser wall-clock timestamp. A reference holds elapsed time, speed, paused state, generation and revision. Each device advances locally using monotonic time. The instructor supplies a new reference at initial connection, recovery, pause/resume, speed changes or a new generation, and at most once per 30 seconds for routine drift checks while running. This does not change the existing transport polling cadence.
+
+**Anaesth V3 Simulation.** The authenticated instructor's existing publish can include a clock without incrementing the patient settings sequence. A follower sends its last clock revision, or zero to request a fresh reference on join/recovery. The room projects the last running reference using its own elapsed time; the browser adds half the measured request duration, capped at 500 ms. A paused reference never accrues time. A reattached instructor recovers from the last accepted clock or later intervention checkpoint, without counting the outage. While that page restores, the room withholds the old running clock. Stale writers, duplicate revisions and inconsistent speed, pause or generation are fenced. A disconnected follower holds until a fresh reference and the existing clinical recovery are available.
+
+**MV and live Teaching.** Existing MV snapshots carry the reference without a new ticker. The shared Teaching row optionally stores `session_clock` for Anaesth and MV. Apply `supabase/migrations/20261229_session_clock.sql` before relying on cloud recovery. Its update guard checks instructor ownership and rejects stale revisions. Without the column the existing session transport remains available, but this durable clock recovery is unavailable. The 500 ms clock-only display broadcast is no longer used on these two products; pointer traffic is unchanged.
+
+**Boundaries.** For Simulation, a live model behind the instructor catches up in bounded local steps; a model ahead waits, rather than running backwards. A new instructor page can only recover recorded time, not unrecorded progress. The clock does not replay missed physiology, actions or waveform frames. Live Teaching shares lesson time and pause/speed, not a learner's stage time, patient or actions. This prepares Classroom; the Classroom rehearsal launcher is still local. Standalone and Remote do not acquire a session clock. Future products can supply their own local time and step budget to the same policy.
+
 ## 1.3.1.33 — Anaesth Patient targets across modes
 
 Where Patient controls are available, the six sliders read and edit the selected patient state. The monitor continues to use the effective patient state. HR can therefore respond to a drug without moving its slider. Temperature retains its selected value even when an intermediate transition sample omits it. This does not change the timing of temperature updates.

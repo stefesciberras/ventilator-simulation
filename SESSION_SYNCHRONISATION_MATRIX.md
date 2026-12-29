@@ -1,5 +1,14 @@
 # Anaesth Simulation synchronisation matrix
 
+**Instructor clock · 29 December 2026 · v1.3.1.34** — Anaesth and MV share a time policy. Existing live Teaching is the basis for future Classroom; the rehearsal launcher does not open a shared room.
+
+| Context | Time authority | Disconnection / refresh |
+|---|---|---|
+| Anaesth V3 Simulation | Instructor elapsed time, pause and speed; local advancement | Hold on disconnect. Restore the last accepted time and reconcile to the fresh instructor reference. |
+| MV Simulation | Instructor scenario clock, pause and speed; local fixed steps | Reconcile on existing snapshots; cloud recovery needs the optional session clock migration. |
+| Live Teaching (Classroom preparation) | Instructor lesson clock, pause and speed | Hold only the disconnected follower. Keep the learner's own stage time separate. |
+| Standalone, Remote, Classroom rehearsal | Local | No shared clock. Existing recovery remains in effect. |
+
 **Anaesth Patient targets · 28 December 2026 · v1.3.1.33** — HR, SYS, DIA, SpO₂ ceiling, peripheral perfusion and temperature show the selected values. Only the instructor edits these targets in linked Simulation. The existing snapshot carries the targets, not the measured readings. Classroom rehearsal, Remote assignments and Standalone keep their targets local.
 
 **Anaesth Session Log · 28 December 2026 · v1.3.1.31** — The instructor sees accepted clinical actions and limit changes from either role, plus acknowledged settings changes. Display, local history and clearing stay local. The candidate has no Teaching or Session Log access. No new synchronisation fields.
@@ -91,7 +100,7 @@ Source keys in the tables refer to these entry points:
 |---|---|---|---|---|---|---|---|---|
 | Pause / resume | Bar | App.simulationPaused | Yes | Read | I→C | I→C | Persistent | Candidate control disabled. Disconnect pauses the follower; a fresh snapshot restores the instructor state. |
 | Speed 0.5, 1, 1.5, 2, 4× | Bar | App.simulationSpeed | Yes | Read | I→C | I→C | Persistent | Candidate selector disabled; restore speed with clock anchor |
-| Elapsed time | Bar / App | App.elapsed, local RAF | Read | Read | Local; no anchor | I→C | Runtime | Step 8: align simulation time, not wall time; account for TRACE_WINDOW_SECONDS, pause and sleep; linked Freeze does not stop the clock |
+| Elapsed time | Bar / App | App.elapsed, local RAF | Read | Read | I→C reference, local ticks | I→C | Runtime | Revisioned instructor time; hold on disconnect and reconcile without rewinding. Linked Freeze does not stop the clock. |
 | Hold pause 800 ms, reset / cancel | Bar / simulationReset | Local handlers; Teaching.resetRevision | Yes | No | I→C generation boundary | I→C | Lifecycle command | Step 3 action generation fence; Step 8 restore baseline, clear histories and timers once, preserve room. Cancel local |
 | Transition time: immediate, 5, 10, 30, 60 s | SimulationTransitionTimeControl | App.patientTransitionSeconds | Yes | No | I→C duration only | I→C | Persistent | Restore active transition origin, target and progress, not a fresh full-duration ramp |
 | Awake, Asleep, Paediatric, saved overrides and custom profiles | Tabs / Panel.applyProfile | Panel.profile, useProductProfiles, App.patientState | Yes | No | I→C values only | I→C | Command + settings | Apply resolved values, not a name lookup; retain gas; supersede HR/MAP effects once. No candidate profile strip |

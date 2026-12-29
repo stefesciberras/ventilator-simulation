@@ -1,3 +1,4 @@
+import type { TeachingAnchor } from '../teaching/session/useTeachingClock'
 import { DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_PUBLISHABLE_KEY } from './defaultSupabase'
 import { createClient, type RealtimeChannel, type Session } from '@supabase/supabase-js'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
@@ -54,6 +55,7 @@ export const supabase = createClient(activeSupabaseConfiguration.url, activeSupa
 export type TeachingSessionStatus = 'active' | 'paused' | 'ended'
 
 export interface TeachingSessionRow {
+  session_clock?: TeachingAnchor | null
   id: string
   session_key: string
   instructor_id: string

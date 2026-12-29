@@ -1,3 +1,4 @@
+import type { TeachingAnchor } from './useTeachingClock'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
 export type SharedTeachingRole = 'standalone' | 'instructor' | 'candidate'
@@ -5,6 +6,7 @@ export type SharedTeachingConnection = 'idle' | 'connecting' | 'connected' | 're
 export type SharedTeachingSessionStatus = 'active' | 'paused' | 'ended'
 
 export interface SharedTeachingSessionRow {
+  session_clock?: TeachingAnchor | null
   id: string
   session_key: string
   instructor_id: string

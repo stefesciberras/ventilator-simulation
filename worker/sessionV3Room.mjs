@@ -1,3 +1,4 @@
+import { readClock, recordClock, validClockRequest } from './sessionV3Clock.mjs'
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
 import { exchangeTof, validTof } from './sessionV3Tof.mjs'
@@ -39,6 +40,7 @@ export class SessionV3Room {
   async fetch(request) {
     const action = new URL(request.url).pathname.slice(1)
     const input = await request.json()
+    if (!validClockRequest(action, input)) return reply({ error: 'Invalid clock request.' }, 400)
     if (input.interventions !== undefined && (!['publish', 'follow'].includes(action) ||
         !validExchange(input.interventions, action === 'publish'))) return reply({ error: 'Invalid intervention exchange.' }, 400)
     if (input.nibp !== undefined && (!['publish', 'follow'].includes(action) ||
@@ -115,6 +117,9 @@ export class SessionV3Room {
               room.candidate.change ??= input.change
           }
           if (room.controller?.until > now) {
+            // Ask for a fresh measurement on the next existing instructor
+            // exchange. Until then a returning follower uses the last anchor.
+            if (input.clockRevision === 0) room.clockRequested = true
             interventions = exchange(room, input.interventions, 'candidate')
             nibp = exchangeNibp(room, input.nibp, now)
             if (input.tof) tof = exchangeTof(room, input.tof, now, false)
@@ -128,7 +133,11 @@ export class SessionV3Room {
         await this.storage.put('room', room)
         if (action === 'follow') {
           const online = Boolean(room.controller?.until > now)
-          return reply({ online, interventions, nibp, tof, alarmLimits, sequence: room.sequence ?? 0,
+          const clockRecovering = input.clockRevision !== undefined ? room.controller?.restoringClock : undefined
+          return reply({ online, interventions, nibp, tof, alarmLimits, clockRecovering,
+            clock: online && !clockRecovering && input.clockRevision !== undefined &&
+              input.clockRevision !== room.clock?.revision ? readClock(room, now) : undefined,
+            sequence: room.sequence ?? 0,
             pending: input.change ? Boolean(online && room.candidate.change &&
               room.candidate.change.setting === input.change.setting && room.candidate.change.value === input.change.value) : undefined,
             snapshot: online && room.sequence !== input.sequence ? room.snapshot : undefined })
@@ -142,6 +151,9 @@ export class SessionV3Room {
         fenceInterventions(room, 'instructor')
         const writer = secret()
         room.controller = { writer: await digest(writer), until: 0 }
+        // An old running anchor must not be projected through an instructor
+        // outage, even if a settings poll arrives before clinical recovery.
+        if (room.clock) room.controller.restoringClock = true
         if (room.candidate) {
           delete room.candidate.change
           delete room.candidate.alarmLimits
@@ -149,7 +161,7 @@ export class SessionV3Room {
         // A new controller also fences requests issued against the old page.
         if (room.snapshot) room.sequence++
         await this.storage.put('room', room)
-        return reply({ writer, sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
+        return reply({ writer, clock: readClock(room, now, true), sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
       }
       if (action === 'publish') {
         if (!room.controller || typeof input.writer !== 'string' || !key.test(input.writer) ||
@@ -177,11 +189,14 @@ export class SessionV3Room {
         if (room.candidate?.monitorUntil <= now) fenceInterventions(room, 'candidate')
         room.controller.until = now + instructorLease
         const interventions = exchange(room, input.interventions, 'instructor')
+        recordClock(room, input.clock, now)
         const nibp = exchangeNibp(room, input.nibp, now)
         const tof = input.tof ? exchangeTof(room, undefined, now, true) : undefined
         const alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, true)
         await this.storage.put('room', room)
         return reply({ sequence: room.sequence, interventions, nibp, tof, alarmLimits,
+          clockRevision: room.clock?.revision, clockRequested: room.clockRequested,
+          clockGeneration: input.clock !== undefined || room.clock || room.clockRequested ? room.interventions?.generation ?? 0 : undefined,
           candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null,
           change: room.candidate?.monitorUntil > now ? room.candidate.change : undefined })
       }
