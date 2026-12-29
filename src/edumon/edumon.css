@@ -87,15 +87,12 @@
   position: relative;
   min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
   overflow: hidden;
   touch-action: none;
 }
 
 .edumon-trace {
   position: relative;
-  min-height: 130px;
   border-bottom: 1px solid rgba(255,255,255,0.055);
   background: radial-gradient(circle at 50% 50%, rgba(255,255,255,0.01), transparent 70%);
 }
@@ -147,15 +144,12 @@
 }
 
 .edumon-measurements {
-  display: grid;
-  grid-template-rows: repeat(3, minmax(0, 1fr));
   border-left: 1px solid rgba(255,255,255,0.07);
   background: #090d0f;
 }
 
 .edumon-value-panel {
   position: relative;
-  min-height: 120px;
   padding: 12px 14px;
   border-bottom: 1px solid rgba(255,255,255,0.06);
   display: flex;

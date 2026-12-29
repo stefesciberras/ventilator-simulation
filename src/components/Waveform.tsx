@@ -343,6 +343,7 @@ export function Waveform({ samples, signal, label, unit, min, max, accent, froze
 
   return (
     <div
+      data-monitor-signal={signal}
       className={`waveform-card ${frozen ? 'cursor-enabled' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

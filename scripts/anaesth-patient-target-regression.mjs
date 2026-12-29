@@ -129,6 +129,10 @@ async function monitor(role, remote, stored = {}, search = '') {
   act(() => { mount() })
   await wait(35)
   if (search) await wait(0)
+  // The same layout must be mounted for every role and scenario entry point.
+  const layout = w.document.querySelector('.edumon-monitor-body.monitor-rows')
+  assert.ok(layout?.querySelector(':scope > .waveforms') && layout.querySelector(':scope > .metrics-panel'),
+    'the monitor must use shared row tracks in ' + (role ?? (search || 'standalone')))
   const reading = () => w.document.querySelector('.edumon-value-art').textContent
   const systolic = () => Number(w.document.querySelector('.edumon-value-art .edumon-value-main').textContent.split('/')[0])
   const couple = () => act(async () => { input('Couple pressures').click() })

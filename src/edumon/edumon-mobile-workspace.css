@@ -129,21 +129,6 @@
     max-height: 430px !important;
   }
 
-  .edumon-workspace.mobile-page-monitor .edumon-waveform-area,
-  .edumon-workspace.mobile-page-monitor .edumon-measurements {
-    height: 100% !important;
-    min-height: 0 !important;
-    grid-template-rows: repeat(5, minmax(0, 1fr)) !important;
-    grid-auto-rows: 0 !important;
-  }
-
-  .edumon-workspace.mobile-page-monitor .edumon-trace,
-  .edumon-workspace.mobile-page-monitor .edumon-value-panel {
-    min-height: 0 !important;
-    height: 100% !important;
-    max-height: none !important;
-  }
-
   .edumon-console-top-actions {
     display: flex !important;
     width: max-content !important;
@@ -219,21 +204,6 @@ body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-moni
   height: 430px !important;
   min-height: 430px !important;
   max-height: 430px !important;
-}
-
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-waveform-area,
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-measurements {
-  height: 100% !important;
-  min-height: 0 !important;
-  grid-template-rows: repeat(5, minmax(0, 1fr)) !important;
-  grid-auto-rows: 0 !important;
-}
-
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-trace,
-body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor .edumon-value-panel {
-  min-height: 0 !important;
-  height: 100% !important;
-  max-height: none !important;
 }
 
 body.eduvent-tablet-landscape .edumon-workspace.mobile-page-monitor > .edumon-side-panel {

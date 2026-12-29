@@ -1018,7 +1018,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             alarmTimerClassName="edumon-alarm-silence-timer"
           />}
           status={<div className="alarm-row"><div className="alarm-slot" aria-live="polite"><SharedAlarmBanner level={alarmController.level} labels={alarmController.labels} silenced={Boolean(v2PreviewEnabled && v2AlarmState?.silenced) || alarmController.silenced} /></div></div>}
-          display={<div className="edumon-monitor-body">
+          display={<div className="edumon-monitor-body monitor-rows">
             {v2PreviewEnabled
               ? <AnaesthV2WaveformRenderer patient={effectivePatientState} frozen={frozen}
                   paused={!v2RespiratoryState.clockRunning} speed={v2RespiratoryState.clockSpeed} initialTime={TRACE_WINDOW_SECONDS} />

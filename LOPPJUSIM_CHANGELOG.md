@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.39 — Monitor row alignment across products (29 December 2026)
+
+- Replace the Anaesth/ITU height-copying observer and competing fixed grids with shared waveform and reading tracks. Preserve the three-slot minimum, optional ART, capnography and BIS rows, and the separate temperature and NIBP displays.
+- Use the same layout in MV, retaining existing three- and four-trace heights. Group related measurements by trace and reserve the wrapping waveform selector's space on both sides. The instructor's readings-only view remains independent.
+- Add a Chromium regression check for actual row boundaries, optional displays, alarm styling, numeric updates, viewport changes, pause, freeze and reload. No changes to patient state, waveform generation, session controls or recovery.
+
 ## 1.3.1.38 — Step 8B: recover active physiological transitions (29 December 2026)
 
 - Fix the Anaesth Simulation refresh jump. The instructor's authenticated patient snapshot now includes the original inputs, simulation start and duration of an active transition. A refreshed or late monitor evaluates it at the recovered clock time, not at the target or at the start of a new ramp.
