@@ -23,9 +23,11 @@ const rows = read('src/edumon/edumon-monitor-row-alignment.css')
 const mobile = read('src/edumon/mobile-display-fixes.css')
 const sharedRows = read('src/components/MonitorRows.css')
 const mv = read('src/App.tsx')
-assert(app.includes('edumon-monitor-body monitor-rows') && mv.includes('teaching-laser-target monitor-rows') &&
+assert(app.includes('edumon-monitor-body monitor-rows') &&
   sharedRows.includes('grid-template-rows: subgrid') && sharedRows.includes('grid-template-rows: var(--monitor-tracks)'),
-  'Both products must use the shared row tracks instead of measuring numeric tiles')
+  'Anaesth and ITU must use the shared row tracks instead of measuring numeric tiles')
+assert(!mv.includes('monitor-rows') && !mv.includes('mv-reading-band') && mv.includes('className="metrics-spacer"'),
+  'MV must keep its independent numeric column rather than use the Anaesth/ITU row layout')
 assert(!temperature.includes('useEdumonMonitorRowSync') && [3, 4, 5].every(n => rows.includes('repeat(' + n + ', minmax(0, 1fr))')),
   'EDUMON must keep its three-slot minimum, grow with optional traces and not use a height observer')
 assert(!mobile.includes('grid-auto-rows: 0') && !mobile.includes('grid-template-rows: repeat(5'),
