@@ -45,7 +45,9 @@ function stateRuntimeMode<TState>(state: TState | null | undefined): ProductSess
 
 function withRuntimeMode<TState>(state: TState, runtimeMode: ProductSessionRuntimeMode): TState {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return state
-  return { ...(state as Record<string, unknown>), runtimeMode } as TState
+  // Classroom broadcasts must not replace a learner's local alarm settings.
+  const shared = runtimeMode === 'teaching' ? settingsWithoutAlarmLimits(state) : state
+  return { ...(shared as Record<string, unknown>), runtimeMode } as TState
 }
 
 function stateSignature(value: unknown): string {

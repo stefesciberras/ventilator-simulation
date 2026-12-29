@@ -1,9 +1,32 @@
+import { sharesAlarmLimits, alarmResetLocked } from '../src/alarms/alarmSessionPolicy'
 import { selectDisplayedAlarmKey } from '../src/alarms/alarmDisplayPriority'
+import { definitions, monitorAlarms, mvAlarms, mvDefaults } from '../src/alarms/alarmConfig'
+import { AlarmLimitActions } from '../src/alarms/SharedAlarmLimits'
+import { EdumonAlarmLimitsDialog } from '../src/edumon/EdumonAlarmLimitsDialog'
+import { edumonAlarmLimits, legacyAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`Alarm display priority regression: ${message}`)
 }
 
+for (const mode of ['standalone', 'teaching', 'classroom', 'remote', 'simulation']) {
+  const simulation = mode === 'simulation'
+  assert(sharesAlarmLimits(mode, true) === simulation, mode + ' alarm sharing')
+  assert(!sharesAlarmLimits(mode, false), mode + ' must respect unshared MV settings')
+  assert(alarmResetLocked('candidate', mode) === simulation, mode + ' candidate reset')
+  assert(!alarmResetLocked('instructor', mode), mode + ' instructor reset')
+}
+for (const bannerPriority of [0, 11, 1.5, NaN]) {
+  let rejected = false
+  try { definitions({ test: { label: 'Test', priority: 'warning', bannerPriority } }) }
+  catch (error) { rejected = error instanceof RangeError }
+  assert(rejected, 'invalid priority must be rejected: ' + bannerPriority)
+}
+assert(JSON.stringify(mvDefaults) === JSON.stringify({
+  pressureLimit: 40, apneaTime: 30, peakPressure: 35, co2Min: 30, co2Max: 50,
+  minuteVentilationMin: 3, minuteVentilationMax: 12, tidalVolumeMin: 250, tidalVolumeMax: 600,
+  respiratoryRateMin: 10, respiratoryRateMax: 25,
+}), 'MV defaults must match the existing saved settings schema')
 const evaluations = [
   { key: 'spo2Low', active: true, priority: 'critical' as const },
   { key: 'tidalVolumeHigh', active: true, priority: 'warning' as const },
@@ -13,6 +36,14 @@ const lowSpo2ThenHighVt = {
   spo2Low: { activeSince: 1_000, resolvedAt: null },
   tidalVolumeHigh: { activeSince: 2_000, resolvedAt: null },
 }
+const visible = new Set(['spo2Low', 'tidalVolumeHigh'])
+const ranked = (first: number, second: number) => selectDisplayedAlarmKey([
+  { ...evaluations[0], bannerPriority: first },
+  { ...evaluations[1], bannerPriority: second },
+], lowSpo2ThenHighVt, visible)
+assert(ranked(9, 10) === 'tidalVolumeHigh', 'numeric priority must precede severity')
+assert(ranked(10, 10) === 'spo2Low', 'severity must break a numeric tie before recency')
+assert(ranked(10, 1) === 'spo2Low', 'newer low priority must not displace priority 10')
 
 assert(
   selectDisplayedAlarmKey(evaluations, lowSpo2ThenHighVt, new Set(['spo2Low', 'tidalVolumeHigh'])) === 'spo2Low',
@@ -114,10 +145,11 @@ import { EDUMON_ALARM_METRIC_HIGHLIGHTS } from '../src/edumon/alarmMetricHighlig
 function Monitor({ role, alarms }: { role: 'standalone' | 'instructor' | 'candidate'; alarms: SharedAlarmEvaluation[] }) {
   const controller = useSharedAlarmController({
     role, sessionId: null, audible: false, evaluations: alarms,
-    policy: { syncAlarms: false, candidateCanEditAlarms: true, alarmsSilent: false },
+    policy: { syncAlarms: role !== 'standalone', candidateCanEditAlarms: false, alarmsSilent: false },
   })
   return h('main', { 'data-active-alarm-keys': controller.activeKeys.join(' ') },
     h(SharedAlarmBanner, controller),
+    h('button', { onClick: () => controller.silenceFor(120_000) }, 'Silence'),
     h(SharedAlarmMetricHighlight, { rules: EDUMON_ALARM_METRIC_HIGHLIGHTS }),
     h('div', { className: 'edumon-value-ecg' }),
     h('div', { className: 'edumon-value-spo2' }),
@@ -172,7 +204,51 @@ Object.assign(window, { async checkAlarmDisplay() {
     highlight('.edumon-nibp-tile', 'yellow')
     await show([art, { ...map, eligible: false }, cuff], cuff.label)
     highlight('.edumon-value-art', 'yellow')
+    const high = { ...mvAlarms.pressureLimit, active: true }
+    const low = { ...mvAlarms.spo2Low, active: true }
+    await show([high, low], high.label)
+    await show([high, low, { ...mvAlarms.apnea, active: true }], high.label)
+    highlight('.edumon-value-spo2', 'red')
+    await show([{ ...high, active: false }, low], low.label)
+    await show([{ ...high, active: false }, { ...low, active: false }], low.label)
+    const vf = { ...monitorAlarms.vf, active: true }
+    const asystole = { ...monitorAlarms.asystole, active: true }
+    await show([asystole, { ...vf, active: false }], asystole.label)
+    await show([asystole, vf], vf.label)
+    await show([asystole, { ...vf, active: false }], asystole.label)
   }
+  const pair = () => h('div', null, ...(['instructor', 'candidate'] as const).map(role =>
+    h(Monitor, { key: role, role, alarms: [{ ...monitorAlarms.spo2Low, active: true }] })))
+  await act(async () => root.render(pair()))
+  const panels = document.querySelectorAll('main')
+  for (const [index, panel] of panels.entries()) {
+    await act(async () => panel.querySelector('button')!.click())
+    assert(panel.querySelector('.alarm-banner span'), 'local silence should work for both roles')
+    if (index === 0) assert(!panels[1].querySelector('.alarm-banner span'), 'instructor silence must not mute the candidate')
+  }
+  const saved = { ...edumonAlarmLimits.defaults, heartRateLow: 45, temperatureHigh: 40, etco2Low: 35 }
+  for (const product of ['anaesth', 'icu'] as const) {
+    const placement = product === 'anaesth' ? { platform: product, measurements: ['heart-rate' as const] } : undefined
+    for (const resetDisabled of [true, false]) {
+      const updates: typeof saved[] = []
+      await act(async () => root.render(h(EdumonAlarmLimitsDialog, {
+        open: true, limits: saved, placement, resetDisabled, onClose: () => {},
+        onChange: values => updates.push(values),
+      })))
+      const reset = document.querySelector<HTMLButtonElement>('.alarm-limit-actions button')!
+      assert(reset.textContent === 'Reset to defaults' && reset.disabled === resetDisabled, product + ' reset permissions')
+      await act(async () => reset.click())
+      const expected = product === 'anaesth' ? edumonAlarmLimits.defaults : { ...saved, ...legacyAlarmLimits.defaults }
+      assert(updates.length === (resetDisabled ? 0 : 1), product + ' reset must be blocked or atomic')
+      if (!resetDisabled) assert(edumonAlarmLimits.same(updates[0], expected), product + ' reset scope')
+    }
+  }
+  let mv = { ...mvDefaults, pressureLimit: 45, co2Min: 35 }
+  await act(async () => root.render(h(AlarmLimitActions, {
+    onReset: () => { mv = { ...mvDefaults } }, resetDisabled: false, onClose: () => {},
+  })))
+  await act(async () => document.querySelector<HTMLButtonElement>('.alarm-limit-actions button')!.click())
+  assert(JSON.stringify(mv) === JSON.stringify(mvDefaults), 'MV reset must restore the complete limit object')
   await act(async () => { root.unmount() })
   console.log('Alarm display: active priority, retained messages, independent highlights and visibility passed')
 } })

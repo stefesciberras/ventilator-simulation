@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.35 — Alarm priorities and reset to defaults (29 December 2026)
+
+- Centralise the MV, Anaesth and ICU alarm catalogue and default limits. See [Alarm configuration](ALARM_CONFIGURATION.md) for all proposed rankings and defaults.
+- Choose the visible active banner by priority (1–10), then severity, then activation recency. Preserve independent measurement highlights and cleared-message retention.
+- Add **Reset to defaults** to each alarm panel. Preserve saved limits, Simulation instructor authority, local Classroom settings and local timed silence. No changes to the simulation engines, physiology or drug kinetics.
+- Add automated coverage for ranking, reset scope, settings recovery and role permissions.
+
 ## 1.3.1.34 — Shared instructor clock for Anaesth and MV (29 December 2026)
 
 - Run the clock locally between instructor references. In linked Simulation, hold on disconnect and reconcile to instructor time on recovery without rewinding the model. Pause and speed remain instructor decisions. No one-second clock messages.

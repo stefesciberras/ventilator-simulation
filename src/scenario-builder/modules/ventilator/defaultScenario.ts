@@ -1,3 +1,4 @@
+import { mvDefaults } from '../../../alarms/alarmConfig'
 import type { InstructorScenarioSnapshot } from '../../../instructorAccount'
 import { PATIENT_PROFILES } from '../../../patientProfiles'
 
@@ -31,19 +32,7 @@ export function createDefaultVentilatorScenario(): InstructorScenarioSnapshot {
       tLow: 0.5,
     },
     patient: { ...PATIENT_PROFILES.Normal },
-    alarmLimits: {
-      pressureLimit: 40,
-      apneaTime: 30,
-      peakPressure: 35,
-      co2Min: 30,
-      co2Max: 50,
-      minuteVentilationMin: 3,
-      minuteVentilationMax: 12,
-      tidalVolumeMin: 250,
-      tidalVolumeMax: 600,
-      respiratoryRateMin: 10,
-      respiratoryRateMax: 25,
-    },
+    alarmLimits: { ...mvDefaults },
     patientTransitionSeconds: 0,
     waveformDisplay: { third: 'volume', fourth: null },
   }

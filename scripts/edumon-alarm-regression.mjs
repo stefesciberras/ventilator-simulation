@@ -37,6 +37,21 @@ const bundle = await build({
   bundle: true, write: false, format: 'esm', platform: 'browser', loader: { '.css': 'empty' },
 })
 const monitor = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+{
+  const custom = { ...defaults, heartRateLow: 42, temperatureHigh: 40, respiratoryRateLow: 5 }
+  const room = { candidate: {}, alarmLimits: { revision: 1, values: custom } }
+  const host = monitor.createAlarmLimitsChannel(true, custom, () => {})
+  const guest = monitor.createAlarmLimitsChannel(false, custom, () => {})
+  host.receive(room.alarmLimits)
+  guest.receive(room.alarmLimits)
+  host.change({ ...defaults })
+  host.receive(exchangeAlarmLimits(room, host.request(), true))
+  const reply = exchangeAlarmLimits(room, guest.request(), false)
+  guest.receive(reply)
+  assert.equal(room.alarmLimits.revision, 2, 'one instructor reset must produce one revision')
+  assert.deepEqual(reply.values, defaults, 'the candidate receives the full reset')
+  assert.deepEqual(exchangeAlarmLimits(room, { revision: 0 }, false).values, defaults, 'rejoining retains the reset')
+}
 const { alarmLimitTabs, evaluateEdumonAlarms, measurementsFor, DEFAULT_MONITOR_STATE: patient,
   setInstructorMonitorDisplay, recordNibpMeasurementForAlarms: complete, clearNibpMeasurementForAlarms: reset,
   candidateMonitor } = monitor

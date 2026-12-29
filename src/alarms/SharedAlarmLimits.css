@@ -200,3 +200,16 @@
   box-sizing: border-box;
   overscroll-behavior: contain;
 }
+
+.alarm-limit-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.alarm-limit-actions button {
+  flex: 1;
+  width: auto;
+  min-height: 44px;
+  margin-top: 0;
+}

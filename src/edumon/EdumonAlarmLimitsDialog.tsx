@@ -12,6 +12,7 @@ interface Props {
   limits: EdumonAlarmLimits
   placement?: { platform: string; measurements: readonly EdumonCommonMeasurementId[] }
   disabled?: boolean
+  resetDisabled?: boolean
   contained?: boolean
   onChange: (limits: EdumonAlarmLimits) => void
   onAdjustmentComplete?: (key: keyof EdumonAlarmLimits, from: number, to: number) => void
@@ -23,6 +24,7 @@ export function EdumonAlarmLimitsDialog({
   limits,
   placement,
   disabled = false,
+  resetDisabled = false,
   contained = false,
   onChange,
   onAdjustmentComplete,
@@ -47,6 +49,19 @@ export function EdumonAlarmLimitsDialog({
     onChange(placement ? { ...DEFAULT_EDUMON_ALARM_LIMITS } : { ...limits, ...legacyAlarmLimits.defaults })
   }), [disabled, limits, onChange, onClose, placement])
 
+  const resetLimits = () => {
+    if (disabled || resetDisabled) return
+    // Include all configured pairs, even on hidden tabs. ICU and legacy
+    // sessions only own their three pairs, not saved Anaesth preferences.
+    const defaults = placement ? DEFAULT_EDUMON_ALARM_LIMITS : legacyAlarmLimits.defaults
+    const keys = Object.keys(defaults) as (keyof EdumonAlarmLimits)[]
+    const next = { ...limits, ...defaults }
+    const changed = keys.filter(key => limits[key] !== next[key])
+    if (!changed.length) return
+    onChange(next)
+    for (const key of changed) onAdjustmentComplete?.(key, limits[key], next[key])
+  }
+
   const close = () => {
     setOpenedFromSharedControl(false)
     onClose()
@@ -64,6 +79,8 @@ export function EdumonAlarmLimitsDialog({
         contained={contained}
         onChange={onChange}
         onAdjustmentComplete={onAdjustmentComplete}
+        onReset={resetLimits}
+        resetDisabled={resetDisabled}
         onClose={close}
       />
     </>
