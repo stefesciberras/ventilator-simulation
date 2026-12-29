@@ -1,9 +1,11 @@
 import { alarmResetLocked } from '../alarms/alarmSessionPolicy'
 import { monitorAlarms } from '../alarms/alarmConfig'
 import { useTeachingClock } from '../teaching/session/useTeachingClock'
+import { captureRamp, recoverRamp, type PatientRamp } from '../core/transitionRecovery.mjs'
+import { useLocalTransition } from '../core/useLocalTransition'
 import { createSessionClock } from '../core/sessionClock.mjs'
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
-import { withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
+import { validMonitorPatient, validVitals, vitalInputs, withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
 import { edumonAlarmLimits, legacyAlarmLimits } from './alarmLimits.mjs'
 import { alarmLogRun, recordStandaloneLimit } from './alarmLimitLog'
@@ -39,7 +41,7 @@ import { DEFAULT_EDUMON_ALARM_LIMITS, evaluateEdumonAlarms, type EdumonAlarmLimi
 import { EdumonAlarmLimitsDialog } from './EdumonAlarmLimitsDialog'
 import { InstructorAccountButton, InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
 import { useTeachingScenarioRuntime, type TeachingScenarioTransition } from '../teaching/scenario/runtimeCore'
-import { createEdumonScenarioRuntimeAdapter } from './scenarioAdapter'
+import { createEdumonScenarioRuntimeAdapter, type EdumonScenarioRuntimeContext } from './scenarioAdapter'
 import type { EdumonStoredScenario } from './scenarioTypes'
 import { TeachingCandidateOverlay, TeachingLaserPointerSurface, TeachingMediaCandidateOverlay, useTeachingMediaPresentation, useTeachingPrompts } from '../teaching'
 import { useProductScenarioLibrary } from '../teaching/scenario/useProductScenarioLibrary'
@@ -246,12 +248,12 @@ function interpolateMonitorPatientState(from: MonitorPatientState, to: MonitorPa
   return { rhythm: f < 0.5 ? from.rhythm : to.rhythm, heartRate: lerp(from.heartRate, to.heartRate), systolicPressure: lerp(from.systolicPressure, to.systolicPressure), diastolicPressure: lerp(from.diastolicPressure, to.diastolicPressure), spo2: lerp(from.spo2, to.spo2), peripheralPerfusion: lerp(from.peripheralPerfusion, to.peripheralPerfusion) }
 }
 
-type PatientRamp = { from: MonitorPatientState; to: MonitorPatientState; start: number; duration: number }
+type MonitorRamp = PatientRamp<MonitorPatientState>
 
 // Resolve linked targets before generating the next frame. The previous target is
 // the starting point unless a running ramp has already moved the patient away from it.
-function linkedPatientRamp(previous: MonitorPatientState, current: PatientRamp | null,
-  target: MonitorPatientState, duration: number, time: number): PatientRamp | null {
+function linkedPatientRamp(previous: MonitorPatientState, current: MonitorRamp | null,
+  target: MonitorPatientState, duration: number, time: number): MonitorRamp | null {
   if (duration <= 0) return null
   const running = current && time < current.start + current.duration ? current : null
   if (previous === target) return running
@@ -315,7 +317,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   })
   const effectivePatientRef = useRef<MonitorPatientState>({ ...DEFAULT_MONITOR_STATE })
   const previousTarget = useRef(patientState)
-  const patientTransitionRef = useRef<PatientRamp | null>(null)
+  const restoringManual = useRef(false)
+  const patientTransitionRef = useRef<MonitorRamp | null>(null)
   const scenarioPatientBaselineRef = useRef<MonitorPatientState>({ ...DEFAULT_MONITOR_STATE })
   const scenarioActionBaselineRef = useRef<Record<string, number>>({})
   const simulationPausedRef = useRef(false)
@@ -424,16 +427,23 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     : browserMeasurements
   const connection = useAnaesthConnection(link, {
     patient: patientState, paused: simulationPaused, speed: simulationSpeed, transition: patientTransitionSeconds,
+    // The instructor supplies only the original six ramp inputs, not nested
+    // ventilator settings, measured readings or a stream of intermediate values.
+    ramp: !following && linkedRamp ? captureRamp({
+      ...linkedRamp, from: vitalInputs(linkedRamp.from),
+    }) : undefined,
   }, (next, initial) => {
     // Reuse the normal local patient and clock controls, never the waveform history.
     setPatientState(previous => JSON.stringify(previous) === JSON.stringify(next.patient) ? previous : next.patient)
     setPatientTransitionSeconds(next.transition)
     setSimulationPaused(next.paused)
     setSimulationSpeed(next.speed)
-    if (initial) {
-      // The first complete snapshot is a baseline, not a change from the defaults.
+    if (initial || next.ramp) {
+      // The clock is accepted before settings. Use its simulation time even
+      // when the React elapsed update has not yet committed on this page.
+      const time = following ? (timing.follower.lessonTime() ?? elapsedRef.current * 1000) / 1000 : elapsedRef.current
       previousTarget.current = next.patient
-      patientTransitionRef.current = null
+      patientTransitionRef.current = recoverRamp(next.ramp, next.patient, time, validVitals)
       effectivePatientRef.current = next.patient
     }
   }, () => setSimulationPaused(true), FALLBACK_ANA_ACTIONS, timing.restore,
@@ -536,6 +546,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const liveTeachingMedia = useTeachingMediaPresentation(teachingSession.role, teachingSession.session?.id ?? null)
   useEffect(() => {
     const onReset = () => {
+      patientTransitionRef.current = null
+      scenarioTransitionRef.current = null
+      previousTarget.current = patientState
       // Only the instructor publishes a reset. Standalone resets stay local;
       // candidates follow the canonical resetRevision instead of rebroadcasting.
       if (teachingSession.role !== 'instructor' || teachingSession.runtimeMode !== 'simulation') return
@@ -545,7 +558,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     }
     window.addEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, onReset)
     return () => window.removeEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, onReset)
-  }, [teachingSession.role, teachingSession.runtimeMode])
+  }, [teachingSession.role, teachingSession.runtimeMode, link, patientState])
 
   useEffect(() => {
     if (v2PreviewEnabled) return
@@ -580,19 +593,29 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   })
 
   const edumonScenarioAdapter = useMemo(() => createEdumonScenarioRuntimeAdapter((snapshot, stageContext) => {
-    const stage = stageContext.stage
+    const saved = stageContext.recovery
+    const previous = saved?.state as EdumonScenarioRuntimeContext | undefined
+    const origin = previous?.transitionOrigin
+    const resume = saved && origin && validMonitorPatient(origin.from) && Number.isFinite(origin.start) &&
+      origin.start >= 0 && Number.isFinite(saved.simulationTime) && saved.simulationTime >= origin.start
+    const stage = resume ? stageContext.scenario.stages[stageContext.stageIndex] : stageContext.stage
     if (v2PreviewEnabled) return
     const target = buildEdumonScenarioStageTarget(
       module.id === 'icu' ? 'icu' : 'anaesth',
       {
-        patient: { ...effectivePatientRef.current },
+        patient: resume ? origin.from : { ...effectivePatientRef.current },
         simulationPaused: simulationPausedRef.current,
         simulationSpeed: simulationSpeedRef.current,
       },
-      snapshot,
+      resume ? stage.snapshot : snapshot,
       stage.appliedVariableIds,
     )
-    const targetPatient = target.patient
+    // Keep the saved target; only the authored stage supplies variable paths
+    // and policies. Never trust arbitrary paths from browser storage.
+    const targetPatient = resume && validMonitorPatient(snapshot.patient) ? snapshot.patient : target.patient
+    const manual = saved && !resume && validMonitorPatient(snapshot.patient)
+      ? recoverRamp(previous?.manualRamp, snapshot.patient, saved.simulationTime, validMonitorPatient) : null
+    if (saved && (resume || manual)) timing.restore(saved.simulationTime)
     scenarioPatientBaselineRef.current = { ...targetPatient }
     const transition = stage.transition ?? { mode: 'immediate' as const }
     const overrides = stage.transitionOverrides ?? {}
@@ -600,12 +623,16 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       const policy = overrides[variable.policyId ?? variable.id] ?? transition
       return policy.mode === 'linear' && policy.durationSeconds > 0
     })
-    patientTransitionRef.current = null
-    if (hasLinear) {
+    patientTransitionRef.current = manual
+    if (manual) {
+      scenarioTransitionRef.current = null
+      restoringManual.current = true
+      setPatientTransitionSeconds(manual.duration)
+    } else if (hasLinear) {
       scenarioTransitionRef.current = {
-        from: { ...effectivePatientRef.current },
+        from: resume ? origin.from : { ...effectivePatientRef.current },
         to: targetPatient,
-        start: stageContext.stageStartedSimulationTime,
+        start: resume ? origin.start : stageContext.stageStartedSimulationTime,
         defaultPolicy: transition,
         overrides,
         variables: target.transitionPatientVariables,
@@ -614,10 +641,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       scenarioTransitionRef.current = null
       effectivePatientRef.current = { ...targetPatient }
     }
-    setPatientState(targetPatient)
-    if (!following) setSimulationPaused(target.simulationPaused)
-    setSimulationSpeed(target.simulationSpeed)
-  }), [module.id, following])
+    setPatientState(manual?.to ?? targetPatient)
+    if (!following) setSimulationPaused(resume ? snapshot.simulationPaused : target.simulationPaused)
+    setSimulationSpeed(resume ? snapshot.simulationSpeed : target.simulationSpeed)
+  }), [module.id, following, timing])
   const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link)
   const extendedLimits = productId === 'anaesth' && !v2PreviewEnabled && !teachingSession.session
   const { systolicPressure, diastolicPressure, meanPressure } = measurements
@@ -665,6 +692,19 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     persistence.writeJson('alarm-limits', productId === 'icu' ? legacyAlarmLimits.restore(alarmLimits) : alarmLimits)
   }, [alarmLimits, persistence, productId])
 
+  const localScope = link || v2PreviewEnabled || scenarioRuntime.status !== 'idle' ||
+    new URLSearchParams(location.search).has('assignment') || new URLSearchParams(location.search).has('scenario')
+    ? null : teachingSession.role === 'standalone' ? productId + ':standalone'
+    : teachingSession.runtimeMode === 'teaching' && teachingSession.session
+      ? productId + ':' + teachingSession.session.id + ':' + teachingSession.role : null
+  useLocalTransition(localScope, () => ({ ramp: patientTransitionRef.current, time: elapsedRef.current }),
+    validMonitorPatient, saved => {
+      restoringManual.current = true
+      timing.restore(saved.time)
+      patientTransitionRef.current = recoverRamp(saved.ramp, saved.target, saved.time, validMonitorPatient)
+      setPatientState(saved.target)
+      setPatientTransitionSeconds(saved.ramp.duration)
+    })
   useEffect(() => { if (!link) persistence.writeNumber('patient-transition-seconds', patientTransitionSeconds) }, [patientTransitionSeconds, persistence, link])
   useEffect(() => {
     if (link) return
@@ -675,6 +715,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       return
     }
     if (scenarioTransitionRef.current) return
+    if (restoringManual.current) {
+      if (patientTransitionRef.current?.to === patientState) restoringManual.current = false
+      return
+    }
     if (patientTransitionSeconds <= 0) { effectivePatientRef.current = { ...patientState }; patientTransitionRef.current = null; return }
     patientTransitionRef.current = { from: { ...effectivePatientRef.current }, to: { ...patientState }, start: elapsed, duration: patientTransitionSeconds }
   }, [patientState, patientTransitionSeconds, v2PreviewEnabled, link])
@@ -733,12 +777,16 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   }, [pendingStudioSessionMode, teachingSession.role, scenarioRuntime.status])
 
   const selfDirected = useSharedSelfDirectedScenario<EdumonStoredScenario>({
-    enabled: !v2PreviewEnabled && !link,
+    enabled: !v2PreviewEnabled && !link && scenarioRuntime.persistenceReady,
     product: scenarioProduct,
     stageIndex: scenarioRuntime.stageIndex,
     status: scenarioRuntime.status,
     complete: scenarioRuntime.status === 'complete',
-    onStart: async (run) => { await scenarioRuntime.start(run.scenario.definition, elapsed) },
+    onStart: async (run) => {
+      if (scenarioRuntime.scenario?.id !== run.scenario.definition.id || scenarioRuntime.status === 'idle') {
+        await scenarioRuntime.start(run.scenario.definition, elapsed)
+      }
+    },
     onClear: () => scenarioRuntime.stop(),
   })
 
@@ -774,7 +822,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
 
   useEffect(() => {
     if (scenarioRuntime.status !== 'running') return
-    void scenarioRuntime.evaluate({ simulationTime: elapsed, state: sharedTeachingState, measurements, questionAnswered: scenarioQuestionState.answered, questionCorrect: scenarioQuestionState.correct, mediaEnded: scenarioMediaState.ended, mediaAcknowledged: scenarioMediaState.acknowledged, stageBaselinePatient: scenarioPatientBaselineRef.current, actionEvents: scenarioActionEvents, actionBaselines: scenarioActionBaselineRef.current }, elapsed)
+    const active = scenarioTransitionRef.current
+    void scenarioRuntime.evaluate({ simulationTime: elapsed,
+      transitionOrigin: active ? { from: active.from, start: active.start } : undefined,
+      manualRamp: active ? undefined : captureRamp(patientTransitionRef.current),
+      state: sharedTeachingState, measurements, questionAnswered: scenarioQuestionState.answered, questionCorrect: scenarioQuestionState.correct, mediaEnded: scenarioMediaState.ended, mediaAcknowledged: scenarioMediaState.acknowledged, stageBaselinePatient: scenarioPatientBaselineRef.current, actionEvents: scenarioActionEvents, actionBaselines: scenarioActionBaselineRef.current }, elapsed)
   }, [scenarioRuntime, elapsed, sharedTeachingState, measurements, scenarioQuestionState, scenarioMediaState, scenarioActionEvents])
 
   const lobby = lobbyPath + (following ? '&join=1' : '')

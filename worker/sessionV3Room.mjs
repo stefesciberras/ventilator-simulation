@@ -189,6 +189,9 @@ export class SessionV3Room {
         if (room.candidate?.monitorUntil <= now) fenceInterventions(room, 'candidate')
         room.controller.until = now + instructorLease
         const interventions = exchange(room, input.interventions, 'instructor')
+        // A reset is a generation boundary, even when the target itself is
+        // unchanged. A new monitor must never recover a pre-reset ramp.
+        if (interventions?.reset) delete room.snapshot.ramp
         recordClock(room, input.clock, now)
         const nibp = exchangeNibp(room, input.nibp, now)
         const tof = input.tof ? exchangeTof(room, undefined, now, true) : undefined

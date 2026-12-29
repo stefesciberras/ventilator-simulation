@@ -9,6 +9,8 @@ import type {
 
 export interface EdumonScenarioRuntimeContext {
   simulationTime: number
+  transitionOrigin?: { from: EdumonScenarioSnapshot['patient']; start: number }
+  manualRamp?: import('../core/transitionRecovery.mjs').RampOrigin<EdumonScenarioSnapshot['patient']>
   state: EdumonScenarioSnapshot
   measurements: MonitorMeasurements
   questionAnswered?: boolean

@@ -62,8 +62,14 @@ const SCENARIO_RECOVERY_CHECKPOINT_MS = 5000
 
 const runtimePersistenceKey = () => {
   if (typeof window === 'undefined') return null
-  return `loppjusim.scenario-runtime:${window.location.pathname}`
+  const assignment = new URLSearchParams(window.location.search).get('assignment')
+  const path = `loppjusim.scenario-runtime:${window.location.pathname}`
+  return assignment ? path + ':assignment:' + assignment : path
 }
+
+// Assignments are independent runs, even in two tabs of the same browser.
+const runtimeStorage = () => new URLSearchParams(window.location.search).has('assignment')
+  ? window.sessionStorage : window.localStorage
 
 function humaniseIdentifier(value: unknown) {
   return String(value ?? '')
@@ -227,6 +233,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       stageStartedSimulationTime: simulationTime,
     }
     await adapter.applyStage(nextStage.snapshot, stageContext)
+    latestContextRef.current = null
     latestSimulationTimeRef.current = simulationTime
     stageStartedSimulationTimeRef.current = simulationTime
     markScenarioActivity()
@@ -270,7 +277,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     setScenarioRuntimeTriggerInfo([])
     const key = runtimePersistenceKey()
     if (key) {
-      try { window.localStorage.removeItem(key) } catch { /* optional persistence */ }
+      try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
     }
   }, [])
 
@@ -457,7 +464,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         simulationTime: latestSimulationTimeRef.current,
         recoveryState: adapter.captureRecoveryState?.() ?? latestContextRef.current ?? undefined,
       }
-      window.localStorage.setItem(key, JSON.stringify(persisted))
+      runtimeStorage().setItem(key, JSON.stringify(persisted))
     } catch {
       // Short-term recovery is best-effort; the live simulation must continue.
     }
@@ -476,6 +483,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       stage: recoveredStage,
       stageIndex: safeIndex,
       stageStartedSimulationTime: snapshot.stageStartedSimulationTime,
+      recovery: { state: persisted.recoveryState, simulationTime: persisted.simulationTime },
     }
 
     if (adapter.restoreRecoveryState && persisted.recoveryState !== undefined) {
@@ -538,14 +546,14 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
 
     let persisted: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> | null = null
     try {
-      const raw = window.localStorage.getItem(key)
+      const raw = runtimeStorage().getItem(key)
       persisted = raw ? JSON.parse(raw) as PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> : null
     } catch {
       persisted = null
     }
 
     const discard = () => {
-      try { window.localStorage.removeItem(key) } catch { /* optional persistence */ }
+      try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
       setPersistenceReady(true)
     }
 
@@ -573,21 +581,22 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       }
     }
 
-    let cancelled = false
+    // Loading a stage can itself replace the adapter (e.g. a new MV
+    // ventilator setting). Only this one-shot restore can release the
+    // checkpoint writer; a re-render must not cancel that completion.
     void restorePersistedRecovery(persisted)
       .catch(() => {
-        try { window.localStorage.removeItem(key) } catch { /* optional persistence */ }
+        try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
       })
-      .finally(() => { if (!cancelled) setPersistenceReady(true) })
-    return () => { cancelled = true }
-  }, [restorePersistedRecovery])
+      .finally(() => setPersistenceReady(true))
+  }, [restoreOnMount, restorePersistedRecovery])
 
   useEffect(() => {
     if (!persistenceReady) return
     const key = runtimePersistenceKey()
     if (!key) return
     if (!scenario || !runtimeSnapshot) {
-      try { window.localStorage.removeItem(key) } catch { /* optional persistence */ }
+      try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
       return
     }
     persistRecovery(scenario, runtimeSnapshot)
@@ -595,11 +604,15 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
 
   useEffect(() => {
     if (!persistenceReady || !scenario || !runtimeSnapshot) return
-    const timer = window.setInterval(() => {
-      // Checkpoint live parameters without extending lastActivityAt.
-      persistRecovery(scenario, runtimeSnapshot)
-    }, SCENARIO_RECOVERY_CHECKPOINT_MS)
-    return () => window.clearInterval(timer)
+    // Checkpoint live parameters without extending lastActivityAt. A normal
+    // refresh may happen between periodic checkpoints, even while paused.
+    const save = () => persistRecovery(scenario, runtimeSnapshot)
+    const timer = window.setInterval(save, SCENARIO_RECOVERY_CHECKPOINT_MS)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pagehide', save)
+    }
   }, [persistenceReady, persistRecovery, runtimeSnapshot, scenario])
 
   return {
@@ -609,6 +622,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     stageStartedSimulationTime,
     status,
     runtimeSnapshot,
+    persistenceReady,
     timeTriggerPaused,
     start,
     stop,

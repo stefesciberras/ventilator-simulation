@@ -1,7 +1,12 @@
 import type { MonitorPatientState } from '../edumon/types'
 import type { EdumonSimulationSpeed } from '../edumon/EdumonTopBar'
 
+import type { RampOrigin } from '../core/transitionRecovery.mjs'
+export function validMonitorPatient(value: unknown): value is MonitorPatientState
+export function vitalInputs(patient: MonitorPatientState): MonitorPatientState
+export function validVitals(value: unknown): value is MonitorPatientState
 export interface AnaesthSnapshot {
+  ramp?: RampOrigin<MonitorPatientState>
   patient: MonitorPatientState
   paused: boolean
   speed: EdumonSimulationSpeed

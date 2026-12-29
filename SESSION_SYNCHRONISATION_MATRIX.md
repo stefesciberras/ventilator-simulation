@@ -1,5 +1,19 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 8B · 29 December 2026 · v1.3.1.38** — A transient transition is distinct from the selected duration and the target. Restore the original start and apply the existing interpolation at the appropriate simulation time.
+
+| Product / path | Gradual inputs | Owner and recovery |
+|---|---|---|
+| Anaesth Simulation V3 | HR, rhythm, SYS, DIA, SpO₂ ceiling, perfusion | Instructor snapshot plus existing clock; no candidate writes. Reset clears the origin. |
+| Anaesth Standalone and learner-local controls | Same manual patient inputs; temperature retains its existing handling | Local pagehide checkpoint, not a room setting. |
+| Anaesth authored scenarios | Selected numeric registry paths, including temperature, respiratory/gas settings and derived depth/ventilation effects where authored | Stage origin, mask and per-variable policies. Immediate and discrete fields stay immediate. |
+| MV Simulation | Patient profile and physiological settings, including mechanics, effort and gas exchange; sex switches at midpoint | Instructor origin in existing shared settings, relative to scenario time. No change to device commands. |
+| MV Standalone and learner-local controls | Manual patient changes | Local pagehide checkpoint. |
+| MV authored scenarios | Selected numeric patient and ventilator variables | Stage clock, original inputs and per-field overrides; retain the existing immediate initial stage. |
+| Classroom rehearsal / live Teaching | Product-specific local progression | Rehearsal is local. Live Teaching uses the lesson clock separately from learner stage progression. |
+| Remote | Product-specific authored stages and manual edits | Assignment- and tab-scoped recovery. No instructor pulse. |
+| ICU / future ITU | Existing Edumon monitor and scenario paths only | Reuse the contract with product validators and a local clock. No new ITU session or engine. |
+
 **Instructor clock · 29 December 2026 · v1.3.1.34** — Anaesth and MV share a time policy. Existing live Teaching is the basis for future Classroom; the rehearsal launcher does not open a shared room.
 
 | Context | Time authority | Disconnection / refresh |
@@ -102,7 +116,7 @@ Source keys in the tables refer to these entry points:
 | Speed 0.5, 1, 1.5, 2, 4× | Bar | App.simulationSpeed | Yes | Read | I→C | I→C | Persistent | Candidate selector disabled; restore speed with clock anchor |
 | Elapsed time | Bar / App | App.elapsed, local RAF | Read | Read | I→C reference, local ticks | I→C | Runtime | Revisioned instructor time; hold on disconnect and reconcile without rewinding. Linked Freeze does not stop the clock. |
 | Hold pause 800 ms, reset / cancel | Bar / simulationReset | Local handlers; Teaching.resetRevision | Yes | No | I→C generation boundary | I→C | Lifecycle command | Step 3 action generation fence; Step 8 restore baseline, clear histories and timers once, preserve room. Cancel local |
-| Transition time: immediate, 5, 10, 30, 60 s | SimulationTransitionTimeControl | App.patientTransitionSeconds | Yes | No | I→C duration only | I→C | Persistent | Restore active transition origin, target and progress, not a fresh full-duration ramp |
+| Transition time: immediate, 5, 10, 30, 60 s | SimulationTransitionTimeControl | App.patientTransitionSeconds | Yes | No | I→C duration + active origin | I→C | Setting + runtime | Restore the original transition at instructor simulation time, not a fresh full-duration ramp |
 | Awake, Asleep, Paediatric, saved overrides and custom profiles | Tabs / Panel.applyProfile | Panel.profile, useProductProfiles, App.patientState | Yes | No | I→C values only | I→C | Command + settings | Apply resolved values, not a name lookup; retain gas; supersede HR/MAP effects once. No candidate profile strip |
 | Rhythm: sinus, sinus brady/tachy, flutter, AF, SVT, VT, VF, asystole | Panel.updateRhythm | patient.rhythm and heartRate | Yes | No | I→C | I→C | Persistent + override | Publish resulting HR with rhythm; supersede HR effects once |
 | ECG morphology: nil, ischaemia, infarction, hyperkalaemia | Panel.updatePatient | patient.ecgMorphology | Yes | No | I→C | I→C | Persistent | Restore selection, keep waveform generation local |

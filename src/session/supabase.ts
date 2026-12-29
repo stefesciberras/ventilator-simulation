@@ -68,7 +68,7 @@ export interface TeachingSessionRow {
   candidate_can_edit_patient: boolean
   candidate_can_edit_ventilator: boolean
   candidate_controls_visible: boolean
-  patient_settings: PatientSettings
+  patient_settings: import('../eduvent/transitionRecovery').MvPatient
   ventilator_settings: VentilatorSettings
   patient_revision: number
   ventilator_revision: number

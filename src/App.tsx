@@ -1,3 +1,6 @@
+import { captureMv, validMvPatient, type MvCheckpoint, type MvStageOrigin, type MvStageRecovery } from './eduvent/transitionRecovery'
+import { captureRamp, recoverRamp, type PatientRamp } from './core/transitionRecovery.mjs'
+import { useLocalTransition } from './core/useLocalTransition'
 import { alarmResetLocked } from './alarms/alarmSessionPolicy'
 import { mvAlarms, mvDefaults, mvLowSpo2Threshold } from './alarms/alarmConfig'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -506,6 +509,10 @@ export default function App() {
   const [dynamicScenarioDiagnostic, setDynamicScenarioDiagnostic] = useState<DynamicScenarioDiagnosticContext | null>(null)
   const [activeStaticScenarioName, setActiveStaticScenarioName] = useState<string | null>(null)
   const [wideInstructorLayout, setWideInstructorLayout] = useState(() => typeof window !== 'undefined' && window.matchMedia('(min-width: 1181px)').matches)
+  const simulationTimeRef = useRef(0)
+  const patientTransitionRef = useRef<PatientRamp<PatientSettings> | null>(null)
+  const pendingRecovery = useRef<{ target: PatientSettings; saved: MvCheckpoint | null } | null>(null)
+  const stageOrigin = useRef<MvStageOrigin | undefined>(undefined)
   const scenarioClockOriginRef = useRef(WINDOW_SAMPLES * DT)
 
   useEffect(() => {
@@ -521,7 +528,12 @@ export default function App() {
     ventilator,
     alarmLimits,
     patientTransitionSeconds,
-    setPatient: (next) => setPatient({ ...initialPatient, ...next, vdVt: next.vdVt ?? 0.4 }),
+    readTransition: generation => captureMv(patientTransitionRef.current, scenarioClockOriginRef.current, simulationTimeRef.current, generation),
+    setPatient: (next, saved) => {
+      const target = { ...initialPatient, ...next, vdVt: next.vdVt ?? 0.4 }
+      pendingRecovery.current = saved === undefined ? null : { target, saved }
+      setPatient(target)
+    },
     setVentilator,
     setAlarmLimits,
     setPatientTransitionSeconds,
@@ -598,14 +610,16 @@ export default function App() {
 
   const loadInstructorScenario = (
     scenario: InstructorScenarioSnapshot,
-    options?: { pauseSimulation?: boolean; resetScenarioClock?: boolean; stageTransition?: DynamicScenarioStage },
+    options?: { pauseSimulation?: boolean; resetScenarioClock?: boolean; stageTransition?: DynamicScenarioStage; recovery?: MvStageRecovery },
   ) => {
     const pauseSimulation = options?.pauseSimulation ?? true
     const resetScenarioClock = options?.resetScenarioClock ?? true
     if (teachingSession.role === 'instructor' && pauseSimulation) setSimulationPaused(true)
     setWaveformFrozen(false)
     setFrozenSamples(null)
-    if (resetScenarioClock) scenarioClockOriginRef.current = simulationTimeRef.current
+    const recovery = options?.recovery
+    if (recovery) scenarioClockOriginRef.current = simulationTimeRef.current - recovery.time
+    else if (resetScenarioClock) scenarioClockOriginRef.current = simulationTimeRef.current
     appendScenarioLog('scenario.loaded', {
       role: teachingSession.role,
       sessionId: teachingSession.session?.id ?? null,
@@ -620,14 +634,15 @@ export default function App() {
       scenarioStageTransitionTimerRef.current = null
     }
     scenarioStageTransitionRunningRef.current = false
+    stageOrigin.current = undefined
 
     const transitionStage = options?.stageTransition
     const transitionDefault = transitionStage?.transition ?? { mode: 'immediate' as const }
     const transitionOverrides = transitionStage?.transitionOverrides ?? {}
     const selectedVentilator = new Set((transitionStage?.apply?.ventilator ?? Object.keys(scenario.ventilator)).map(String))
     const selectedPatient = new Set((transitionStage?.apply?.patient ?? Object.keys(scenario.patient)).map(String))
-    const fromVentilator = { ...ventilator }
-    const fromPatient = { ...effectivePatientRef.current }
+    const fromVentilator = recovery?.stage?.fromVentilator ?? { ...ventilator }
+    const fromPatient = recovery?.stage?.fromPatient ?? { ...effectivePatientRef.current }
     const targetVentilator = { ...scenario.ventilator }
     const targetPatient = { ...initialPatient, ...scenario.patient, vdVt: scenario.patient.vdVt ?? 0.4 }
 
@@ -641,6 +656,9 @@ export default function App() {
     const linearVentilatorKeys = Object.keys(targetVentilator).filter((key) => selectedVentilator.has(key) && canLinear((fromVentilator as unknown as Record<string, unknown>)[key], (targetVentilator as unknown as Record<string, unknown>)[key], policyFor('ventilator', key)))
     const linearPatientKeys = Object.keys(targetPatient).filter((key) => selectedPatient.has(key) && canLinear((fromPatient as unknown as Record<string, unknown>)[key], (targetPatient as unknown as Record<string, unknown>)[key], policyFor('patient', key)))
 
+    if (recovery?.manual) {
+      pendingRecovery.current = { target: targetPatient, saved: { ramp: recovery.manual, time: recovery.time, generation: 0 } }
+    }
     if (!transitionStage || (!linearVentilatorKeys.length && !linearPatientKeys.length)) {
       setVentilator(targetVentilator)
       setPatient(targetPatient)
@@ -652,9 +670,9 @@ export default function App() {
       for (const key of linearPatientKeys) initialPatientState[key] = (fromPatient as unknown as Record<string, unknown>)[key]
       setVentilator(initialVentilatorState as unknown as VentilatorSettings)
       setPatient(initialPatientState as unknown as PatientSettings)
-      const startedAt = simulationTimeRef.current
-
-      scenarioStageTransitionTimerRef.current = window.setInterval(() => {
+      const startedAt = recovery?.stage ? scenarioClockOriginRef.current + recovery.stage.start : simulationTimeRef.current
+      stageOrigin.current = { fromPatient, fromVentilator, start: startedAt - scenarioClockOriginRef.current }
+      const update = () => {
         const elapsed = Math.max(0, simulationTimeRef.current - startedAt)
         let complete = true
         const nextVentilator = { ...targetVentilator } as unknown as Record<string, unknown>
@@ -682,9 +700,12 @@ export default function App() {
         if (complete) {
           if (scenarioStageTransitionTimerRef.current != null) window.clearInterval(scenarioStageTransitionTimerRef.current)
           scenarioStageTransitionTimerRef.current = null
+          stageOrigin.current = undefined
           window.setTimeout(() => { scenarioStageTransitionRunningRef.current = false }, 0)
         }
-      }, 200)
+      }
+      scenarioStageTransitionTimerRef.current = window.setInterval(update, 200)
+      if (recovery) update()
     }
     setAlarmLimits({ ...scenario.alarmLimits })
     setPatientTransitionSeconds(scenario.patientTransitionSeconds)
@@ -718,9 +739,7 @@ export default function App() {
   }, [teachingSession.candidateOesophagealPressureAllowed])
 
   const simulationStateRef = useRef(createSimulationState())
-  const simulationTimeRef = useRef(0)
   const effectivePatientRef = useRef<PatientSettings>({ ...patient })
-  const patientTransitionRef = useRef<{ from: PatientSettings; to: PatientSettings; start: number; duration: number } | null>(null)
   const scenarioStageTransitionTimerRef = useRef<number | null>(null)
   const scenarioStageTransitionRunningRef = useRef(false)
   const alarmSilenceLongPressTimeoutRef = useRef<number | null>(null)
@@ -756,7 +775,31 @@ export default function App() {
     eduventPersistence.writeNumber('patient-transition-seconds', patientTransitionSeconds)
   }, [patientTransitionSeconds])
 
+  const localScope = dynamicScenarioDiagnostic || new URLSearchParams(location.search).has('assignment') ||
+    new URLSearchParams(location.search).has('scenario') ? null
+    : teachingSession.role === 'standalone' ? 'mv:standalone'
+    : teachingSession.runtimeMode === 'teaching' && teachingSession.session
+      ? 'mv:' + teachingSession.session.id + ':' + teachingSession.role : null
+  useLocalTransition(localScope, () => ({ ramp: patientTransitionRef.current, time: simulationTimeRef.current }),
+    validMvPatient, saved => {
+      pendingRecovery.current = { target: saved.target, saved: { ...saved, generation: 0 } }
+      setPatient(saved.target)
+      setPatientTransitionSeconds(saved.ramp.duration)
+    })
+
   useEffect(() => {
+    const restored = pendingRecovery.current
+    if (restored) {
+      if (patient !== restored.target) return
+      pendingRecovery.current = null
+      const saved = restored.saved
+      const origin = scenarioClockOriginRef.current
+      const now = Math.max(saved?.time ?? 0, simulationTimeRef.current - origin)
+      const ramp = saved && recoverRamp(saved.ramp, patient, now, validMvPatient, simulationTimeRef.current - now)
+      patientTransitionRef.current = ramp
+      effectivePatientRef.current = ramp ? interpolatePatientSettings(ramp.from, patient, (simulationTimeRef.current - ramp.start) / ramp.duration) : patient
+      return
+    }
     if (scenarioStageTransitionRunningRef.current) {
       effectivePatientRef.current = { ...patient }
       patientTransitionRef.current = null
@@ -1514,6 +1557,7 @@ export default function App() {
               role={teachingSession.role}
               sessionId={teachingSession.session?.id ?? null}
               currentScenario={currentInstructorScenario}
+              readTransition={() => ({ stage: stageOrigin.current, manual: captureRamp(patientTransitionRef.current, scenarioClockOriginRef.current) })}
               onLoadScenario={loadInstructorScenario}
               simulationPaused={simulationPaused}
               onSimulationPausedChange={setSimulationPaused}

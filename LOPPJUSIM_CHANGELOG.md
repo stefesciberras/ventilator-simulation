@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.38 — Step 8B: recover active physiological transitions (29 December 2026)
+
+- Fix the Anaesth Simulation refresh jump. The instructor's authenticated patient snapshot now includes the original inputs, simulation start and duration of an active transition. A refreshed or late monitor evaluates it at the recovered clock time, not at the target or at the start of a new ramp.
+- Keep manual recovery local outside shared Simulation. Resume authored stages and intervening manual edits using their existing variable policies. Keep assignment checkpoints separate by tab and assignment, and allow subsequent refreshes to save new progress.
+- Adapt MV patient settings and scenario checkpoints to the same recovery contract, accounting for the model's sample window. No database migration or additional clock polling is introduced.
+- Cover candidate and instructor refresh, pause, target changes, reset, invalid data, independent durations and repeated recovery. No changes to physiology, alarm algorithms, drug effects, waveform generation or the BIS recovery path.
+
 ## 1.3.1.37 — Anaesth V3 Simulation connection fix (29 December 2026)
 
 - Accept and forward the instructor clock on publish and the candidate clock revision on follow. The V3 gateway previously rejected these fields alongside normal monitor exchanges, leaving the candidate paused at the initial 8-second display.

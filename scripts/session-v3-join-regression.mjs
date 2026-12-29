@@ -398,28 +398,46 @@ try {
   const instructor = { ...monitorData, session: opened.session, writer }
   const candidate = { ...monitorData, claim, sequence: 0, clockRevision: 0 }
   const clock = { elapsedMs: 18000, speed: 1, paused: false, generation: 0, revision: 1 }
-  const firstPublish = await request('publish', { ...instructor, snapshot: settings, clock }, 200)
+  const ramp = { from: { ...settings.patient, heartRate: 70 }, start: 13, duration: 10 }
+  const activeRamp = { ...settings, transition: 10, ramp }
+  const firstPublish = await request('publish', { ...instructor, snapshot: activeRamp, clock }, 200)
   assert.equal(firstPublish.clockRevision, 1)
   const firstFollow = await request('follow', candidate, 200)
   assert.equal(firstFollow.online, true)
-  assert.deepEqual(firstFollow.snapshot, settings)
+  assert.deepEqual(firstFollow.snapshot, activeRamp)
   assert.equal(firstFollow.clock.revision, 1)
   assert.ok(firstFollow.clock.elapsedMs >= 18000)
   assert.equal(firstFollow.interventions.head, 0)
   assert.ok(firstFollow.nibp && firstFollow.tof && firstFollow.alarmLimits)
   assert.equal((await request('publish', instructor, 200)).clockRequested, true)
   const pausedClock = { ...clock, paused: true, elapsedMs: 22000, revision: 2 }
-  await request('publish', { ...instructor, sequence: 2, snapshot: { ...settings, paused: true }, clock: pausedClock }, 200)
+  await request('publish', { ...instructor, sequence: 2, snapshot: { ...activeRamp, paused: true }, clock: pausedClock }, 200)
   const reconnect = await request('follow', candidate, 200)
   assert.deepEqual(reconnect.clock, pausedClock)
   assert.equal(reconnect.snapshot.paused, true)
   assert.equal((await request('follow', { ...candidate, sequence: 2, clockRevision: 2 }, 200)).clock, undefined)
+  assert.deepEqual(reconnect.snapshot.ramp, ramp)
+  await request('follow', { ...candidate, snapshot: activeRamp }, 400)
+  for (const invalid of [{ start: -1 }, { duration: 0 }, { duration: 7 }, { from: { heartRate: 70 } },
+    { from: { ...ramp.from, extra: 0 } }, { extra: 1 }]) {
+    await request('publish', { ...instructor, sequence: 3, snapshot: { ...activeRamp, ramp: { ...ramp, ...invalid } } }, 400)
+  }
   await request('follow', { ...candidate, clock }, 400)
   await request('publish', { ...instructor, sequence: 2, clockRevision: 2 }, 400)
   await request('publish', { ...instructor, sequence: 2, writer: claim, clock }, 410)
   await request('publish', { ...instructor, sequence: 2, clock: { ...clock, elapsedMs: -1 } }, 400)
   await request('follow', { ...candidate, clockRevision: -1 }, 400)
   await request('heartbeat', { room: opened.room, claim, clockRevision: 0 }, 400)
+  const reattached = await host('attach', { session: opened.session })
+  assert.deepEqual(reattached.snapshot.ramp, ramp)
+  const restoredHost = { ...instructor, writer: reattached.writer, sequence: reattached.sequence }
+  const attachedReply = await request('publish', restoredHost, 200)
+  const transitionReset = crypto.randomUUID()
+  const restarted = await request('publish', { ...restoredHost,
+    interventions: { ...instructor.interventions, scope: attachedReply.interventions.scope, reset: transitionReset },
+  }, 200)
+  assert.equal(restarted.interventions.reset, transitionReset)
+  assert.equal((await host('attach', { session: opened.session })).snapshot.ramp, undefined)
   await host('end', { session: opened.session })
   console.log('Anaesth V3 gateway: live clock, pause, recovery and writer authority with full monitor data passed.')
 } finally {

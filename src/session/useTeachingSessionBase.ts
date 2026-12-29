@@ -1,3 +1,4 @@
+import { readMv, type MvPatient, type MvCheckpoint } from '../eduvent/transitionRecovery'
 import { sharesAlarmLimits } from '../alarms/alarmSessionPolicy'
 import { useTeachingClock, type TeachingAnchor } from '../teaching/session/useTeachingClock'
 import type { LoppjuSimRuntimeMode } from '../core/runtimeModes'
@@ -42,7 +43,8 @@ interface UseTeachingSessionArgs {
   ventilator: VentilatorSettings
   alarmLimits: AlarmLimits
   patientTransitionSeconds: number
-  setPatient: (next: PatientSettings) => void
+  readTransition: (generation: number) => MvCheckpoint | undefined
+  setPatient: (next: PatientSettings, recovery?: MvCheckpoint | null) => void
   setVentilator: (next: VentilatorSettings) => void
   setAlarmLimits: (next: AlarmLimits) => void
   setPatientTransitionSeconds: (seconds: number) => void
@@ -75,6 +77,7 @@ export function useTeachingSession({
   ventilator,
   alarmLimits,
   patientTransitionSeconds,
+  readTransition,
   setPatient,
   setVentilator,
   setAlarmLimits,
@@ -105,6 +108,8 @@ export function useTeachingSession({
   const simulationPausedRef = useRef(simulationPaused)
   const scenarioElapsedMsRef = useRef(0)
   const simulationSpeedRef = useRef<SimulationSpeed>(simulationSpeed)
+  const transitionRef = useRef(readTransition)
+  transitionRef.current = readTransition
   const patientRevisionRef = useRef(0)
   const ventilatorRevisionRef = useRef(0)
   const alarmRevisionRef = useRef(0)
@@ -142,6 +147,11 @@ export function useTeachingSession({
         alarmRevisionRef.current = Number(row.alarm_revision ?? 0)
         pauseRevisionRef.current = Number(row.pause_revision ?? 0)
         if (phase === 'resume' || !input) {
+          if (row.sync_patient && row.session_clock?.mode === 'simulation' && row.patient_settings?.transitionRecovery) {
+            const { transitionRecovery, ...settings } = row.patient_settings
+            setPatient(settings, readMv(transitionRecovery, row.session_clock, row.transition_ms ?? 0))
+            setPatientTransitionSeconds(Math.max(0, Math.round((row.transition_ms ?? 0) / 1000)))
+          }
           setSimulationPaused(row.session_clock?.paused ?? Boolean(row.simulation_paused))
           if (isSimulationSpeed(row.session_clock?.speed)) setSimulationSpeed(row.session_clock.speed)
           return row
@@ -226,6 +236,13 @@ export function useTeachingSession({
     setLiveAnchor(undefined)
   }, [role])
 
+  const sessionPatient = (row: TeachingSessionRow, settings: PatientSettings): MvPatient => {
+    const clock = publishedClockRef.current ?? row.session_clock
+    if ((clock?.mode ?? mode) !== 'simulation') return settings
+    const transitionRecovery = transitionRef.current(clock?.generation ?? 0)
+    return transitionRecovery ? { ...settings, transitionRecovery } : settings
+  }
+
   const buildLocalRuntimeSnapshot = (row = sessionRef.current): LocalRuntimeSnapshot | null => {
     if (!row) return null
     return {
@@ -240,6 +257,8 @@ export function useTeachingSession({
       scenarioElapsedMs: Math.max(0, Math.round(scenarioElapsedMsRef.current)),
       simulationSpeed: simulationSpeedRef.current,
       patient: patientRef.current,
+      patientTransition: row.sync_patient && mode === 'simulation'
+        ? transitionRef.current(publishedClockRef.current?.generation ?? row.session_clock?.generation ?? 0) : undefined,
       ventilator: ventilatorRef.current,
       alarmLimits: alarmLimitsRef.current,
       patientTransitionMs: Math.max(0, Math.round(patientTransitionSecondsRef.current * 1000)),
@@ -302,7 +321,8 @@ export function useTeachingSession({
 
     if (snapshot.policy.syncPatient) {
       suppressPatientBroadcastRef.current = true
-      setPatient(snapshot.patient)
+      const simulation = (snapshot.clock?.mode ?? getNegotiatedLocalSessionRuntimeMode(snapshot.sessionId) ?? mode) === 'simulation'
+      setPatient(snapshot.patient, simulation ? readMv(snapshot.patientTransition, snapshot.clock, snapshot.patientTransitionMs) : undefined)
       setPatientTransitionSeconds(Math.max(0, Math.round(snapshot.patientTransitionMs / 1000)))
       window.setTimeout(() => { suppressPatientBroadcastRef.current = false }, 0)
     }
@@ -408,7 +428,9 @@ export function useTeachingSession({
 
     if (next.sync_patient && next.patient_settings && patientChanged) {
       suppressPatientBroadcastRef.current = true
-      setPatient(next.patient_settings)
+      const { transitionRecovery, ...settings } = next.patient_settings
+      const simulation = (next.session_clock?.mode ?? getNegotiatedLocalSessionRuntimeMode(next.id) ?? mode) === 'simulation'
+      setPatient(settings, simulation ? readMv(transitionRecovery, next.session_clock, next.transition_ms ?? 0) : undefined)
       setPatientTransitionSeconds(Math.max(0, Math.round((next.transition_ms ?? 0) / 1000)))
       window.setTimeout(() => { suppressPatientBroadcastRef.current = false }, 0)
     }
@@ -514,7 +536,7 @@ export function useTeachingSession({
 
     if (patch.syncPatient === true && !current.sync_patient) {
       patientRevisionRef.current += 1
-      databasePatch.patient_settings = patient
+      databasePatch.patient_settings = sessionPatient(current, patient)
       databasePatch.patient_revision = patientRevisionRef.current
       databasePatch.transition_ms = patientTransitionSeconds * 1000
     }
@@ -549,7 +571,7 @@ export function useTeachingSession({
     const patch: Partial<TeachingSessionRow> = {}
     if (current.sync_patient) {
       patientRevisionRef.current += 1
-      patch.patient_settings = patient
+      patch.patient_settings = sessionPatient(current, patient)
       patch.patient_revision = patientRevisionRef.current
       patch.transition_ms = patientTransitionSeconds * 1000
     }
@@ -583,7 +605,7 @@ export function useTeachingSession({
       patientRevisionRef.current += 1
       try {
         const next = await updateTeachingSession(latest.id, {
-          patient_settings: patient,
+          patient_settings: sessionPatient(latest, patient),
           patient_revision: patientRevisionRef.current,
           transition_ms: patientTransitionSeconds * 1000,
         })

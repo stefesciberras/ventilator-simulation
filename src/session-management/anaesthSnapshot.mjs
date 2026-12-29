@@ -1,3 +1,5 @@
+import { validRamp } from '../core/transitionRecovery.mjs'
+
 // Transport only. Do not copy action runtime, alarms, waveform history or scores.
 const fields = {
   heartRate: 'number', rhythm: ['sinus', 'sinus-bradycardia', 'sinus-tachycardia', 'atrial-flutter',
@@ -30,10 +32,24 @@ function matches(value, shape) {
     Object.keys(value).every(key => Object.hasOwn(shape, key) && matches(value[key], shape[key]))
 }
 
+const vitalKeys = ['heartRate', 'systolicPressure', 'diastolicPressure', 'rhythm', 'spo2', 'peripheralPerfusion']
+const vitalShape = Object.fromEntries(vitalKeys.map(k => [k, fields[k]]))
+export function vitalInputs(patient) {
+  return Object.fromEntries(vitalKeys.map(k => [k, patient[k]]))
+}
+export function validMonitorPatient(value) {
+  return matches(value, fields) && vitalKeys.every(key => Object.hasOwn(value, key))
+}
+export function validVitals(value) {
+  return matches(value, vitalShape) && vitalKeys.every(key => Object.hasOwn(value, key))
+}
+
 export function validSnapshot(value) {
-  if (!value || !matches(value, { patient: fields, paused: [true, false], speed: [0.5, 1, 1.5, 2, 4], transition: [0, 5, 10, 30, 60] })) return false
+  if (value?.ramp !== undefined && (!validRamp(value.ramp, validVitals) ||
+      ![5, 10, 30, 60].includes(value.ramp.duration) || !value.transition)) return false
+  if (!value || !matches(value, { patient: fields, ramp: { from: vitalShape, start: 'number', duration: 'number' }, paused: [true, false], speed: [0.5, 1, 1.5, 2, 4], transition: [0, 5, 10, 30, 60] })) return false
   return ['paused', 'speed', 'transition', 'patient'].every(k => Object.hasOwn(value, k)) &&
-    ['heartRate', 'systolicPressure', 'diastolicPressure', 'rhythm', 'spo2', 'peripheralPerfusion'].every(k => Object.hasOwn(value.patient, k))
+    vitalKeys.every(k => Object.hasOwn(value.patient, k))
 }
 
 // Only controls exposed by the active Anaesth ventilator mode are writable.

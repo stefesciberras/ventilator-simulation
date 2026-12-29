@@ -30,6 +30,7 @@ export interface LocalRuntimeSnapshot {
   scenarioElapsedMs?: number
   simulationSpeed?: SimulationSpeed
   patient: PatientSettings
+  patientTransition?: import('../eduvent/transitionRecovery').MvCheckpoint
   ventilator: VentilatorSettings
   alarmLimits: AlarmLimits
   patientTransitionMs: number
