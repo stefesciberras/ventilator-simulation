@@ -1,23 +1,24 @@
 import { build } from 'esbuild'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { JSDOM } from 'jsdom'
 
-const tempDirectory = await mkdtemp(path.join(tmpdir(), 'alarm-display-priority-regression-'))
-const outfile = path.join(tempDirectory, 'regression.mjs')
+const { outputFiles } = await build({
+  entryPoints: ['scripts/alarm-display-priority-regression.ts'],
+  bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+  define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"development"' },
+})
 
+const { window } = new JSDOM('<div id="root"></div>', {
+  url: 'https://test.invalid/', runScripts: 'outside-only', pretendToBeVisual: true,
+})
+window.IS_REACT_ACT_ENVIRONMENT = true
+window.fetch = async () => { throw new Error('No network in the alarm display regression') }
+window.MessageChannel = class {
+  port1 = {}
+  port2 = { postMessage: () => queueMicrotask(() => this.port1.onmessage()) }
+}
 try {
-  await build({
-    entryPoints: ['scripts/alarm-display-priority-regression.ts'],
-    outfile,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node20',
-    logLevel: 'silent',
-  })
-  await import(`${pathToFileURL(outfile).href}?run=${Date.now()}`)
+  window.eval(outputFiles[0].text)
+  await window.checkAlarmDisplay()
 } finally {
-  await rm(tempDirectory, { recursive: true, force: true })
+  window.close()
 }

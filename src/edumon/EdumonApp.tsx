@@ -833,7 +833,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
 
   return (
     <Profiler id="anaesth-v2-root" onRender={onV2Profile}>
-    <main className={`app-shell edumon-app-shell edumon-module-${module.id}`}>
+    <main className={`app-shell edumon-app-shell edumon-module-${module.id}`}
+      data-active-alarm-keys={alarmController.activeKeys.join(' ')}>
       {v2PreviewEnabled && (
         <Profiler id="anaesth-v2-preview" onRender={onV2Profile}>
         <AnaesthSessionV2Preview

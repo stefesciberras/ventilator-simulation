@@ -4,16 +4,8 @@ export type SharedAlarmMetricHighlightLevel = 'yellow' | 'red'
 
 export interface SharedAlarmMetricHighlightRule {
   selector: string
-  yellowLabels?: readonly string[]
-  redLabels?: readonly string[]
-}
-
-function normaliseAlarmText(value: string) {
-  return value.toUpperCase().replaceAll('₂', '2')
-}
-
-function labelMatches(alarmText: string, labels: readonly string[] | undefined) {
-  return Boolean(labels?.some((label) => alarmText.includes(normaliseAlarmText(label))))
+  yellowKeys?: readonly string[]
+  redKeys?: readonly string[]
 }
 
 function existingEduventLevel(element: Element): SharedAlarmMetricHighlightLevel | null {
@@ -41,22 +33,15 @@ export function SharedAlarmMetricHighlight({ rules = [] }: { rules?: readonly Sh
         if (level) desired.set(element, level)
       })
 
-      // Products whose alarm controller exposes aggregate banner labels can
-      // register label-to-metric rules without duplicating highlight styling.
-      const alarmText = normaliseAlarmText(
-        Array.from(root.querySelectorAll('.alarm-banner strong'))
-          .map((element) => element.textContent ?? '')
-          .join(' • '),
-      )
-
-      for (const rule of rules) {
-        const level: SharedAlarmMetricHighlightLevel | null = labelMatches(alarmText, rule.redLabels)
-          ? 'red'
-          : labelMatches(alarmText, rule.yellowLabels)
-            ? 'yellow'
-            : null
-        if (!level) continue
-        root.querySelectorAll(rule.selector).forEach((element) => desired.set(element, level))
+      // The banner shows one message, possibly retained. Use all live keys
+      // from the owning monitor, including when its banner text is unchanged.
+      for (const monitor of root.querySelectorAll('[data-active-alarm-keys]')) {
+        const keys = new Set(monitor.getAttribute('data-active-alarm-keys')?.split(' '))
+        for (const rule of rules) {
+          const level = rule.redKeys?.some(key => keys.has(key)) ? 'red'
+            : rule.yellowKeys?.some(key => keys.has(key)) ? 'yellow' : null
+          if (level) monitor.querySelectorAll(rule.selector).forEach(element => desired.set(element, level))
+        }
       }
 
       root.querySelectorAll('[data-edusim-alarm-highlight="managed"]').forEach((element) => {
@@ -87,7 +72,7 @@ export function SharedAlarmMetricHighlight({ rules = [] }: { rules?: readonly Sh
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ['class', 'data-active-alarm-keys'],
     })
 
     applyHighlights()
