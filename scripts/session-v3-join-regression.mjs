@@ -385,6 +385,43 @@ try {
   await host('end', { session }, 410)
   await host('end', { session: newRoom.session })
   await testInterventions(request, host, settings)
+  // The actual monitor sends clock data alongside other exchanges. A direct
+  // room test cannot detect rejection or loss at the public Worker gateway.
+  const opened = await host('start')
+  const claim = key()
+  await request('join', { room: opened.room, claim, ticket: opened.ticket }, 200)
+  const { writer } = await host('attach', { session: opened.session })
+  const monitorData = {
+    room: opened.room, sequence: 1, interventions: { v: 2, catalogue: key(), after: 0 },
+    nibp: { revision: 0 }, tof: true, alarmLimits: { revision: 0, values },
+  }
+  const instructor = { ...monitorData, session: opened.session, writer }
+  const candidate = { ...monitorData, claim, sequence: 0, clockRevision: 0 }
+  const clock = { elapsedMs: 18000, speed: 1, paused: false, generation: 0, revision: 1 }
+  const firstPublish = await request('publish', { ...instructor, snapshot: settings, clock }, 200)
+  assert.equal(firstPublish.clockRevision, 1)
+  const firstFollow = await request('follow', candidate, 200)
+  assert.equal(firstFollow.online, true)
+  assert.deepEqual(firstFollow.snapshot, settings)
+  assert.equal(firstFollow.clock.revision, 1)
+  assert.ok(firstFollow.clock.elapsedMs >= 18000)
+  assert.equal(firstFollow.interventions.head, 0)
+  assert.ok(firstFollow.nibp && firstFollow.tof && firstFollow.alarmLimits)
+  assert.equal((await request('publish', instructor, 200)).clockRequested, true)
+  const pausedClock = { ...clock, paused: true, elapsedMs: 22000, revision: 2 }
+  await request('publish', { ...instructor, sequence: 2, snapshot: { ...settings, paused: true }, clock: pausedClock }, 200)
+  const reconnect = await request('follow', candidate, 200)
+  assert.deepEqual(reconnect.clock, pausedClock)
+  assert.equal(reconnect.snapshot.paused, true)
+  assert.equal((await request('follow', { ...candidate, sequence: 2, clockRevision: 2 }, 200)).clock, undefined)
+  await request('follow', { ...candidate, clock }, 400)
+  await request('publish', { ...instructor, sequence: 2, clockRevision: 2 }, 400)
+  await request('publish', { ...instructor, sequence: 2, writer: claim, clock }, 410)
+  await request('publish', { ...instructor, sequence: 2, clock: { ...clock, elapsedMs: -1 } }, 400)
+  await request('follow', { ...candidate, clockRevision: -1 }, 400)
+  await request('heartbeat', { room: opened.room, claim, clockRevision: 0 }, 400)
+  await host('end', { session: opened.session })
+  console.log('Anaesth V3 gateway: live clock, pause, recovery and writer authority with full monitor data passed.')
 } finally {
   await mf.dispose()
 }

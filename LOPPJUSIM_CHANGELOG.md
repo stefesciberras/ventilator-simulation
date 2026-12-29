@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.37 — Anaesth V3 Simulation connection fix (29 December 2026)
+
+- Accept and forward the instructor clock on publish and the candidate clock revision on follow. The V3 gateway previously rejected these fields alongside normal monitor exchanges, leaving the candidate paused at the initial 8-second display.
+- Exercise the Worker gateway and room together with a running instructor, candidate join, pause and recovery, including interventions, NIBP, TOF and alarm limits. Preserve writer checks, local timing and existing polling.
+
 ## 1.3.1.36 — General configuration foundation (29 December 2026)
 
 - Add the [configuration contracts and registry](docs/CONFIGURATION.md) with Alarms as the first module. Derive defaults from the existing catalogue and validate MV, Anaesth and ICU values without changing the running simulator.
