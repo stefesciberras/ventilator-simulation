@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.36 — General configuration foundation (29 December 2026)
+
+- Add the [configuration contracts and registry](docs/CONFIGURATION.md) with Alarms as the first module. Derive defaults from the existing catalogue and validate MV, Anaesth and ICU values without changing the running simulator.
+- Define factory, organisation, instructor and temporary session precedence. Reuse organisation owner/admin membership for centre administration and keep personal settings private. No platform owner role.
+- Define versioned draft, publication, history and rollback interfaces without a persistence adapter or database overrides. Add automated checks for validation, access, scope isolation and revision precedence.
+
 ## 1.3.1.35 — Alarm priorities and reset to defaults (29 December 2026)
 
 - Centralise the MV, Anaesth and ICU alarm catalogue and default limits. See [Alarm configuration](ALARM_CONFIGURATION.md) for all proposed rankings and defaults.
