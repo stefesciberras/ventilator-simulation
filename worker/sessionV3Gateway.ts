@@ -75,9 +75,10 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   // Only an instructor checkpoint needs the larger body allowance.
   if (action === 'publish' && input.interventions?.v !== 2 &&
       new TextEncoder().encode(JSON.stringify(input)).length > 4096) return fail(400, 'Invalid request')
-  if (input.interventions !== undefined || input.nibp !== undefined || input.tof !== undefined || input.alarmLimits !== undefined) {
-    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions', 'nibp', 'tof', 'alarmLimits']
-      : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions', 'nibp', 'tof', 'alarmLimits'] : []
+  if (input.interventions !== undefined || input.nibp !== undefined || input.tof !== undefined || input.alarmLimits !== undefined ||
+      input.clock !== undefined || input.clockRevision !== undefined) {
+    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clock']
+      : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clockRevision'] : []
     if (Object.keys(input).some(key => !allowed.includes(key))) return fail(400, 'Invalid intervention request')
   }
   let id: RoomId
@@ -100,6 +101,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     const fields = {
       session: input.session, revision: input.revision, ticket: input.ticket,
       claim: input.claim, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
+      clock: input.clock, clockRevision: input.clockRevision,
       change: input.change, base: input.base, interventions: input.interventions, nibp: input.nibp, tof: input.tof, alarmLimits: input.alarmLimits,
     }
     const response = await rooms.get(id).fetch(new Request('https://room.internal/' + action, {

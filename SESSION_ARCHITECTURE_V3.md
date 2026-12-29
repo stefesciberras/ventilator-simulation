@@ -1,5 +1,9 @@
 # loppjuSIM session management V3
 
+## 1.3.1.37 — Anaesth V3 gateway
+
+The public Worker forwards `clock` only on `publish` and `clockRevision` only on `follow`, including when the same requests carry interventions, NIBP, TOF and alarm limits. The room still validates the clock, instructor writer and candidate claim. The first 8 seconds on the monitor are the initial trace window, not a connection acknowledgement. The regression exercises both the gateway and the room; direct room tests alone cannot verify the gateway allowlist.
+
 ## 1.3.1.34 — Instructor time and recovery
 
 `src/core/sessionClock.mjs` defines the common clock policy. Time is simulation milliseconds, not a browser wall-clock timestamp. A reference holds elapsed time, speed, paused state, generation and revision. Each device advances locally using monotonic time. The instructor supplies a new reference at initial connection, recovery, pause/resume, speed changes or a new generation, and at most once per 30 seconds for routine drift checks while running. This does not change the existing transport polling cadence.
