@@ -1,25 +1,26 @@
-/* The two columns have the same available height, padding and track rules.
-   Hidden monitors remove both the trace and value; their order is shared.
-   Keep the existing three-row minimum and add equal tracks for CO2 and BIS. */
+/* ECG and pleth are always present. Reserve at least three slots. Count only
+   enabled traces, not portal order or the contents of the numerical tiles. */
 .edumon-monitor-body {
+  --monitor-tracks: repeat(3, minmax(0, 1fr));
   width: 100%;
   min-width: 0;
-  grid-template-rows: minmax(0, 1fr);
 }
 
-.edumon-monitor-body > .edumon-waveform-area,
-.edumon-monitor-body > .edumon-measurements {
-  display: grid !important;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: repeat(3, minmax(0, 1fr)) !important;
-  grid-auto-rows: minmax(0, 1fr) !important;
-  grid-auto-flow: row;
-  align-content: stretch;
-  align-items: stretch;
-  gap: 0;
-  min-height: 0;
-  min-width: 0;
-  padding-block: 8px 0;
+html[data-edumon-monitor-inv-bp='true']:not([data-edumon-invasive-bp-visible='false'])
+  .edumon-monitor-body:has(.edumon-trace-bis),
+html[data-edumon-monitor-capnography='true']
+  .edumon-monitor-body:has(.edumon-trace-capnography):has(.edumon-trace-bis),
+html[data-edumon-monitor-inv-bp='true']:not([data-edumon-invasive-bp-visible='false'])[data-edumon-monitor-capnography='true']
+  .edumon-monitor-body:has(.edumon-trace-capnography) {
+  --monitor-tracks: repeat(4, minmax(0, 1fr));
+}
+
+html[data-edumon-monitor-inv-bp='true']:not([data-edumon-invasive-bp-visible='false'])[data-edumon-monitor-capnography='true']
+  .edumon-monitor-body:has(.edumon-trace-capnography):has(.edumon-trace-bis) {
+  --monitor-tracks: repeat(5, minmax(0, 1fr));
+}
+
+.edumon-monitor-body > :is(.edumon-waveform-area, .edumon-measurements) {
   overflow: hidden;
 }
 
@@ -28,15 +29,11 @@
   border-left: 1px solid #253139;
 }
 
-.edumon-monitor-body .edumon-trace,
-.edumon-monitor-body .edumon-value-panel {
+.edumon-monitor-body :is(.edumon-trace, .edumon-value-panel) {
   min-height: 0;
   min-width: 0;
   height: auto !important;
   max-height: none;
+  overflow: hidden;
   align-self: stretch;
-}
-
-.edumon-monitor-body .edumon-measurements > .metrics-actions {
-  display: none !important;
 }

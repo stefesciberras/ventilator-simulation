@@ -93,7 +93,7 @@
 
 .edumon-waveform-area {
   min-height: 0;
-  padding: 8px 15px 0;
+  padding-inline: 15px;
 }
 
 .edumon-trace {

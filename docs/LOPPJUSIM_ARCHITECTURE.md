@@ -513,6 +513,14 @@ Anaesth uses the common monitor/physiology architecture with anaesthesia-specifi
 
 ITU shares the common monitor/physiology architecture while exposing ICU-specific controls and clinical behavior. It uses the same shared scenario, action/effect, session and logging contracts as Anaesth, with physiology-specific interpretation remaining product-owned.
 
+### 9.4 Monitor presentation across products and modes
+
+The full monitor uses [shared row tracks](../src/components/MonitorRows.css) in every mode and role. A product supplies one track list. The waveform and measurement columns use the same parent grid via CSS subgrid, with a shared track-list fallback. Content changes, highlights, viewport changes and refresh must not cause either column to measure or resize the other. The instructor's readings-only console has no waveform column and retains its own list layout.
+
+- **Anaesth and ITU** (routes `/edumon/ana` and `/edumon/icu`): keep at least three equal slots. ECG/HR, ART, pleth/SpO₂, capnography/EtCO₂ and BIS use matching order, including optional portals. Hidden pairs do not consume additional slots. Temperature and NIBP are not waveform rows.
+- **MV** (`/eduvent`): pressure groups Ppeak, PEEP and Pmean; flow groups RR, minute ventilation and measured I:E. Volume and CO₂ follow the selected order. A band can contain supplemental readings such as SpO₂; Pes has no separate numeric tile. The wrapping trace selector uses its own track, not a reading. The shared boundary is the **band**, not each individual measurement inside it.
+- **Verification**: run `npm run test:geometry` after installing Playwright 1.56.1 and Chromium (see [Build](../.github/workflows/build.yml)). The browser test uses local bundled components and a stub V3 room, not a live session. It compares top, bottom and height, not just computed CSS declarations.
+
 ## 10. Supabase responsibilities
 
 Supabase is a durable platform service, not the physiology engine.

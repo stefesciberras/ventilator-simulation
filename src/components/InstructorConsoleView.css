@@ -139,7 +139,6 @@
   border-radius: 8px;
 }
 
-.shared-instructor-console-state .metrics-spacer,
 .shared-instructor-console-state .cursor-hint,
 .shared-instructor-console-state .metrics-actions {
   display: none !important;

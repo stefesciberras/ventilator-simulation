@@ -21,9 +21,13 @@ const desktopLayout = read('src/edumon/edumon-console-parity.css')
 const workspaceShell = read('src/components/SimulationWorkspaceShell.tsx')
 const rows = read('src/edumon/edumon-monitor-row-alignment.css')
 const mobile = read('src/edumon/mobile-display-fixes.css')
-assert(rows.includes('.edumon-monitor-body > .edumon-waveform-area,\n.edumon-monitor-body > .edumon-measurements {') &&
-  rows.includes('display: grid !important') && rows.includes('grid-auto-rows: minmax(0, 1fr) !important'),
-  'EDUMON waveforms and readings must use the same grid, including a fifth row')
+const sharedRows = read('src/components/MonitorRows.css')
+const mv = read('src/App.tsx')
+assert(app.includes('edumon-monitor-body monitor-rows') && mv.includes('teaching-laser-target monitor-rows') &&
+  sharedRows.includes('grid-template-rows: subgrid') && sharedRows.includes('grid-template-rows: var(--monitor-tracks)'),
+  'Both products must use the shared row tracks instead of measuring numeric tiles')
+assert(!temperature.includes('useEdumonMonitorRowSync') && [3, 4, 5].every(n => rows.includes('repeat(' + n + ', minmax(0, 1fr))')),
+  'EDUMON must keep its three-slot minimum, grow with optional traces and not use a height observer')
 assert(!mobile.includes('grid-auto-rows: 0') && !mobile.includes('grid-template-rows: repeat(5'),
   'tablet layout must not collapse extra readings or reserve unused slots')
 assert(!desktopLayout.includes('width: 100vw;'), 'the EDUMON display must fit inside the padded mobile shell')

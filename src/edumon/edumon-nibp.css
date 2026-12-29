@@ -20,20 +20,6 @@
   overflow: hidden !important;
 }
 
-.edumon-waveform-area,
-.edumon-measurements {
-  min-height: 0 !important;
-  height: 100% !important;
-  grid-template-rows: repeat(5, minmax(0, 1fr)) !important;
-}
-
-.edumon-trace,
-.edumon-value-panel {
-  min-height: 0 !important;
-  height: auto !important;
-  overflow: hidden;
-}
-
 .edumon-control-strip > button.edumon-control-tile.disabled[title^='NIBP will be enabled'] {
   display: none;
 }

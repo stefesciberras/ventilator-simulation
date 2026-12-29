@@ -1,0 +1,40 @@
+/* Each monitor supplies its track list once. Keep the column hosts for
+   portals, padding and overlays; neither column measures or resizes the other.
+   The instructor's readings-only console intentionally has no trace column. */
+.monitor-rows {
+  grid-template-rows: var(--monitor-tracks);
+  padding-top: 8px;
+}
+
+.monitor-rows > :is(.waveforms, .metrics-panel) {
+  display: grid;
+  grid-row: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--monitor-tracks);
+  align-items: stretch;
+  align-content: start;
+  min-height: 0;
+  min-width: 0;
+  padding-block: 0;
+  gap: 0;
+}
+
+.monitor-rows > .waveforms { grid-column: 1; }
+.monitor-rows > .metrics-panel { grid-column: 2; }
+
+@supports (grid-template-rows: subgrid) {
+  .monitor-rows > :is(.waveforms, .metrics-panel) {
+    grid-template-rows: subgrid;
+  }
+}
+
+.shared-instructor-console-state .monitor-rows {
+  padding-top: 0;
+}
+
+.shared-instructor-console-state .monitor-rows > .metrics-panel {
+  grid-area: auto;
+  grid-template-rows: none;
+  gap: 6px;
+  padding: 8px;
+}
