@@ -1,3 +1,4 @@
+import { sharesAlarmLimits } from '../alarms/alarmSessionPolicy'
 import { useTeachingClock, type TeachingAnchor } from '../teaching/session/useTeachingClock'
 import type { LoppjuSimRuntimeMode } from '../core/runtimeModes'
 import { useEffect, useRef, useState } from 'react'
@@ -186,6 +187,11 @@ export function useTeachingSession({
     : coreConnection
   const error = hostError ?? teachingCore.error
   const mode = runtimeMode === 'simulation' ? 'simulation' : 'teaching'
+  // Classroom sessions keep their own limits even if a legacy room has
+  // sync_alarms set. On initial join the negotiated mode may not be in
+  // React state yet, so consult the incoming session first.
+  const shareAlarmLimits = (row: TeachingSessionRow) =>
+    sharesAlarmLimits(row.session_clock?.mode ?? getNegotiatedLocalSessionRuntimeMode(row.id) ?? mode, row.sync_alarms)
   const clock = useTeachingClock({
     session, role, mode, elapsedMs: scenarioElapsedMsRef.current, originMs: clockOriginMs,
     paused: simulationPaused, speed: simulationSpeed, live: liveAnchor,
@@ -244,7 +250,7 @@ export function useTeachingSession({
         candidateCanEditPatient: Boolean(row.candidate_can_edit_patient),
         candidateCanEditVentilator: Boolean(row.candidate_can_edit_ventilator),
         candidateControlsVisible: row.candidate_controls_visible !== false,
-        syncAlarms: Boolean(row.sync_alarms),
+        syncAlarms: shareAlarmLimits(row),
         candidateCanEditAlarms: Boolean(row.candidate_can_edit_alarms),
         alarmsSilent: Boolean(row.alarms_silent),
         candidateCanEditWaveforms: Boolean(row.candidate_can_edit_waveforms),
@@ -305,7 +311,7 @@ export function useTeachingSession({
       setVentilator(snapshot.ventilator)
       window.setTimeout(() => { suppressVentilatorBroadcastRef.current = false }, 0)
     }
-    if (snapshot.policy.syncAlarms) setAlarmLimits(snapshot.alarmLimits)
+    if (sharesAlarmLimits(snapshot.clock?.mode ?? getNegotiatedLocalSessionRuntimeMode(snapshot.sessionId) ?? mode, snapshot.policy.syncAlarms)) setAlarmLimits(snapshot.alarmLimits)
     const runtimeSpeed = isSimulationSpeed(snapshot.simulationSpeed) ? snapshot.simulationSpeed : 1
     if (typeof snapshot.scenarioElapsedMs === 'number' && Number.isFinite(snapshot.scenarioElapsedMs)) {
       const anchor = snapshot.clock
@@ -413,7 +419,7 @@ export function useTeachingSession({
       window.setTimeout(() => { suppressVentilatorBroadcastRef.current = false }, 0)
     }
 
-    if (next.sync_alarms && next.alarm_settings && alarmChanged) {
+    if (shareAlarmLimits(next) && next.alarm_settings && alarmChanged) {
       setAlarmLimits(next.alarm_settings)
     }
 
@@ -517,7 +523,7 @@ export function useTeachingSession({
       databasePatch.ventilator_settings = ventilator
       databasePatch.ventilator_revision = ventilatorRevisionRef.current
     }
-    if (patch.syncAlarms === true && !current.sync_alarms) {
+    if (mode === 'simulation' && patch.syncAlarms === true && !current.sync_alarms) {
       alarmRevisionRef.current += 1
       databasePatch.alarm_settings = alarmLimits
       databasePatch.alarm_revision = alarmRevisionRef.current
@@ -552,7 +558,7 @@ export function useTeachingSession({
       patch.ventilator_settings = ventilator
       patch.ventilator_revision = ventilatorRevisionRef.current
     }
-    if (current.sync_alarms) {
+    if (shareAlarmLimits(current)) {
       alarmRevisionRef.current += 1
       patch.alarm_settings = alarmLimits
       patch.alarm_revision = alarmRevisionRef.current
@@ -618,10 +624,10 @@ export function useTeachingSession({
 
   useEffect(() => {
     const current = sessionRef.current
-    if (role !== 'instructor' || !current?.sync_alarms) return
+    if (role !== 'instructor' || !current || !shareAlarmLimits(current)) return
     const timer = window.setTimeout(async () => {
       const latest = sessionRef.current
-      if (!latest || roleRef.current !== 'instructor' || !latest.sync_alarms) return
+      if (!latest || roleRef.current !== 'instructor' || !shareAlarmLimits(latest)) return
       alarmRevisionRef.current += 1
       try {
         const next = await updateTeachingSession(latest.id, {
@@ -635,7 +641,7 @@ export function useTeachingSession({
       }
     }, 180)
     return () => window.clearTimeout(timer)
-  }, [alarmLimits, role])
+  }, [alarmLimits, role, mode, session?.sync_alarms])
 
   useEffect(() => {
     if (role !== 'instructor' || !session?.id) return
@@ -676,6 +682,7 @@ export function useTeachingSession({
     session?.candidate_can_edit_patient,
     session?.candidate_can_edit_ventilator,
     session?.sync_alarms,
+    mode,
     session?.candidate_can_edit_alarms,
     session?.alarms_silent,
     session?.candidate_can_edit_waveforms,
@@ -717,7 +724,7 @@ export function useTeachingSession({
 
   const candidateVentilatorLocked = role === 'candidate' && Boolean(session?.sync_ventilator) && !Boolean(session?.candidate_can_edit_ventilator)
   const candidatePatientLocked = role === 'candidate' && Boolean(session?.sync_patient) && !Boolean(session?.candidate_can_edit_patient)
-  const alarmSemantics = deriveAlarmSessionSemantics(role, { syncAlarms: Boolean(session?.sync_alarms), candidateCanEditAlarms: Boolean(session?.candidate_can_edit_alarms), alarmsSilent: Boolean(session?.alarms_silent) })
+  const alarmSemantics = deriveAlarmSessionSemantics(role, { syncAlarms: Boolean(session && shareAlarmLimits(session)), candidateCanEditAlarms: Boolean(session?.candidate_can_edit_alarms), alarmsSilent: Boolean(session?.alarms_silent) })
   const candidateAlarmsLocked = alarmSemantics.candidateLocked
   const candidateAlarmsSilent = alarmSemantics.forcedSilent
   const candidateWaveformsLocked = role === 'candidate' && !Boolean(session?.candidate_can_edit_waveforms)

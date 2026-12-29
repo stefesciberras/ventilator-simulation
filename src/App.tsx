@@ -1,10 +1,12 @@
+import { alarmResetLocked } from './alarms/alarmSessionPolicy'
+import { mvAlarms, mvDefaults, mvLowSpo2Threshold } from './alarms/alarmConfig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PatientControls, VentilatorControls } from './components/Controls'
 import { EduventSessionPanel } from './eduvent/EduventSessionPanel'
 import { SharedTeachingTab, SharedInstructorLiveRoom, ProductCandidateTelemetry, TeachingCandidateOverlay, TeachingLaserPointerSurface, eduventTeachingHost, useTeachingPrompts, useTeachingQuestionLibrary, type TeachingMetricSnapshot } from './teaching'
 import { useSharedAlarmController, type SharedAlarmEvaluation } from './alarms/useSharedAlarmController'
 import { SharedAlarmBanner } from './alarms/SharedAlarmBanner'
-import { VerticalDualAlarmSlider } from './alarms/SharedAlarmLimits'
+import { AlarmLimitActions, VerticalDualAlarmSlider } from './alarms/SharedAlarmLimits'
 import { InstructorAccountControls, type DynamicScenarioDiagnosticContext } from './components/InstructorAccountControls'
 import { CaseMediaPanel } from './components/CaseMediaPanel'
 import { PhysiologyMeasurementsDialog } from './components/PhysiologyMeasurementsDialog'
@@ -74,19 +76,7 @@ const waveformConfig: Record<OptionalWaveform, { label: string; unit: string; mi
 
 const initialWaveformDisplay: WaveformDisplaySettings = { third: 'volume', fourth: null }
 
-const initialAlarmLimits: AlarmLimits = {
-  pressureLimit: 40,
-  apneaTime: 30,
-  peakPressure: 35,
-  co2Min: 30,
-  co2Max: 50,
-  minuteVentilationMin: 3,
-  minuteVentilationMax: 12,
-  tidalVolumeMin: 250,
-  tidalVolumeMax: 600,
-  respiratoryRateMin: 10,
-  respiratoryRateMax: 25,
-}
+const initialAlarmLimits = mvDefaults
 const VENTILATOR_STORAGE_KEY = 'eduvent.ventilator-settings'
 const PATIENT_STORAGE_KEY = 'eduvent.patient-settings'
 const ALARM_STORAGE_KEY = 'eduvent.alarm-limits'
@@ -1002,7 +992,7 @@ export default function App() {
   const respiratoryRateAvailable = eventMeasures.respiratoryRate > 0 || currentSimulationTime >= 5
   const respiratoryRateLowAlarmActive = respiratoryRateAvailable && eventMeasures.respiratoryRate < alarmLimits.respiratoryRateMin
   const respiratoryRateHighAlarmActive = respiratoryRateAvailable && eventMeasures.respiratoryRate > alarmLimits.respiratoryRateMax
-  const spo2LowAlarmActive = latestSample?.spo2 != null && latestSample.spo2 < 85
+  const spo2LowAlarmActive = latestSample?.spo2 != null && latestSample.spo2 < mvLowSpo2Threshold
   // Reserved for upcoming scenario/instructor controls.
   const oxygenFailureActive = false
 
@@ -1025,17 +1015,17 @@ export default function App() {
   }
 
   const alarmEvaluations = useMemo<SharedAlarmEvaluation[]>(() => [
-    { key: 'apnea', label: 'APNOEA', active: apneaAlarmActive, priority: 'critical' },
-    { key: 'pressureLimit', label: 'PRESSURE LIMIT', active: pressureLimitAlarmActive, priority: 'critical', immediateCritical: true },
-    { key: 'pressure', label: 'HIGH PRESSURE', active: pressureAlarmActive, priority: 'critical', visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'minuteVentilationLow', label: 'LOW MINUTE VENTILATION', active: minuteVentilationLowAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'minuteVentilationHigh', label: 'HIGH MINUTE VENTILATION', active: minuteVentilationHighAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'tidalVolumeLow', label: 'LOW TIDAL VOLUME', active: tidalVolumeLowAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'tidalVolumeHigh', label: 'HIGH TIDAL VOLUME', active: tidalVolumeHighAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'respiratoryRateLow', label: 'LOW RESPIRATORY RATE', active: respiratoryRateLowAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'respiratoryRateHigh', label: 'HIGH RESPIRATORY RATE', active: respiratoryRateHighAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
-    { key: 'spo2Low', label: 'LOW SpO₂', active: spo2LowAlarmActive, priority: 'critical', immediateCritical: true },
-    { key: 'oxygenFailure', label: 'OXYGEN FAILURE', active: oxygenFailureActive, priority: 'critical' },
+    { ...mvAlarms.apnea, active: apneaAlarmActive },
+    { ...mvAlarms.pressureLimit, active: pressureLimitAlarmActive },
+    { ...mvAlarms.pressure, active: pressureAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.minuteVentilationLow, active: minuteVentilationLowAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.minuteVentilationHigh, active: minuteVentilationHighAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.tidalVolumeLow, active: tidalVolumeLowAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.tidalVolumeHigh, active: tidalVolumeHighAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.respiratoryRateLow, active: respiratoryRateLowAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.respiratoryRateHigh, active: respiratoryRateHighAlarmActive, visible: !suppressSecondaryAlarmsForApnea },
+    { ...mvAlarms.spo2Low, active: spo2LowAlarmActive },
+    { ...mvAlarms.oxygenFailure, active: oxygenFailureActive },
   ], [apneaAlarmActive, pressureLimitAlarmActive, pressureAlarmActive, minuteVentilationLowAlarmActive, minuteVentilationHighAlarmActive, tidalVolumeLowAlarmActive, tidalVolumeHighAlarmActive, respiratoryRateLowAlarmActive, respiratoryRateHighAlarmActive, spo2LowAlarmActive, oxygenFailureActive, suppressSecondaryAlarmsForApnea])
 
   useEffect(() => {
@@ -1064,7 +1054,7 @@ export default function App() {
     role: teachingSession.role,
     sessionId: teachingSession.session?.id ?? null,
     policy: {
-      syncAlarms: Boolean(teachingSession.session?.sync_alarms),
+      syncAlarms: sharedSimulation && Boolean(teachingSession.session?.sync_alarms),
       candidateCanEditAlarms: Boolean(teachingSession.session?.candidate_can_edit_alarms),
       alarmsSilent: Boolean(teachingSession.session?.alarms_silent),
     },
@@ -1654,7 +1644,7 @@ export default function App() {
           </div>}
           status={<div className="alarm-row">
             <div className="alarm-slot" aria-live="polite">
-              <SharedAlarmBanner level={alarmLevel} labels={alarmLabels} silenced={alarmSilenced || teachingSession.candidateAlarmsSilent} />
+              <SharedAlarmBanner level={alarmLevel} labels={alarmLabels} silenced={alarmSilenced} />
             </div>
             <button className="mobile-alarm-limits-button" type="button" disabled={teachingSession.candidateAlarmsLocked} onClick={() => setAlarmDialogOpen(true)}>Alarm limits</button>
           </div>}
@@ -1709,7 +1699,11 @@ export default function App() {
                       </div>
                     </label>
                   </div>
-                  <button className="alarm-dialog-done" type="button" onClick={() => setAlarmDialogOpen(false)}>Done</button>
+                  <AlarmLimitActions
+                    resetDisabled={teachingSession.candidateAlarmsLocked || alarmResetLocked(teachingSession.role, teachingSession.runtimeMode)}
+                    onReset={() => setAlarmLimits({ ...mvDefaults })}
+                    onClose={() => setAlarmDialogOpen(false)}
+                  />
                 </section>
               </div>
             )}

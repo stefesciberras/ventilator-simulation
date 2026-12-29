@@ -1,0 +1,98 @@
+{
+  "mvLimits": {
+    "pressureLimit": 40,
+    "apneaTime": 30,
+    "peakPressure": 35,
+    "co2Min": 30,
+    "co2Max": 50,
+    "minuteVentilationMin": 3,
+    "minuteVentilationMax": 12,
+    "tidalVolumeMin": 250,
+    "tidalVolumeMax": 600,
+    "respiratoryRateMin": 10,
+    "respiratoryRateMax": 25
+  },
+  "monitorLimits": {
+    "heartRate": {
+      "id": "heart-rate", "label": "Heart rate", "unit": "bpm",
+      "platforms": ["anaesth", "icu"], "tabs": ["Main", "CVS"], "anyOf": ["heart-rate"], "legacy": true,
+      "min": 20, "max": 250, "step": 1, "defaultLow": 50, "defaultHigh": 120
+    },
+    "systolic": {
+      "id": "systolic", "label": "SYS · ART / NIBP", "unit": "mmHg",
+      "platforms": ["anaesth"], "tabs": ["CVS"], "anyOf": ["arterial-pressure", "nibp"],
+      "min": 40, "max": 220, "step": 1, "defaultLow": 90, "defaultHigh": 180
+    },
+    "diastolic": {
+      "id": "diastolic", "label": "DIA · ART / NIBP", "unit": "mmHg",
+      "platforms": ["anaesth"], "tabs": ["CVS"], "anyOf": ["arterial-pressure", "nibp"],
+      "min": 20, "max": 140, "step": 1, "defaultLow": 50, "defaultHigh": 100
+    },
+    "map": {
+      "id": "map", "label": "MAP", "unit": "mmHg",
+      "platforms": ["anaesth", "icu"], "tabs": ["Main", "CVS"], "anyOf": ["arterial-pressure", "nibp"], "legacy": true,
+      "min": 20, "max": 180, "step": 1, "defaultLow": 60, "defaultHigh": 110
+    },
+    "spo2": {
+      "id": "spo2", "label": "SpO₂", "unit": "%",
+      "platforms": ["anaesth", "icu"], "tabs": ["Main", "Resp"], "anyOf": ["spo2"], "legacy": true,
+      "min": 50, "max": 100, "step": 1, "defaultLow": 90, "defaultHigh": 100
+    },
+    "etco2": {
+      "id": "etco2", "label": "EtCO₂", "unit": "mmHg",
+      "platforms": ["anaesth"], "tabs": ["Resp"], "anyOf": ["etco2"],
+      "min": 0, "max": 120, "step": 1, "defaultLow": 30, "defaultHigh": 50
+    },
+    "respiratoryRate": {
+      "id": "respiratory-rate", "label": "RR", "unit": "/min",
+      "platforms": ["anaesth"], "tabs": ["Resp"], "anyOf": ["etco2"],
+      "min": 0, "max": 40, "step": 1, "defaultLow": 8, "defaultHigh": 30
+    },
+    "temperature": {
+      "id": "temperature", "label": "Temperature", "unit": "°C",
+      "platforms": ["anaesth"], "tabs": ["Temp"], "anyOf": ["temperature"],
+      "min": 30, "max": 42, "step": 0.1, "defaultLow": 35.5, "defaultHigh": 38
+    }
+  },
+  "mv": {
+    "apnea": {"label": "APNOEA", "bannerPriority": 9, "priority": "critical"},
+    "pressureLimit": {"label": "PRESSURE LIMIT", "bannerPriority": 10, "priority": "critical", "immediateCritical": true},
+    "pressure": {"label": "HIGH PRESSURE", "bannerPriority": 7, "priority": "critical"},
+    "minuteVentilationLow": {"label": "LOW MINUTE VENTILATION", "bannerPriority": 6, "priority": "warning"},
+    "minuteVentilationHigh": {"label": "HIGH MINUTE VENTILATION", "bannerPriority": 5, "priority": "warning"},
+    "tidalVolumeLow": {"label": "LOW TIDAL VOLUME", "bannerPriority": 5, "priority": "warning"},
+    "tidalVolumeHigh": {"label": "HIGH TIDAL VOLUME", "bannerPriority": 4, "priority": "warning"},
+    "respiratoryRateLow": {"label": "LOW RESPIRATORY RATE", "bannerPriority": 6, "priority": "warning"},
+    "respiratoryRateHigh": {"label": "HIGH RESPIRATORY RATE", "bannerPriority": 5, "priority": "warning"},
+    "spo2Low": {"label": "LOW SpO₂", "bannerPriority": 8, "priority": "critical", "immediateCritical": true, "fixedBelow": 85},
+    "oxygenFailure": {"label": "OXYGEN FAILURE", "bannerPriority": 10, "priority": "critical"}
+  },
+  "monitor": {
+    "asystole": {"label": "ASYSTOLE", "bannerPriority": 10, "priority": "critical", "immediateCritical": true},
+    "vf": {"label": "VENTRICULAR FIBRILLATION", "bannerPriority": 10, "priority": "critical", "immediateCritical": true},
+    "spo2Low": {"label": "LOW SpO₂", "bannerPriority": 8, "priority": "critical"},
+    "spo2High": {"label": "HIGH SpO₂", "bannerPriority": 2, "priority": "warning"},
+    "heartRateLow": {"label": "LOW HEART RATE", "bannerPriority": 6, "priority": "warning"},
+    "heartRateHigh": {"label": "HIGH HEART RATE", "bannerPriority": 5, "priority": "warning"},
+    "mapLow": {"label": "LOW ARTERIAL PRESSURE", "bannerPriority": 7, "priority": "critical"},
+    "mapHigh": {"label": "HIGH ARTERIAL PRESSURE", "bannerPriority": 4, "priority": "warning"},
+    "nibpMapLow": {"label": "LOW NIBP", "bannerPriority": 7, "priority": "critical"},
+    "nibpMapHigh": {"label": "HIGH NIBP", "bannerPriority": 4, "priority": "warning"},
+    "systolicLow": {"label": "LOW ART SYS", "bannerPriority": 7, "priority": "critical"},
+    "systolicHigh": {"label": "HIGH ART SYS", "bannerPriority": 4, "priority": "warning"},
+    "diastolicLow": {"label": "LOW ART DIA", "bannerPriority": 5, "priority": "warning"},
+    "diastolicHigh": {"label": "HIGH ART DIA", "bannerPriority": 4, "priority": "warning"},
+    "nibpSYSLow": {"label": "LOW NIBP SYS", "bannerPriority": 7, "priority": "critical"},
+    "nibpSYSHigh": {"label": "HIGH NIBP SYS", "bannerPriority": 4, "priority": "warning"},
+    "nibpDIALow": {"label": "LOW NIBP DIA", "bannerPriority": 5, "priority": "warning"},
+    "nibpDIAHigh": {"label": "HIGH NIBP DIA", "bannerPriority": 4, "priority": "warning"},
+    "etco2Low": {"label": "LOW EtCO₂", "bannerPriority": 8, "priority": "critical"},
+    "etco2High": {"label": "HIGH EtCO₂", "bannerPriority": 6, "priority": "warning"},
+    "respiratoryRateLow": {"label": "LOW RR", "bannerPriority": 6, "priority": "warning"},
+    "respiratoryRateHigh": {"label": "HIGH RR", "bannerPriority": 5, "priority": "warning"},
+    "temperatureLow": {"label": "LOW TEMPERATURE", "bannerPriority": 3, "priority": "warning"},
+    "temperatureHigh": {"label": "HIGH TEMPERATURE", "bannerPriority": 3, "priority": "warning"},
+    "bisLow": {"label": "LOW BIS", "bannerPriority": 3, "priority": "warning"},
+    "bisHigh": {"label": "HIGH BIS", "bannerPriority": 3, "priority": "warning"}
+  }
+}

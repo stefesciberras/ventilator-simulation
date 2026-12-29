@@ -1,4 +1,4 @@
-import catalogue from './alarmLimitPairs.json' with { type: 'json' }
+import config from '../alarms/alarmConfig.json' with { type: 'json' }
 
 // Pure data shared by the monitor and the worker. A catalogue key is the
 // stable prefix of the saved and transmitted Low/High fields.
@@ -73,7 +73,7 @@ export function createAlarmLimitSet(pairs) {
 
 // Product selection is stable for the whole session. Local display choices
 // must never change the wire schema or discard hidden preferences.
-const select = predicate => Object.fromEntries(Object.entries(catalogue).filter(([, pair]) => predicate(pair)))
+const select = predicate => Object.fromEntries(Object.entries(config.monitorLimits).filter(([, pair]) => predicate(pair)))
 export const edumonAlarmLimits = createAlarmLimitSet(select(pair => pair.platforms.includes('anaesth')))
 export const legacyAlarmLimits = createAlarmLimitSet(select(pair => pair.legacy))
 

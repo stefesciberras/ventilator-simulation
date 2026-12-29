@@ -14,7 +14,7 @@ import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
 
 // A future pair must not require new storage, validation or merge logic.
 {
-  const catalog = JSON.parse(await readFile('src/edumon/alarmLimitPairs.json', 'utf8'))
+  const catalog = JSON.parse(await readFile('src/alarms/alarmConfig.json', 'utf8')).monitorLimits
   const { defaults, definitions } = edumonAlarmLimits
   assert.deepEqual(defaults, { heartRateLow: 50, heartRateHigh: 120, mapLow: 60, mapHigh: 110, spo2Low: 90, spo2High: 100,
     systolicLow: 90, systolicHigh: 180, diastolicLow: 50, diastolicHigh: 100,

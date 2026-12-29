@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { TeachingRole } from '../teaching/types'
-import { deriveAlarmSessionSemantics, useTeachingAlarmSync, type AlarmPermissionPolicy } from '../teaching/session/useTeachingAlarmSync'
+import { deriveAlarmSessionSemantics, type AlarmPermissionPolicy } from '../teaching/session/useTeachingAlarmSync'
 import { recordSessionLogEvent } from '../teaching/session/sessionLog'
 import { selectDisplayedAlarmKey } from './alarmDisplayPriority'
 
@@ -19,6 +19,7 @@ export interface SharedAlarmEvaluation {
    */
   eligible?: SharedAlarmPredicate
   priority?: SharedAlarmPriority
+  bannerPriority?: number
   immediateCritical?: boolean
   visible?: boolean
 }
@@ -70,7 +71,6 @@ export function useSharedAlarmController({
   const audioContextRef = useRef<AudioContext | null>(null)
   const loggedActiveAlarmsRef = useRef<Map<string, string>>(new Map())
   const semantics = deriveAlarmSessionSemantics(role, policy)
-  const sessionSync = useTeachingAlarmSync(role, sessionId)
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 250)
@@ -203,11 +203,10 @@ export function useSharedAlarmController({
 
   useEffect(() => { onAudibleLevelChange?.(audibleLevel) }, [audibleLevel, onAudibleLevelChange])
 
-  const syncedSilenceUntil = sessionSync.state.silenceUntil
-  const syncedSilent = Boolean(sessionSync.state.instructorOverride || (syncedSilenceUntil ?? 0) > clock)
   const localSilent = Boolean((localSilenceUntil ?? 0) > clock)
-  const silenced = semantics.forcedSilent || syncedSilent || localSilent
-  const silenceUntil = Math.max(localSilenceUntil ?? 0, syncedSilenceUntil ?? 0) || null
+  // An explicit instructor mute policy is distinct from a local timed silence.
+  const silenced = semantics.forcedSilent || localSilent
+  const silenceUntil = localSilenceUntil
   const silenceRemainingSeconds = silenceUntil == null ? 0 : Math.max(0, Math.ceil((silenceUntil - clock) / 1000))
   const silenceLabel = silenceRemainingSeconds > 0 ? formatRemaining(silenceRemainingSeconds) : undefined
 
@@ -229,12 +228,10 @@ export function useSharedAlarmController({
   }, [evaluationByKey])
 
   const silenceFor = useCallback((durationMs: number) => {
-    if (semantics.candidateLocked) return
     const boundedDuration = Math.max(0, durationMs)
     const until = Date.now() + boundedDuration
     acknowledgeCurrent()
     setLocalSilenceUntil(until)
-    if (role === 'instructor' && sessionId) sessionSync.silenceFor(boundedDuration)
     void recordSessionLogEvent({
       sessionId: sessionId ?? undefined,
       category: 'alarm',
@@ -242,19 +239,17 @@ export function useSharedAlarmController({
       label: `Alarm silenced for ${Math.round(boundedDuration / 1000)} s`,
       details: { durationMs: boundedDuration, until: new Date(until).toISOString() },
     }).catch(() => undefined)
-  }, [acknowledgeCurrent, role, semantics.candidateLocked, sessionId, sessionSync])
+  }, [acknowledgeCurrent, sessionId])
 
   const clearSilence = useCallback(() => {
-    if (semantics.candidateLocked) return
     setLocalSilenceUntil(null)
-    if (role === 'instructor' && sessionId) sessionSync.clearSilence()
     void recordSessionLogEvent({
       sessionId: sessionId ?? undefined,
       category: 'alarm',
       eventType: 'alarm.silence_cleared',
       label: 'Alarm silence cleared',
     }).catch(() => undefined)
-  }, [role, semantics.candidateLocked, sessionId, sessionSync])
+  }, [sessionId])
 
   // Measurement highlights are live, not a second display of retained messages.
   const needsAttention = useCallback((...keys: string[]) =>
@@ -311,6 +306,5 @@ export function useSharedAlarmController({
     silenceFor,
     clearSilence,
     needsAttention,
-    setInstructorOverride: sessionSync.setInstructorOverride,
   }
 }

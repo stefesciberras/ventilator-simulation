@@ -1,3 +1,4 @@
+import { monitorAlarms } from '../alarms/alarmConfig'
 import type { SharedAlarmEvaluation } from '../alarms/useSharedAlarmController'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
 import { applyEdumonActionPhysiology } from './actionPhysiology'
@@ -28,10 +29,10 @@ function respiratoryAlarms(limits: EdumonAlarmLimits): SharedAlarmEvaluation[] {
       ? output.estimatedEtCo2MmHg : undefined
   }
   return [
-    { key: 'etco2Low', label: 'LOW EtCO₂', eligible, active: () => outside(etco2(), limits.etco2Low, 'low'), priority: 'critical' },
-    { key: 'etco2High', label: 'HIGH EtCO₂', eligible, active: () => outside(etco2(), limits.etco2High, 'high'), priority: 'warning' },
-    { key: 'respiratoryRateLow', label: 'LOW RR', eligible, active: () => outside(rate(), limits.respiratoryRateLow, 'low', true), priority: 'warning' },
-    { key: 'respiratoryRateHigh', label: 'HIGH RR', eligible, active: () => outside(rate(), limits.respiratoryRateHigh, 'high', true), priority: 'warning' },
+    { ...monitorAlarms.etco2Low, eligible, active: () => outside(etco2(), limits.etco2Low, 'low') },
+    { ...monitorAlarms.etco2High, eligible, active: () => outside(etco2(), limits.etco2High, 'high') },
+    { ...monitorAlarms.respiratoryRateLow, eligible, active: () => outside(rate(), limits.respiratoryRateLow, 'low', true) },
+    { ...monitorAlarms.respiratoryRateHigh, eligible, active: () => outside(rate(), limits.respiratoryRateHigh, 'high', true) },
   ]
 }
 
@@ -39,8 +40,8 @@ function temperatureAlarms(temperature: number | undefined, limits: EdumonAlarmL
   const eligible = () => isEdumonAlarmParameterDisplayed('temperature')
   // Use the effective model value, never the display's 37 °C fallback.
   return [
-    { key: 'temperatureLow', label: 'LOW TEMPERATURE', eligible, active: outside(temperature, limits.temperatureLow, 'low'), priority: 'warning' },
-    { key: 'temperatureHigh', label: 'HIGH TEMPERATURE', eligible, active: outside(temperature, limits.temperatureHigh, 'high'), priority: 'warning' },
+    { ...monitorAlarms.temperatureLow, eligible, active: outside(temperature, limits.temperatureLow, 'low') },
+    { ...monitorAlarms.temperatureHigh, eligible, active: outside(temperature, limits.temperatureHigh, 'high') },
   ]
 }
 
@@ -68,31 +69,31 @@ export function evaluateEdumonAlarms(
     ] as const) {
       const low = parameter === 'systolic' ? 'systolicLow' : 'diastolicLow'
       const high = parameter === 'systolic' ? 'systolicHigh' : 'diastolicHigh'
-      const priority = parameter === 'systolic' ? 'critical' : 'warning'
+      const cuffKey = label === 'SYS' ? 'nibpSYS' : 'nibpDIA'
       pressures.push(
-        { key: low, label: 'LOW ART ' + label, active: outside(value, limits[low], 'low'), eligible: invasiveBloodPressureDisplayed, priority },
-        { key: high, label: 'HIGH ART ' + label, active: outside(value, limits[high], 'high'), eligible: invasiveBloodPressureDisplayed, priority: 'warning' },
-        { key: 'nibp' + label + 'Low', label: 'LOW NIBP ' + label, active: cuff(parameter, low, 'low'), priority },
-        { key: 'nibp' + label + 'High', label: 'HIGH NIBP ' + label, active: cuff(parameter, high, 'high'), priority: 'warning' },
+        { ...monitorAlarms[low], active: outside(value, limits[low], 'low'), eligible: invasiveBloodPressureDisplayed },
+        { ...monitorAlarms[high], active: outside(value, limits[high], 'high'), eligible: invasiveBloodPressureDisplayed },
+        { ...monitorAlarms[`${cuffKey}Low`], active: cuff(parameter, low, 'low') },
+        { ...monitorAlarms[`${cuffKey}High`], active: cuff(parameter, high, 'high') },
       )
     }
   }
 
   return [
-    { key: 'heartRateLow', label: 'LOW HEART RATE', active: organisedRhythm && effectivePatient.heartRate < limits.heartRateLow, priority: 'warning' },
-    { key: 'heartRateHigh', label: 'HIGH HEART RATE', active: organisedRhythm && effectivePatient.heartRate > limits.heartRateHigh, priority: 'warning' },
+    { ...monitorAlarms.heartRateLow, active: organisedRhythm && effectivePatient.heartRate < limits.heartRateLow },
+    { ...monitorAlarms.heartRateHigh, active: organisedRhythm && effectivePatient.heartRate > limits.heartRateHigh },
     ...pressures,
-    { key: 'mapLow', label: 'LOW ARTERIAL PRESSURE', active: outside(meanPressure, limits.mapLow, 'low'), eligible: invasiveBloodPressureDisplayed, priority: 'critical' },
-    { key: 'mapHigh', label: 'HIGH ARTERIAL PRESSURE', active: outside(meanPressure, limits.mapHigh, 'high'), eligible: invasiveBloodPressureDisplayed, priority: 'warning' },
-    { key: 'nibpMapLow', label: 'LOW NIBP', active: cuff('mean', 'mapLow', 'low'), priority: 'critical' },
-    { key: 'nibpMapHigh', label: 'HIGH NIBP', active: cuff('mean', 'mapHigh', 'high'), priority: 'warning' },
-    { key: 'spo2Low', label: 'LOW SpO₂', active: physiologicalSpo2 < limits.spo2Low, priority: 'critical' },
-    { key: 'spo2High', label: 'HIGH SpO₂', active: physiologicalSpo2 > limits.spo2High, priority: 'warning' },
+    { ...monitorAlarms.mapLow, active: outside(meanPressure, limits.mapLow, 'low'), eligible: invasiveBloodPressureDisplayed },
+    { ...monitorAlarms.mapHigh, active: outside(meanPressure, limits.mapHigh, 'high'), eligible: invasiveBloodPressureDisplayed },
+    { ...monitorAlarms.nibpMapLow, active: cuff('mean', 'mapLow', 'low') },
+    { ...monitorAlarms.nibpMapHigh, active: cuff('mean', 'mapHigh', 'high') },
+    { ...monitorAlarms.spo2Low, active: physiologicalSpo2 < limits.spo2Low },
+    { ...monitorAlarms.spo2High, active: physiologicalSpo2 > limits.spo2High },
     ...(extendedMeasurements ? [
       ...respiratoryAlarms(limits),
       ...temperatureAlarms(effectivePatient.temperatureC, limits),
     ] : []),
-    { key: 'vf', label: 'VENTRICULAR FIBRILLATION', active: effectivePatient.rhythm === 'ventricular-fibrillation', priority: 'critical', immediateCritical: true },
-    { key: 'asystole', label: 'ASYSTOLE', active: effectivePatient.rhythm === 'asystole', priority: 'critical', immediateCritical: true },
+    { ...monitorAlarms.vf, active: effectivePatient.rhythm === 'ventricular-fibrillation' },
+    { ...monitorAlarms.asystole, active: effectivePatient.rhythm === 'asystole' },
   ]
 }

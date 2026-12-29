@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 const { outputFiles } = await build({
   entryPoints: ['scripts/alarm-display-priority-regression.ts'],
   bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+  loader: { '.css': 'empty' },
   define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"development"' },
 })
 

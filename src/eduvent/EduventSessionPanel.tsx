@@ -77,7 +77,10 @@ export function EduventSessionPanel(props: EduventSessionPanelProps) {
     if (launchMode === 'simulation' && !props.localRuntimeUrl) setLaunchMode('teaching')
   }, [launchMode, props.localRuntimeUrl])
 
-  const session = props.session
+  // Keep the dashboard and the effective alarm policy in agreement in Classroom.
+  const session = props.session && props.runtimeMode === 'teaching'
+    ? { ...props.session, sync_alarms: false, alarms_silent: false }
+    : props.session
   const product = getSimulationProduct('mv')
   const activeMode = props.runtimeMode === 'simulation' ? 'Simulation' : 'Teaching'
   const dashboard = buildProductInstructorDashboard(product, session, {
@@ -138,7 +141,7 @@ export function EduventSessionPanel(props: EduventSessionPanelProps) {
       onResumeInstructor={props.onResumeInstructor}
       onJoinCandidate={props.onJoinCandidate}
       onResumeCandidate={props.onResumeCandidate}
-      session={props.session}
+      session={session}
       members={props.members}
       onLeaveSession={props.onLeaveSession}
       onEndInstructorSession={props.onEndInstructorSession}

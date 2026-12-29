@@ -1,3 +1,5 @@
+import { alarmResetLocked } from '../alarms/alarmSessionPolicy'
+import { monitorAlarms } from '../alarms/alarmConfig'
 import { useTeachingClock } from '../teaching/session/useTeachingClock'
 import { createSessionClock } from '../core/sessionClock.mjs'
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
@@ -449,6 +451,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     state: sharedTeachingState,
     mergeCandidateState: (localState, instructorState) => ({
       ...instructorState,
+      alarmLimits: localState.alarmLimits,
       lastActionId: localState.lastActionId ?? null,
       actionSequence: localState.actionSequence ?? 0,
       actionSimulationTime: localState.actionSimulationTime ?? null,
@@ -476,7 +479,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         setSimulationPaused(next.simulationPaused)
         setSimulationSpeed(next.simulationSpeed)
       }
-      setAlarmLimits(current => ({ ...current, ...legacyAlarmLimits.restore(next.alarmLimits) }))
+      if (next.runtimeMode === 'simulation' && !link)
+        setAlarmLimits(current => ({ ...current, ...legacyAlarmLimits.restore(next.alarmLimits) }))
     },
   })
   // In V3 the clock drives measurements and drug effects even while the
@@ -623,8 +627,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const alarmController = useSharedAlarmController({
     role: teachingSession.role,
     sessionId: teachingSession.session?.id ?? null,
-    policy: { syncAlarms: true, candidateCanEditAlarms: false, alarmsSilent: false },
-    evaluations: v2PreviewEnabled ? (v2AlarmState?.evaluations ?? []) : edumonAlarmEvaluations,
+    policy: { syncAlarms: Boolean(teachingSession.session) && teachingSession.runtimeMode === 'simulation', candidateCanEditAlarms: false, alarmsSilent: false },
+    evaluations: v2PreviewEnabled ? (v2AlarmState?.evaluations ?? []).map(alarm => ({
+      ...alarm, bannerPriority: monitorAlarms[alarm.key as keyof typeof monitorAlarms]?.bannerPriority,
+    })) : edumonAlarmEvaluations,
     paused: simulationPaused || Boolean(v2PreviewEnabled && v2AlarmState?.silenced),
     // Shorter resolved-alarm history in the educational v2 pilot only.
     // Keep the existing 10-second yellow transition and v1 defaults.
@@ -954,7 +960,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             onFreezeToggle={toggleFreeze}
             freezeDisabled={displayControls.freezeDisabled}
             alarmSilenced={Boolean(v2PreviewEnabled && v2AlarmState?.silenced) || alarmController.silenced}
-            alarmDisabled={alarmController.candidateLocked || (v2PreviewEnabled && v2AlarmState?.role !== 'instructor')}
+            alarmDisabled={v2PreviewEnabled && v2AlarmState?.role !== 'instructor'}
             alarmLabel={v2PreviewEnabled ? v2SilenceLabel : alarmController.silenceLabel}
             onAlarmSilence={silenceAlarm}
             alarmTimerClassName="edumon-alarm-silence-timer"
@@ -979,6 +985,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
             </aside>
             <TeachingLaserPointerSurface managedClock={productId === 'anaesth'} role={teachingSession.role} sessionId={teachingSession.session?.id ?? null} enabled={laserActive} onEnabledChange={setLaserActive} />
             <EdumonAlarmLimitsDialog
+              resetDisabled={link?.role === 'candidate' || alarmResetLocked(teachingSession.role, teachingSession.runtimeMode)}
               placement={extendedLimits ? { platform: productId, measurements: module.monitorProfile.common.measurements } : undefined}
               onAdjustmentComplete={extendedLimits ? (key, from, to) => {
                 const adjustment = { key, from, to, simulationTime: elapsed }

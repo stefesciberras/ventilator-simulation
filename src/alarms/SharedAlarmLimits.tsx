@@ -215,6 +215,19 @@ export function VerticalDualAlarmSlider({
 // swipe. CSS touch-action on the track handles native scrolling separately.
 const containTouch = (event: TouchEvent) => event.stopPropagation()
 
+export function AlarmLimitActions({ onReset, resetDisabled, onClose }: {
+  onReset: () => void
+  resetDisabled: boolean
+  onClose: () => void
+}) {
+  return (
+    <div className="alarm-limit-actions">
+      <button type="button" disabled={resetDisabled} onClick={onReset}>Reset to defaults</button>
+      <button className="alarm-dialog-done" type="button" onClick={onClose}>Done</button>
+    </div>
+  )
+}
+
 export function SharedAlarmLimitsDialog<T extends object>({
   open,
   values,
@@ -226,6 +239,8 @@ export function SharedAlarmLimitsDialog<T extends object>({
   lockedMessage = 'Alarm limits are controlled by the instructor.',
   onChange,
   onAdjustmentComplete,
+  onReset,
+  resetDisabled = false,
   onClose,
 }: {
   open: boolean
@@ -238,6 +253,8 @@ export function SharedAlarmLimitsDialog<T extends object>({
   lockedMessage?: string
   onChange: (values: T) => void
   onAdjustmentComplete?: (key: keyof T, from: number, to: number) => void
+  onReset: () => void
+  resetDisabled?: boolean
   onClose: () => void
 }) {
   const id = useId()
@@ -311,7 +328,7 @@ export function SharedAlarmLimitsDialog<T extends object>({
             })}
           </div>
         </div>
-        <button className="alarm-dialog-done" type="button" onClick={close}>Done</button>
+        <AlarmLimitActions onReset={onReset} resetDisabled={disabled || resetDisabled} onClose={close} />
       </section>
     </div>
   )

@@ -1,3 +1,4 @@
+import { mvDefaults } from '../alarms/alarmConfig'
 import { useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionRole } from '../session/useTeachingSession'
@@ -99,19 +100,7 @@ const MV_RESET_SCENARIO: InstructorScenarioSnapshot = {
     tLow: 0.5,
   },
   patient: { ...PATIENT_PROFILES.Normal },
-  alarmLimits: {
-    pressureLimit: 40,
-    apneaTime: 30,
-    peakPressure: 35,
-    co2Min: 30,
-    co2Max: 50,
-    minuteVentilationMin: 3,
-    minuteVentilationMax: 12,
-    tidalVolumeMin: 250,
-    tidalVolumeMax: 600,
-    respiratoryRateMin: 10,
-    respiratoryRateMax: 25,
-  },
+  alarmLimits: { ...mvDefaults },
   patientTransitionSeconds: 0,
   waveformDisplay: { third: 'volume', fourth: null },
   mediaIds: [],
