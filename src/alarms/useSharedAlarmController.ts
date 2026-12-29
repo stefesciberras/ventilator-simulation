@@ -256,13 +256,10 @@ export function useSharedAlarmController({
     }).catch(() => undefined)
   }, [role, semantics.candidateLocked, sessionId, sessionSync])
 
-  const needsAttention = useCallback((...keys: string[]) => keys.some((key) => {
-    const entry = lifecycle[key]
-    if (entry?.acknowledged) return false
-    const evaluation = evaluationByKey.get(key)
-    if (evaluation?.active && evaluation.visible !== false) return true
-    return entry?.resolvedAt != null && clock - entry.resolvedAt < retainedMs
-  }), [clock, evaluationByKey, lifecycle, retainedMs])
+  // Measurement highlights are live, not a second display of retained messages.
+  const needsAttention = useCallback((...keys: string[]) =>
+    keys.some(key => activeKeys.includes(key) && !lifecycle[key]?.acknowledged),
+    [activeKeys, lifecycle])
 
   useEffect(() => {
     if (!audible || !audibleLevel || silenced || paused) return
