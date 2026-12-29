@@ -1,3 +1,4 @@
+import { validStageOrigin, type MvTransitionState, type MvStageRecovery } from './transitionRecovery'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionRole } from '../session/useTeachingSession'
@@ -41,6 +42,7 @@ export interface EduventDynamicScenarioDiagnosticContext {
 
 interface RuntimeContext {
   current: InstructorScenarioSnapshot
+  transitionState?: MvTransitionState
   measurements: PhysiologicalMeasurements
   members: SessionMemberRow[]
   simulationTime: number
@@ -162,7 +164,8 @@ export interface EduventScenarioRuntimeOptions {
   role: SessionRole
   sessionId: string | null
   currentScenario: InstructorScenarioSnapshot
-  onLoadScenario: (scenario: InstructorScenarioSnapshot, options?: { pauseSimulation?: boolean; resetScenarioClock?: boolean; stageTransition?: DynamicScenarioStage }) => void
+  readTransition: () => MvTransitionState
+  onLoadScenario: (scenario: InstructorScenarioSnapshot, options?: { pauseSimulation?: boolean; resetScenarioClock?: boolean; stageTransition?: DynamicScenarioStage; recovery?: MvStageRecovery }) => void
   physiologyMeasurements: PhysiologicalMeasurements
   scenarioElapsedSeconds: number
   sessionMembers: SessionMemberRow[]
@@ -196,11 +199,20 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
 
   const adapter = useMemo<TeachingScenarioRuntimeAdapter<DynamicScenarioStage, DynamicScenarioTrigger, RuntimeContext>>(() => ({
     applyStage: async (stage, context) => {
-      const next = applyDynamicStage(currentRef.current, stage)
+      const saved = context.recovery
+      const previous = saved?.state as RuntimeContext | undefined
+      const origin = previous?.transitionState?.stage
+      const recovery = saved && validStageOrigin(origin, saved.simulationTime)
+        ? { stage: origin, time: saved.simulationTime }
+        : saved && previous?.transitionState?.manual
+          ? { manual: previous.transitionState.manual, time: saved.simulationTime } : undefined
+      const authored = recovery?.stage ? context.scenario.stages[context.stageIndex].snapshot : stage
+      const next = applyDynamicStage(recovery?.stage && previous ? previous.current : currentRef.current, authored)
       options.onLoadScenario(next, {
         pauseSimulation: false,
         resetScenarioClock: context.stageIndex === 0,
-        stageTransition: context.stageIndex > 0 ? stage : undefined,
+        stageTransition: context.stageIndex > 0 && !recovery?.manual ? authored : undefined,
+        recovery,
       })
       ventInstructorBaselineRef.current = { ...next.ventilator }
       patientInstructorBaselineRef.current = { ...next.patient }
@@ -310,6 +322,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     if (runtime.status !== 'running') return
     void runtime.evaluate({
       current: options.currentScenario,
+      transitionState: options.readTransition(),
       measurements: options.physiologyMeasurements,
       members: options.sessionMembers,
       simulationTime: options.scenarioElapsedSeconds,
@@ -352,7 +365,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   }, [runtime.stageIndex, activePreset?.id, selfDirectedRun?.runId, options.role, options.sessionId])
 
   useEffect(() => {
-    if (options.role !== 'standalone' || selfDirectedRun) return
+    if (options.role !== 'standalone' || selfDirectedRun || !runtime.persistenceReady) return
     const code = new URL(window.location.href).searchParams.get('assignment')
     if (!code) return
     let cancelled = false
@@ -369,7 +382,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
       selfDirectedRef.current = true
       setSelfDirectedRun(run)
       setActivePreset(preset)
-      await runtime.start(definitionFor(preset), 0)
+      if (runtime.status === 'idle') await runtime.start(definitionFor(preset), 0)
       options.onDynamicScenarioStarted?.()
     }).catch((cause) => {
       if (cancelled) return
@@ -377,7 +390,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
       options.onDynamicScenarioStarted?.()
     })
     return () => { cancelled = true }
-  }, [options.role])
+  }, [options.role, runtime.persistenceReady])
 
   useEffect(() => {
     if (!selfDirectedRun || runtime.status === 'idle' || !runtime.scenario || !runtime.stage) return

@@ -299,7 +299,13 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         // Apply the clinical suffix before releasing a disconnected clock.
         // The first page may seed time; a live page only advances forwards.
+        const previousGeneration = interventions?.generation
         if (sentInterventions) interventions?.receive(result.interventions)
+        const reset = previousGeneration !== undefined && interventions?.generation !== previousGeneration
+        if (reset && received?.ramp && !result.snapshot) {
+          const { ramp: _, ...baseline } = received
+          received = baseline
+        }
         if (clock && (result.clockRecovering || (interventions && !interventions.ready && !running))) {
           stop()
           update('Restoring simulation · Paused')
@@ -309,7 +315,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           update('Restoring simulation · Paused')
           return
         }
-        if (received && (result.snapshot || rejected)) {
+        if (received && (result.snapshot || rejected || reset)) {
           // A newer instructor edit takes precedence, including when a
           // proposal was rejected without another snapshot being returned.
           let next = received
@@ -317,7 +323,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
             // A pending FiSevo is a slider preview, never an input to the local gas model.
             if (change.setting !== 'fiSevo' && validSetting(change, next)) next = { ...next, patient: applyVentilatorRequest(next.patient, change) }
           }
-          current().apply(next, initial || !running)
+          current().apply(next, initial || !running || reset)
           initial = false
         }
         running = true

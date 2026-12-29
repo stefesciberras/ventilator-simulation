@@ -1,3 +1,4 @@
+import { type MvCheckpoint } from '../eduvent/transitionRecovery'
 import { useEffect, useRef, useState } from 'react'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
 import type { AlarmLimits, CandidateAlarmLevel } from '../alarmTypes'
@@ -28,7 +29,8 @@ interface UseTeachingSessionArgs {
   ventilator: VentilatorSettings
   alarmLimits: AlarmLimits
   patientTransitionSeconds: number
-  setPatient: (next: PatientSettings) => void
+  readTransition: (generation: number) => MvCheckpoint | undefined
+  setPatient: (next: PatientSettings, recovery?: MvCheckpoint | null) => void
   setVentilator: (next: VentilatorSettings) => void
   setAlarmLimits: (next: AlarmLimits) => void
   setPatientTransitionSeconds: (seconds: number) => void

@@ -33,12 +33,13 @@ const bundle = await build({
         scenario.supportedModes = ['standalone', 'teaching', 'self-directed']
         const stage = scenario.definition.stages[0]
         stage.transition = { mode: 'linear', durationSeconds: 5 }
+        stage.transitionOverrides = { temperatureC: { mode: 'linear', durationSeconds: 3 } }
         stage.appliedVariableIds = ['heartRate', 'systolicPressure', 'diastolicPressure',
           'spo2', 'peripheralPerfusion', 'temperatureC', 'monitorTemperature']
         stage.triggers = [{ type: 'time', seconds: 6 }]
         scenario.definition.stages.push({
           ...stage, id: 'case-1-stage-2', name: 'Recovery', triggers: [{ type: 'manual' }],
-          transition: { mode: 'immediate' },
+          transition: { mode: 'immediate' }, transitionOverrides: undefined,
           snapshot: { ...stage.snapshot, patient: { ...patient, heartRate: 90, temperatureC: 36.6 } },
         })
         const user = { id: 'test', is_anonymous: assignment, email: assignment ? undefined : 'test@example.invalid' }
@@ -64,6 +65,16 @@ const bundle = await build({
       auth: () => { supabase.auth.getSession = async () => ({data: {session: {access_token: 'test'}}}) },
     }
   ` },
+  // Observe the actual input to the existing five-beat measurement function.
+  // A new page has no previous beats, so its displayed average can differ.
+  plugins: [{ name: 'observe-patient', setup(build) {
+    build.onLoad({ filter: /edumon[\/]monitorEngine\.ts$/ }, async ({ path }) => {
+      const source = await (await import('node:fs/promises')).readFile(path, 'utf8')
+      return { loader: 'ts', contents: source.replace(
+        'function measurementsFor(state: MonitorPatientState): MonitorMeasurements {',
+        'function measurementsFor(state: MonitorPatientState): MonitorMeasurements { window.effectivePatient = state;') }
+    })
+  } }],
   write: false, bundle: true, jsx: 'automatic', platform: 'browser', format: 'iife',
   loader: { '.css': 'empty', '.png': 'dataurl', '.webp': 'dataurl' },
   define: { 'import.meta.env': '{}' },
@@ -74,7 +85,9 @@ const labels = ['Heart rate', 'Systolic pressure', 'Diastolic pressure', 'SpO₂
 async function monitor(role, remote, stored = {}, search = '') {
   const url = 'https://test.invalid/edumon/ana' + (role ? '?simulation=' + role : search)
   const { window: w } = new JSDOM('<div id="root"></div>', { url, runScripts: 'outside-only', pretendToBeVisual: true })
-  Object.assign(w.sessionStorage, stored)
+  const { local = {}, ...tab } = stored
+  Object.assign(w.localStorage, local)
+  Object.assign(w.sessionStorage, tab)
   if (role === 'instructor') w.sessionStorage.setItem('loppjusim-v3-instructor', JSON.stringify({ room, session: 'b'.repeat(64) }))
   if (role === 'candidate') w.sessionStorage.setItem('loppjusim-v3-candidate', JSON.stringify({ room, claim: 'c'.repeat(64) }))
   // Keep the simulation clock deterministic and prevent external requests.
@@ -140,11 +153,13 @@ async function monitor(role, remote, stored = {}, search = '') {
   const pulse = () => Number(w.document.querySelector('.edumon-value-ecg .edumon-value-main').textContent)
   return {
     input, change, wait, advance, values, pulse, temperature, reading, systolic, captions, couple,
+    effective: () => w.effectivePatient,
     entries: () => Array.from(entries()),
     showTemperature: () => act(async () => { w.fixture.showTemperature() }),
     atropine: () => act(async () => { w.fixture.atropine() }),
     async close() {
-      const storage = { ...w.sessionStorage }
+      w.dispatchEvent(new w.Event('pagehide'))
+      const storage = { ...w.sessionStorage, local: { ...w.localStorage } }
       await act(async () => unmount())
       w.close()
       return storage
@@ -198,6 +213,22 @@ assert.ok(standalone.pulse() > 110)
 assert.equal(standalone.values()[0], 110)
 await standalone.close()
 
+// The local manual ramp has no scenario checkpoint. A refresh within the
+// same tab preserves it, but a new run does not inherit the previous target.
+const localStart = await monitor()
+await localStart.change('Transition time', 10)
+await localStart.change('Heart rate', 140)
+await localStart.advance(50)
+const localPulse = localStart.pulse()
+const fromLocal = await monitor(undefined, undefined, await localStart.close())
+await fromLocal.advance(1)
+assert.ok(fromLocal.pulse() >= localPulse && fromLocal.pulse() < 140)
+assert.ok(Math.abs(fromLocal.effective().heartRate - 109.62) < 0.01)
+assert.equal(fromLocal.values()[0], 140)
+await fromLocal.advance(80)
+assert.equal(fromLocal.pulse(), 140)
+await fromLocal.close()
+
 // The room receives the selected values, while both monitors continue to sample the patient.
 const remote = { sequence: 0 }
 const host = await monitor('instructor', remote)
@@ -226,6 +257,52 @@ assert.deepEqual(Array.from(logged[0].details.changes, c => c.path), [
   'patient.spo2', 'patient.peripheralPerfusion', 'patient.temperatureC', 'patientTransitionSeconds',
 ])
 assert.deepEqual(host.captions(), ['110', '185', '87', '86%', '0.5', '35.8 °C'])
+// The simulated room returns its clock alongside the target, as in V3.
+// The original ramp begins at 9.5 seconds after the overlapping edits.
+assert.equal(remote.snapshot.ramp.start.toFixed(1), '9.5')
+assert.equal(remote.snapshot.ramp.duration, 10)
+assert.equal(remote.snapshot.ramp.from.heartRate.toFixed(1), '82.8')
+remote.clock = { revision: 1, generation: 0, speed: 1, paused: false, elapsedMs: 10000 }
+const paused = { ...remote, snapshot: { ...remote.snapshot, paused: true },
+  clock: { ...remote.clock, elapsedMs: 13500, paused: true } }
+const held = await monitor('candidate', paused)
+await held.advance(10)
+const heldPatient = held.effective()
+assert.ok(heldPatient.heartRate > 82.8 && heldPatient.heartRate < 110)
+const resumed = await monitor('candidate', paused, await held.close())
+await resumed.advance(20)
+assert.equal(resumed.effective().heartRate, heldPatient.heartRate)
+assert.equal(resumed.effective().spo2, heldPatient.spo2)
+await resumed.close()
+const recoveredHost = await monitor('instructor', paused)
+await recoveredHost.advance(10)
+assert.equal(recoveredHost.effective().heartRate, heldPatient.heartRate)
+await recoveredHost.close()
+const before = await monitor('candidate', remote)
+await before.advance(1)
+assert.ok(before.pulse() >= host.pulse() && before.pulse() < 110)
+assert.ok(Math.abs(before.systolic() - host.systolic()) <= 2)
+await before.advance(30)
+const intermediate = before.pulse()
+const bp = before.effective().systolicPressure
+const hr = before.effective().heartRate
+assert.ok(intermediate < 110 && intermediate > 78)
+remote.clock = { ...remote.clock, revision: 2, elapsedMs: 13100 }
+const after = await monitor('candidate', remote, await before.close())
+await after.advance(1)
+assert.ok(after.pulse() >= intermediate && after.pulse() < 110)
+assert.ok(Math.abs(after.effective().systolicPressure - bp) <= 1)
+assert.ok(Math.abs(after.effective().heartRate - hr) <= 0.5)
+assert.equal(after.effective().temperatureC, 35.8)
+await after.advance(62)
+assert.ok(after.effective().heartRate < 110)
+await after.advance(2)
+assert.equal(after.effective().heartRate, 110)
+await after.advance(34)
+assert.equal(after.pulse(), 110)
+assert.equal(after.reading(), 'ART185/87mmHgMAP 120')
+await after.close()
+remote.clock = { ...remote.clock, revision: 3, elapsedMs: 20000 }
 const refreshed = await monitor('instructor', remote, await host.close())
 assert.deepEqual(refreshed.values(), targets)
 assert.deepEqual(refreshed.entries().filter(row => row.category === 'settings').map(row => row.id), logged.map(row => row.id))
@@ -246,13 +323,20 @@ for (const [mode, search] of [
   ['Classroom rehearsal', '?scenario=case-1&mode=standalone'],
   ['Remote assignment', '?assignment=ABCD1234'],
 ]) {
-  const local = await monitor(undefined, undefined, {}, search)
+  let local = await monitor(undefined, undefined, {}, search)
   await local.advance(15)
   assert.deepEqual(local.values(), [120, 140, 80, 92, 0.6, 35.8], mode)
   assert.ok(local.pulse() > 78 && local.pulse() < 120, mode)
   assert.ok(local.systolic() > 122 && local.systolic() < 140, mode)
   assert.ok(local.temperature() > 35.8 && local.temperature() < 37, mode + ' temperature ramp')
-  await local.advance(50)
+  const intermediate = local.effective().heartRate
+  local = await monitor(undefined, undefined, await local.close(), search.startsWith('?assignment') ? search : '')
+  await local.advance(1)
+  assert.ok(local.effective().heartRate >= intermediate && local.effective().heartRate < 120, mode + ' stage recovery')
+  await local.advance(16)
+  assert.equal(local.temperature(), 35.8, mode + ' temperature override ends first')
+  assert.ok(local.effective().heartRate < 120, mode + ' HR is still changing')
+  await local.advance(33)
   assert.deepEqual(local.values(), [90, 140, 80, 92, 0.6, 36.6], mode + ' stage progression')
   assert.equal(local.temperature(), 36.6, mode + ' second stage temperature')
   await local.change('Transition time', 10)
@@ -261,6 +345,10 @@ for (const [mode, search] of [
   await local.advance(10)
   assert.deepEqual(local.values(), [105, 140, 80, 92, 0.6, 36.2], mode + ' manual edits')
   assert.deepEqual(local.captions(), ['105', '140', '80', '92%', '0.6', '36.2 °C'], mode)
+  const beforeEditRecovery = local.effective().heartRate
+  local = await monitor(undefined, undefined, await local.close(), search.startsWith('?assignment') ? search : '')
+  await local.advance(1)
+  assert.ok(local.effective().heartRate > beforeEditRecovery && local.effective().heartRate < 105, mode + ' manual recovery')
   await local.close()
 }
 console.log('Anaesth Patient targets: standalone, Simulation, Classroom rehearsal and Remote assignment passed.')

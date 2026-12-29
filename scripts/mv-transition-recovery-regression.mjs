@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { build } from 'esbuild'
+import { JSDOM } from 'jsdom'
+
+// Observe the inputs to the actual MV integrator, with deterministic ticks.
+// Only the test bundle has the observation hook, not the production engine.
+const bundle = await build({
+  stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+    import {createRoot} from 'react-dom/client'
+    import {act} from 'react'
+    import {supabase} from './src/session/supabase'
+    import App from './src/App'
+    const root = createRoot(document.getElementById('root'))
+    window.fixture = {act, supabase, mount: () => root.render(<App/>), unmount: () => root.unmount()}
+  ` },
+  plugins: [{ name: 'observe-mv', setup(build) {
+    build.onLoad({ filter: /src[\/]App\.tsx$/ }, async ({ path }) => ({
+      loader: 'tsx', contents: (await readFile(path, 'utf8')).replace(
+        'const nextSamples = advanceSimulation(', 'window.lastPatient = simulationPatient; const nextSamples = advanceSimulation(')
+    }))
+  } }],
+  write: false, bundle: true, jsx: 'automatic', platform: 'browser', format: 'iife',
+  loader: { '.css': 'empty', '.png': 'dataurl', '.webp': 'dataurl', '.svg': 'dataurl' },
+  define: { 'import.meta.env': '{}' },
+})
+
+async function simulator(stored = {}, scenario) {
+  const { window: w } = new JSDOM('<div id="root"></div>', { url: 'https://test.invalid/mv' + (scenario ? '?assignment=ABCD1234' : ''), runScripts: 'outside-only', pretendToBeVisual: true })
+  Object.assign(w.sessionStorage, stored.tab)
+  Object.assign(w.localStorage, stored.local)
+  const timers = new Map()
+  let id = 0
+  w.setInterval = (fn, delay) => { timers.set(++id, { fn, delay }); return id }
+  w.clearInterval = id => timers.delete(id)
+  w.fetch = async () => new Response('{}', { status: 503 })
+  w.MessageChannel = class {
+    port1 = {}
+    port2 = { postMessage: () => queueMicrotask(() => this.port1.onmessage()) }
+  }
+  w.structuredClone = structuredClone
+  w.TextEncoder = TextEncoder
+  w.TextDecoder = TextDecoder
+  w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} })
+  w.HTMLCanvasElement.prototype.getContext = () => new Proxy({ measureText: () => ({ width: 25 }) }, { get: (t, k) => t[k] ?? (() => {}) })
+  w.ResizeObserver = class { observe() {} disconnect() {} }
+  w.IntersectionObserver = w.ResizeObserver
+  w.scrollTo = () => {}
+  w.IS_REACT_ACT_ENVIRONMENT = true
+  w.eval(bundle.outputFiles[0].text)
+  const { act, mount, unmount, supabase } = w.fixture
+  const user = { id: 'test', is_anonymous: true }
+  supabase.auth.getSession = async () => ({ data: { session: { user, access_token: 'test' } }, error: null })
+  supabase.auth.getUser = async () => ({ data: { user }, error: null })
+  supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } })
+  supabase.rpc = async name => ({ error: null, data: name === 'start_self_directed_run' ? [{
+    run_id: 'run-1', assignment_id: 'assignment-1', title: 'Case', scenario,
+  }] : [] })
+  await act(async () => mount())
+  if (scenario) await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
+  const change = (label, value) => act(async () => {
+    const field = [...w.document.querySelectorAll('label')].find(el => el.textContent.startsWith(label))?.querySelector('input, select')
+    assert.ok(field, label)
+    const proto = field.tagName === 'SELECT' ? w.HTMLSelectElement.prototype : w.HTMLInputElement.prototype
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, String(value))
+    field.dispatchEvent(new w.Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+  })
+  let tick = 0
+  const advance = async ticks => {
+    for (let i = 0; i < ticks; i++) await act(async () => {
+      tick++
+      for (const { fn, delay } of timers.values()) if (delay === 100 || (delay === 200 && tick % 2 === 0)) fn()
+    })
+  }
+  return { change, advance, patient: () => w.lastPatient, async close() {
+    w.dispatchEvent(new w.Event('pagehide'))
+    const saved = { tab: { ...w.sessionStorage }, local: { ...w.localStorage } }
+    await act(async () => unmount())
+    w.close()
+    return saved
+  } }
+}
+
+const first = await simulator()
+await first.change('Transition time', 10)
+await first.change('Compliance', 45)
+await first.advance(31)
+const mid = first.patient().compliance
+assert.ok(mid > 45 && mid < 65)
+const second = await simulator(await first.close())
+await second.advance(1)
+assert.ok(second.patient().compliance < mid && second.patient().compliance > mid - 1)
+await second.advance(72)
+assert.equal(second.patient().compliance, 45)
+const complete = await second.close()
+assert.equal(complete.tab['loppjusim.manual-transition:mv:standalone'], undefined)
+console.log('MV standalone: recovery resumed intermediate compliance at the original rate and cleared the completed transition.')
+
+// The second step changes both the patient and device, at different rates.
+const base = { patient: JSON.parse(complete.local['edusim.mv.patient-settings']), ventilator: JSON.parse(complete.local['edusim.mv.ventilator-settings']),
+  alarmLimits: JSON.parse(complete.local['edusim.mv.alarm-limits']), patientTransitionSeconds: 0,
+  waveformDisplay: { third: 'volume', fourth: null }, mediaIds: [] }
+const scenario = { ...base, kind: 'dynamic', schemaVersion: 8, stages: [
+  { name: 'Initial', snapshot: base, advanceTrigger: { type: 'time', seconds: 1 } },
+  { name: 'Changes', snapshot: { ...base, patient: { ...base.patient, compliance: 25 },
+    ventilator: { ...base.ventilator, peep: 15 } }, transition: { mode: 'linear', durationSeconds: 10 },
+    transitionOverrides: { ventilator: { peep: { mode: 'linear', durationSeconds: 5 } } } },
+] }
+const step = await simulator({}, scenario)
+await step.advance(38)
+const prior = step.patient().compliance
+assert.ok(prior < base.patient.compliance && prior > 25, "Intermediate compliance: " + prior)
+const saved = await step.close()
+const recovered = await simulator(saved, scenario)
+await recovered.advance(1)
+assert.ok(Math.abs(recovered.patient().compliance - prior) < 1.5)
+await recovered.advance(28)
+assert.ok(recovered.patient().compliance > 25)
+const lastStage = await recovered.close()
+assert.equal(JSON.parse(lastStage.local['edusim.mv.ventilator-settings']).peep, 15)
+const checkpoint = state => JSON.parse(state.tab['loppjusim.scenario-runtime:/mv:assignment:ABCD1234'])
+assert.ok(checkpoint(lastStage).simulationTime > checkpoint(saved).simulationTime)
+assert.equal(checkpoint(lastStage).snapshot.stageIndex, 1)
+const final = await simulator(lastStage, scenario)
+await final.advance(52)
+assert.equal(final.patient().compliance, 25)
+await final.close()
+console.log('MV assignment: authored stage recovery passed.')

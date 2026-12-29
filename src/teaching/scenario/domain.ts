@@ -72,6 +72,8 @@ export interface ScenarioStageContext<TSnapshot, TTrigger> {
   stage: ScenarioStage<TSnapshot, TTrigger>
   stageIndex: number
   stageStartedSimulationTime: number
+  /** Only present during short-term recovery, never a new stage command. */
+  recovery?: { state: unknown; simulationTime: number }
 }
 
 export interface ScenarioRuntimeAdapter<TSnapshot, TTrigger, TContext> {
