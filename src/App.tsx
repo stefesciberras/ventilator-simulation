@@ -3,7 +3,7 @@ import { captureRamp, recoverRamp, type PatientRamp } from './core/transitionRec
 import { useLocalTransition } from './core/useLocalTransition'
 import { alarmResetLocked } from './alarms/alarmSessionPolicy'
 import { mvAlarms, mvDefaults, mvLowSpo2Threshold } from './alarms/alarmConfig'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PatientControls, VentilatorControls } from './components/Controls'
 import { EduventSessionPanel } from './eduvent/EduventSessionPanel'
 import { SharedTeachingTab, SharedInstructorLiveRoom, ProductCandidateTelemetry, TeachingCandidateOverlay, TeachingLaserPointerSurface, eduventTeachingHost, useTeachingPrompts, useTeachingQuestionLibrary, type TeachingMetricSnapshot } from './teaching'
@@ -108,33 +108,6 @@ type MetricAlarmLevel = 'yellow' | 'red' | null
 
 function Metric({ label, value, unit, alarmLevel = null }: { label: string; value: string; unit: string; alarmLevel?: MetricAlarmLevel }) {
   return <div className={`metric ${alarmLevel ? `metric-alarm-${alarmLevel}` : ''}`}><span>{label}</span><strong>{value}</strong><small>{unit}</small></div>
-}
-
-// Only Volume and CO₂ have matching optional readouts. Keep all measurements
-// available even when Pes is selected or only one optional slot is displayed.
-function OptionalReadingBands({ display, volume, gas }: {
-  display: WaveformDisplaySettings
-  volume: ReactNode
-  gas: ReactNode
-}) {
-  const { third, fourth } = display
-  if (!fourth) {
-    return <div className="mv-reading-band" data-slot="3"
-      data-monitor-signal={third === 'oesophagealPressure' ? undefined : third}>
-      {volume}
-      {gas}
-    </div>
-  }
-  const gasFirst = third === 'co2' || fourth === 'volume'
-  const volumeBand = <div className="mv-reading-band" data-slot={gasFirst ? 4 : 3}
-    data-monitor-signal={third === 'volume' || fourth === 'volume' ? 'volume' : undefined}>
-    {volume}
-  </div>
-  const gasBand = <div className="mv-reading-band" data-slot={gasFirst ? 3 : 4}
-    data-monitor-signal={third === 'co2' || fourth === 'co2' ? 'co2' : undefined}>
-    {gas}
-  </div>
-  return gasFirst ? <>{gasBand}{volumeBand}</> : <>{volumeBand}{gasBand}</>
 }
 
 function GasMetric({ etco2, spo2, spo2AlarmLevel = null }: { etco2: string; spo2: string; spo2AlarmLevel?: MetricAlarmLevel }) {
@@ -1719,7 +1692,7 @@ export default function App() {
             </div>
             <button className="mobile-alarm-limits-button" type="button" disabled={teachingSession.candidateAlarmsLocked} onClick={() => setAlarmDialogOpen(true)}>Alarm limits</button>
           </div>}
-          display={<div className={`screen-body teaching-laser-target monitor-rows ${waveformDisplay.fourth ? 'four-traces' : ''}`}>
+          display={<div className="screen-body teaching-laser-target">
             <TeachingLaserPointerSurface
               managedClock
               role={teachingSession.role}
@@ -1779,7 +1752,7 @@ export default function App() {
               </div>
             )}
 
-            <div className="waveforms">
+            <div className={`waveforms ${waveformDisplay.fourth ? 'four-traces' : ''}`}>
               <Waveform samples={samples} signal="pressure" label="Paw" unit="cmH₂O" min={0} max={45} accent="#f6df63" frozen={waveformFrozen} cursorIndex={traceCursor} onCursorChange={setTraceCursor} showTime showSimvSyncWindow={ventilator.showSimvSyncWindow} showPatientEffortMarkers={patientEffortVisible} />
               <Waveform samples={samples} signal="flow" label="Flow" unit="L/min" min={-80} max={80} accent="#69d8f1" frozen={waveformFrozen} cursorIndex={traceCursor} onCursorChange={setTraceCursor} />
 
@@ -1819,27 +1792,18 @@ export default function App() {
               <div className="metrics-actions">
                 <button className="metrics-alarm-limits" type="button" disabled={teachingSession.candidateAlarmsLocked} onClick={() => setAlarmDialogOpen(true)} title={teachingSession.candidateAlarmsLocked ? 'Alarm limits controlled by instructor' : 'Set alarm limits'}>Alarm limits</button>
               </div>
-              <div className="mv-reading-band" data-monitor-signal="pressure">
-                <Metric label="Ppeak" value={teachingMetric('Ppeak')?.value ?? eventMeasures.peakPressure.toFixed(0)} unit={teachingMetric('Ppeak')?.unit ?? 'cmH₂O'} alarmLevel={teachingMetric('Ppeak')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('Ppeak')?.className.includes('metric-alarm-yellow') ? 'yellow' : ppeakMetricAlarm} />
-                <Metric label="PEEP" value={teachingMetric('PEEP')?.value ?? measures.peep.toFixed(0)} unit={teachingMetric('PEEP')?.unit ?? 'cmH₂O'} />
-                <Metric label="Pmean" value={teachingMetric('Pmean')?.value ?? (slowDisplayMeasurements.meanPressure == null ? '—' : slowDisplayMeasurements.meanPressure.toFixed(1))} unit={teachingMetric('Pmean')?.unit ?? 'cmH₂O'} />
-              </div>
-              <div className="mv-reading-band" data-monitor-signal="flow">
-                <Metric label="RR" value={teachingMetric('RR')?.value ?? eventMeasures.respiratoryRate.toFixed(0)} unit={teachingMetric('RR')?.unit ?? '/min'} alarmLevel={teachingMetric('RR')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('RR')?.className.includes('metric-alarm-yellow') ? 'yellow' : respiratoryRateMetricAlarm} />
-                <Metric label="MV" value={teachingMetric('MV')?.value ?? measures.minuteVentilation.toFixed(1)} unit={teachingMetric('MV')?.unit ?? 'L/min'} alarmLevel={teachingMetric('MV')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('MV')?.className.includes('metric-alarm-yellow') ? 'yellow' : minuteVentilationMetricAlarm} />
-                <Metric label="I:E measured" value={teachingMetric('I:E measured')?.value ?? (measuredIERatio == null ? '—' : `1:${measuredIERatio.toFixed(1)}`)} unit={teachingMetric('I:E measured')?.unit ?? ''} />
-              </div>
-              <OptionalReadingBands display={waveformDisplay}
-                volume={
-                  <Metric label="VTe" value={teachingMetric('VTe')?.value ?? (tidalVolumeDisplayAvailable ? eventMeasures.tidalVolume.toFixed(0) : '-')} unit={teachingMetric('VTe')?.unit ?? (tidalVolumeDisplayAvailable ? 'mL' : '')} alarmLevel={teachingMetric('VTe')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('VTe')?.className.includes('metric-alarm-yellow') ? 'yellow' : tidalVolumeMetricAlarm} />
-                }
-                gas={
-                  <GasMetric
-                    etco2={teachingMetric('EtCO₂')?.value ?? (endTidalCO2 == null ? '-' : endTidalCO2.toFixed(0))}
-                    spo2={teachingMetric('SpO₂')?.value ?? (latestSample?.spo2 == null ? '—' : latestSample.spo2.toFixed(0))}
-                    spo2AlarmLevel={teachingMetric('SpO₂')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('SpO₂')?.className.includes('metric-alarm-yellow') ? 'yellow' : spo2MetricAlarm}
-                  />
-                }
+              <Metric label="Ppeak" value={teachingMetric('Ppeak')?.value ?? eventMeasures.peakPressure.toFixed(0)} unit={teachingMetric('Ppeak')?.unit ?? 'cmH₂O'} alarmLevel={teachingMetric('Ppeak')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('Ppeak')?.className.includes('metric-alarm-yellow') ? 'yellow' : ppeakMetricAlarm} />
+              <Metric label="VTe" value={teachingMetric('VTe')?.value ?? (tidalVolumeDisplayAvailable ? eventMeasures.tidalVolume.toFixed(0) : '-')} unit={teachingMetric('VTe')?.unit ?? (tidalVolumeDisplayAvailable ? 'mL' : '')} alarmLevel={teachingMetric('VTe')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('VTe')?.className.includes('metric-alarm-yellow') ? 'yellow' : tidalVolumeMetricAlarm} />
+              <Metric label="RR" value={teachingMetric('RR')?.value ?? eventMeasures.respiratoryRate.toFixed(0)} unit={teachingMetric('RR')?.unit ?? '/min'} alarmLevel={teachingMetric('RR')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('RR')?.className.includes('metric-alarm-yellow') ? 'yellow' : respiratoryRateMetricAlarm} />
+              <Metric label="MV" value={teachingMetric('MV')?.value ?? measures.minuteVentilation.toFixed(1)} unit={teachingMetric('MV')?.unit ?? 'L/min'} alarmLevel={teachingMetric('MV')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('MV')?.className.includes('metric-alarm-yellow') ? 'yellow' : minuteVentilationMetricAlarm} />
+              <Metric label="PEEP" value={teachingMetric('PEEP')?.value ?? measures.peep.toFixed(0)} unit={teachingMetric('PEEP')?.unit ?? 'cmH₂O'} />
+              <Metric label="Pmean" value={teachingMetric('Pmean')?.value ?? (slowDisplayMeasurements.meanPressure == null ? '—' : slowDisplayMeasurements.meanPressure.toFixed(1))} unit={teachingMetric('Pmean')?.unit ?? 'cmH₂O'} />
+              <Metric label="I:E measured" value={teachingMetric('I:E measured')?.value ?? (measuredIERatio == null ? '—' : `1:${measuredIERatio.toFixed(1)}`)} unit={teachingMetric('I:E measured')?.unit ?? ''} />
+              <div className="metrics-spacer" aria-hidden="true" />
+              <GasMetric
+                etco2={teachingMetric('EtCO₂')?.value ?? (endTidalCO2 == null ? '-' : endTidalCO2.toFixed(0))}
+                spo2={teachingMetric('SpO₂')?.value ?? (latestSample?.spo2 == null ? '—' : latestSample.spo2.toFixed(0))}
+                spo2AlarmLevel={teachingMetric('SpO₂')?.className.includes('metric-alarm-red') ? 'red' : teachingMetric('SpO₂')?.className.includes('metric-alarm-yellow') ? 'yellow' : spo2MetricAlarm}
               />
               {waveformFrozen && selectedSample && <div className="cursor-hint">← → or drag trace cursor</div>}
             </aside>

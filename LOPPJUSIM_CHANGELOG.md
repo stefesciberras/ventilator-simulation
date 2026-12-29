@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## 1.3.1.40 — Restore the original MV display (29 December 2026)
+
+- Restore the v1.3.1.38 MV waveform layout and independent measurements column in all modes and roles, including the original reading order, gas tile, spacer and mobile sizing. Revert only the MV presentation changes from #537.
+- Keep the shared Anaesth/ITU row alignment and its exact boundary checks. Verify the original MV layout independently of trace selection. No changes to clinical engines, alarms, clock, synchronisation or recovery.
+
 ## 1.3.1.39 — Monitor row alignment across products (29 December 2026)
 
 - Replace the Anaesth/ITU height-copying observer and competing fixed grids with shared waveform and reading tracks. Preserve the three-slot minimum, optional ART, capnography and BIS rows, and the separate temperature and NIBP displays.

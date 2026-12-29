@@ -49,44 +49,62 @@ async function open(path, role) {
     return route.fulfill({ status: 503, json: {} })
   })
   await page.goto(origin + path + (role ? '?simulation=' + role : ''))
-  await page.locator('.monitor-rows .waveform-card').first().waitFor()
+  await page.locator('.monitor-rows .waveform-card, .screen-body .waveform-card').first().waitFor()
   return page
 }
 
 async function geometry(page, expected) {
-  await page.locator('.monitor-rows .waveform-card').first().waitFor()
+  await page.locator('.monitor-rows .waveform-card, .screen-body .waveform-card').first().waitFor()
   const result = await page.evaluate(async () => {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-    const root = document.querySelector('.monitor-rows')
+    const root = document.querySelector('.monitor-rows, .screen-body')
     const visible = selector => [...root.querySelectorAll(selector)].filter(el => el.getClientRects().length)
     const getRows = (selector, prefix) => visible(selector).map(el => {
       const { top, bottom, height, width } = el.getBoundingClientRect()
-      const key = el.dataset.monitorSignal ?? [...el.classList].find(name => name.startsWith(prefix) && name !== 'edumon-value-panel')?.slice(prefix.length)
+      const key = root.matches('.screen-body') ? el.querySelector('.waveform-label strong').textContent : [...el.classList].find(name => name.startsWith(prefix) && name !== 'edumon-value-panel')?.slice(prefix.length)
       return { key, top, bottom, height, width }
     }).sort((a, b) => a.top - b.top)
     return {
       mv: root.classList.contains('screen-body'),
       traces: getRows('.waveform-card', 'edumon-trace-'),
-      readings: getRows('.edumon-value-panel, .mv-reading-band', 'edumon-value-'),
-      labels: visible('.metric > span, .gas-metric-item > span').map(el => el.textContent).sort(),
+      readings: getRows('.edumon-value-panel', 'edumon-value-'),
+      labels: visible('.metric > span, .gas-metric-item > span').map(el => el.textContent),
+      gasLabels: visible('.gas-metric .gas-metric-item > span').map(el => el.textContent),
+      panel: root.querySelector('.metrics-panel').getBoundingClientRect().toJSON(),
+      waveforms: root.querySelector('.waveforms').getBoundingClientRect().toJSON(),
+      spacer: root.querySelector('.metrics-spacer')?.getBoundingClientRect().height,
+      grouped: Boolean(root.querySelector('.mv-reading-band') || root.matches('.monitor-rows')),
       height: root.getBoundingClientRect().height, width: innerWidth,
     }
   })
   const { mv, traces, readings, height, width } = result
   const context = page.url() + ' @ ' + width
   assert.deepEqual(traces.map(row => row.key), expected, context)
-  assert.equal(readings.length, traces.length, context)
   if (mv) {
-    assert.deepEqual(result.labels, ['Ppeak', 'PEEP', 'Pmean', 'VTe', 'RR', 'MV', 'I:E measured', 'EtCO₂', 'SpO₂'].sort())
+    // MV uses an independent column: switching traces must not move any readings.
+    const { panel, waveforms, labels, gasLabels, spacer, grouped } = result
+    assert.equal(grouped, false, context)
+    assert.deepEqual(labels, ['Ppeak', 'VTe', 'RR', 'MV', 'PEEP', 'Pmean', 'I:E measured', 'EtCO₂', 'SpO₂'], context)
+    assert.deepEqual(gasLabels, ['EtCO₂', 'SpO₂'], context)
+    assert.equal(panel.width, width <= 400 ? 112 : width <= 680 ? 124 : width <= 1180 ? 150 : 175, context)
+    assert.equal(panel.left, waveforms.right, context)
+    assert.equal(panel.top, waveforms.top, context)
+    assert.equal(spacer, width <= 680 ? 0 : 12, context)
+    const expectedHeight = width <= 680 ? (traces.length === 4 ? 132 : 135) : (traces.length === 4 ? 120 : 170)
+    for (const [i, trace] of traces.entries()) {
+      assert.equal(trace.height, expectedHeight, context)
+      assert.ok(trace.width > 0 && trace.width <= waveforms.width, context)
+      if (i) assert.ok(trace.top >= traces[i - 1].bottom, context)
+    }
+    return traces.map(row => row.height)
   }
-  const expectedHeight = mv
-    ? (width <= 680 ? (traces.length === 4 ? 132 : 135) : (traces.length === 4 ? 120 : 170))
-    : (height - 8) / Math.max(3, traces.length)
+  assert.equal(readings.length, traces.length, context)
+  const expectedHeight = (height - 8) / Math.max(3, traces.length)
   for (const [i, trace] of traces.entries()) {
     const reading = readings[i]
     const message = context + ' ' + trace.key + ': ' + JSON.stringify({ trace, reading })
     assert.ok(trace.width > 0 && reading.width > 0 && trace.height > 0, message)
-    assert.equal(reading.key, trace.key === 'oesophagealPressure' ? undefined : trace.key, message)
+    assert.equal(reading.key, trace.key, message)
     assert.deepEqual([reading.top, reading.bottom, reading.height], [trace.top, trace.bottom, trace.height], message)
     assert.ok(Math.abs(trace.height - expectedHeight) < 0.02, message)
     if (i) assert.ok(trace.top >= traces[i - 1].bottom, message)
@@ -155,22 +173,22 @@ async function mv() {
   const options = page.locator('.waveform-options-bar')
   const third = options.locator('select').first()
   const fourth = options.locator('select').nth(1)
-  await exercise(page, ['pressure', 'flow', 'volume'])
+  await exercise(page, ['Paw', 'Flow', 'Volume'])
   await options.locator('button').click()
-  await exercise(page, ['pressure', 'flow', 'volume', 'co2'])
+  await exercise(page, ['Paw', 'Flow', 'Volume', 'CO₂'])
   await third.selectOption('co2')
   await fourth.selectOption('volume')
-  await geometry(page, ['pressure', 'flow', 'co2', 'volume'])
+  await geometry(page, ['Paw', 'Flow', 'CO₂', 'Volume'])
   await page.reload()
-  await geometry(page, ['pressure', 'flow', 'co2', 'volume'])
+  await geometry(page, ['Paw', 'Flow', 'CO₂', 'Volume'])
   await options.locator('button').click()
-  await geometry(page, ['pressure', 'flow', 'co2'])
+  await geometry(page, ['Paw', 'Flow', 'CO₂'])
   await third.selectOption('oesophagealPressure')
-  await geometry(page, ['pressure', 'flow', 'oesophagealPressure'])
+  await geometry(page, ['Paw', 'Flow', 'Pes'])
   await options.locator('button').click()
-  await geometry(page, ['pressure', 'flow', 'oesophagealPressure', 'volume'])
+  await geometry(page, ['Paw', 'Flow', 'Pes', 'Volume'])
   await fourth.selectOption('co2')
-  await geometry(page, ['pressure', 'flow', 'oesophagealPressure', 'co2'])
+  await geometry(page, ['Paw', 'Flow', 'Pes', 'CO₂'])
   console.log('Geometry passed: MV')
   await page.context().close()
 }
