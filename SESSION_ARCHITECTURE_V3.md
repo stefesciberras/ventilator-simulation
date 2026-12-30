@@ -1,5 +1,15 @@
 # loppjuSIM session management V3
 
+## 1.3.1.44 — Step 8E: local monitor visibility
+
+On v1.3.1.43 a fresh tab context retained the BIS value but lost all four enabled displays in both products. The local drug checkpoint intentionally excludes events, while the V3 role store alone subscribed to the monitor switches. The fix shares [the display reader and restorer](src/edumon/monitorVisibility.ts), not the drug or numerical payload. It imports only recognised effect-free event toggles, preserving existing actions without replay or logging. The local EtCO₂ switch and instructor-only copies retain their own presentation source. Visibility never changes access rights.
+
+- **Simulation:** the [existing role store](src/session-management/candidateMonitor.ts) retains the original enabled list and room/generation checks, with optional local display IDs. It never publishes visibility. The V3 launcher remains Anaesth-only.
+- **Standalone, Classroom and Remote:** the [monitor](src/edumon/EdumonApp.tsx) uses the accepted local recovery identity with a separate `loppjusim.local-monitor:` checkpoint. The existing pagehide hook consumes it once within five minutes. Product, owner, session and role, learner, case/stage and verified assignment separate runs where applicable. A new stage or launch does not restore an unrelated selection. Explicit stage exclusions take precedence. No cross-device preference is introduced.
+- **Reset:** the existing reset clears the checkpoint and runtime toggles. The next pagehide captures only the switches that are still live, including any local presentation settings retained by the existing reset. No reset code changed.
+
+[Local regression](scripts/monitor-visibility-regression.mjs) covers both products, combinations, expiry, malformed data, reset, local rehearsal and assignment isolation. [Linked and BIS tests](scripts/bis-recovery-regression.mjs) verify different selections per role and the first visible restored value. The local rehearsal is not a live multi-learner trial.
+
 ## 1.3.1.42 — Step 8D: one BIS numerical owner
 
 [The mounted reproduction and recovery contract](BIS_RECOVERY.md) supersede the earlier BIS notes below. The temperature instance previously owned both portals, leaving the linked gas instance unable to save or display its recovered reading. The workspace now mounts the same model for Anaesth and ITU. It reads the restored run before creating the numerical surface and advances on committed simulation deltas, with the original action-time depth lookup.

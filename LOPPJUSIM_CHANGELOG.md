@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.44 — Step 8E: local monitor visibility (30 December 2026)
+
+- Restore BIS, invasive BP, temperature and EtCO₂ selections after a same-tab refresh in Anaesth and ITU. Reuse the V3 display reader and restore logic; keep visibility separate from measurements, active drugs and alarms.
+- Keep role, product and run boundaries. Respect explicit scenario exclusions and the existing reset rules. No added room traffic, monitor controls, MV changes or Settings version change.
+- Add mounted visibility, first BIS reading and reload geometry checks. See [the recovery rules](SESSION_ARCHITECTURE_V3.md#13144--step-8e-local-monitor-visibility).
+
 ## 1.3.1.43 — Settings v0.5.0.1 (30 December 2026)
 
 - Add Dashboard → Configuration → Alarms for Anaesth, MV and ICU. Settings has its own version. Keep organisation permissions, private drafts, publication history and rollback. The included Supabase migration is prepared only.

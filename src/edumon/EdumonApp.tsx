@@ -30,6 +30,9 @@ import { EdumonWorkspacePanel } from './EdumonWorkspacePanel'
 import { LinkedWaveformFreeze } from './linkedWaveforms'
 import { deriveNibpReading } from './EdumonNibpControl'
 import { EdumonVentilatorControl } from './EdumonVentilatorControl'
+import { readMonitorVisibility, restoreMonitorVisibility } from './monitorVisibility'
+import { getCachedEdusimActionDefinition } from './actionLibrary'
+import { ANAESTH_SCENARIO_MONITORING_CONTROLS } from './scenarioMonitoring'
 import { setV2MonitorDisplayAuthority } from './monitorDisplayActions'
 import { EDUMON_MODULES, moduleFromPath, type EdumonAuxiliaryMonitorId, type EdumonModuleDefinition } from './modules'
 import { edumonAnaTeachingHost, edumonIcuTeachingHost } from '../teaching/hosts/edumon'
@@ -854,6 +857,24 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     localKey: bisScope && 'loppjusim.local-bis:' + bisScope,
     recover: !stageKey || recoveredStage.current === stageKey,
   }
+
+  // The display shares the accepted run identity, not the numerical BIS
+  // payload. Linked roles already use the same reader through candidateMonitor.
+  useLocalCheckpoint(!pendingBis && bisScope ? 'loppjusim.local-monitor:' + bisScope : null,
+    readMonitorVisibility, saved => {
+      if (stageKey && recoveredStage.current !== stageKey) return
+      const stage = scenarioRuntime.scenario?.stages[scenarioRuntime.stageIndex]
+      const hiddenByStage = productId === 'anaesth' && stage ? ANAESTH_SCENARIO_MONITORING_CONTROLS
+        .filter(c => stage.snapshot.monitoring?.[c.key] === false && (!stage.appliedVariableIds || stage.appliedVariableIds.includes(c.id)))
+        .map(c => c.actionId) : []
+      const environment = module.id === 'icu' ? 'edumon-icu' : 'edumon-ana'
+      const definitions = ANAESTH_SCENARIO_MONITORING_CONTROLS.flatMap(({ actionId }) => {
+        const definition = getCachedEdusimActionDefinition(actionId, environment) ??
+          (module.id === 'ana' ? FALLBACK_ANA_ACTIONS.find(d => d.id === actionId) : undefined)
+        return definition ? [definition] : []
+      })
+      restoreMonitorVisibility(saved, definitions, hiddenByStage)
+    })
 
   const scenarioActionEvents = useMemo(() => {
     const events: Array<{ sourceId: string; actor: 'candidate' | 'instructor'; actionId: string; sequence: number }> = []

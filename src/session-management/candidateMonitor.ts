@@ -2,13 +2,9 @@ import type { PressureLimits } from '../edumon/alarmSources'
 import { edumonAlarmLimits } from '../edumon/alarmLimits.mjs'
 import type { EdusimActionDefinition } from '../edumon/actionLibrary'
 import { validBisSample, type BisReading, type BisSample } from '../edumon/bisRecovery'
-import { MONITOR_DISPLAY_ACTION_IDS as ids } from '../core/monitorDisplayCapabilities'
-import {
-  isInstructorMonitorDisplayEnabled, setInstructorMonitorDisplay, subscribeToInstructorMonitorDisplays,
-} from '../edumon/monitorDisplayActions'
-import {
-  exportActionRuntimeState, importActionRuntimeState, isActionToggleRunning, subscribeToActionRuntime,
-} from '../edusim/actions/ActionRuntime'
+import { readMonitorVisibility, restoreMonitorVisibility } from '../edumon/monitorVisibility'
+import { subscribeToInstructorMonitorDisplays } from '../edumon/monitorDisplayActions'
+import { subscribeToActionRuntime } from '../edusim/actions/ActionRuntime'
 
 export { initialLinkedBis } from '../edumon/bisRecovery'
 
@@ -21,20 +17,21 @@ const inRange = (value: unknown): value is number => typeof value === 'number' &
 export function candidateMonitor(room: string, generation: number, role: 'candidate' | 'instructor' = 'candidate') {
   // Keep the existing candidate key and never mix the two roles in one tab.
   const key = role === 'candidate' ? storageKey : storageKey + '-instructor'
-  const toggles = [ids.bis, ids.invasiveBloodPressure, ids.temperature]
-  let saved: { room?: string; generation?: number; enabled?: unknown; bis?: BisReading; cuff?: CuffLimits } = {}
+  let saved: { room?: string; generation?: number; enabled?: unknown; local?: unknown; bis?: BisReading; cuff?: CuffLimits } = {}
   try {
     const data = JSON.parse(sessionStorage.getItem(key) ?? 'null')
     if (data?.room === room && data.generation === generation) saved = data
   } catch { /* Storage may be blocked or malformed. */ }
-  const enabled = Array.isArray(saved.enabled) ? saved.enabled : []
+  const selection = {
+    enabled: Array.isArray(saved.enabled) ? saved.enabled : [],
+    local: Array.isArray(saved.local) ? saved.local : undefined,
+  }
   const initialBis = inRange(saved.bis?.index) && inRange(saved.bis?.displayed) ? saved.bis : undefined
   let bis: BisReading | undefined = initialBis
   let cuff = saved.cuff
-  let visible: string[] = []
-  let attached = false
+  let visible: ReturnType<typeof readMonitorVisibility> = selection
   const write = () => {
-    try { sessionStorage.setItem(key, JSON.stringify({ room, generation, enabled: attached ? visible : enabled, bis, cuff })) }
+    try { sessionStorage.setItem(key, JSON.stringify({ room, generation, ...visible, bis, cuff })) }
     catch { /* Continue without tab recovery. */ }
   }
   return {
@@ -56,25 +53,10 @@ export function candidateMonitor(room: string, generation: number, role: 'candid
       write()
     },
     attach(definitions: EdusimActionDefinition[]) {
-      // The clinical checkpoint deliberately excludes display-only toggles.
-      // Merge just those empty toggles without activating or logging them.
-      const state = exportActionRuntimeState()
-      const restored = definitions.filter(d => toggles.some(id => d.id === id) &&
-        enabled.includes(d.id) && d.kind === 'event' && d.short_press_action === 'toggle' &&
-        d.effects.length === 0 && !isActionToggleRunning(d.id))
-      if (restored.length) {
-        const local = restored.map(d => ({
-          actionId: d.id, actionName: d.name, actionKind: d.kind, intensity: 1,
-          startedAtSimulationTime: state.simulationTime, effectIds: [],
-        }))
-        importActionRuntimeState({ ...state, activeToggleActions: [...state.activeToggleActions, ...local] })
-      }
-      setInstructorMonitorDisplay(ids.capnography, enabled.includes(ids.capnography))
-      attached = true
+      restoreMonitorVisibility(visible, definitions)
       const sync = () => {
-        const next: string[] = toggles.filter(isActionToggleRunning)
-        if (isInstructorMonitorDisplayEnabled(ids.capnography)) next.push(ids.capnography)
-        if (next.join() !== visible.join()) {
+        const next = readMonitorVisibility()
+        if (next.enabled.join() !== visible.enabled.join() || next.local?.join() !== visible.local?.join()) {
           visible = next
           write()
         }

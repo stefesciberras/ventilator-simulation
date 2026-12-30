@@ -163,7 +163,10 @@ async function edumon(path, role) {
     await exercise(page, base)
   }
   await page.reload()
-  await geometry(page, base)
+  // The last local mask was 7. The transient DOM-only ART override is not
+  // a monitor choice and must not survive the refresh.
+  if (!role) await page.locator('.edumon-temperature-container').waitFor()
+  await geometry(page, role ? base : all)
   console.log('Geometry passed:', path, role ?? 'standalone')
   await page.context().close()
 }

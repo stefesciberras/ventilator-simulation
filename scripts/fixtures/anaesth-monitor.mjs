@@ -11,7 +11,7 @@ const bundle = await build({
     import {createRoot} from 'react-dom/client'
     import {act} from 'react'
     import {EdumonApp} from './src/edumon/EdumonApp'
-    import {setInstructorMonitorDisplay} from './src/edumon/monitorDisplayActions'
+    import {setInstructorMonitorDisplay,toggleInstructorMonitorDisplay} from './src/edumon/monitorDisplayActions'
     import {resetSimulation} from './src/core/simulationReset'
     import {currentNeuromuscularBlock} from './src/edumon/actionPhysiology'
     import {activateAction, getActionRuntimeDiagnostics, getActionRuntimeSimulationTime, setActionIntensity} from './src/edusim/actions/ActionRuntime'
@@ -25,6 +25,8 @@ const bundle = await build({
       act, localBisScope, recoverBis,
       mount: () => root.render(<EdumonApp/>), unmount: () => root.unmount(),
       entries: () => fetchStandaloneSessionLogEntries('anaesth'),
+      toggleDisplay: (id, local) => local ? toggleInstructorMonitorDisplay(id)
+        : activateAction(FALLBACK_ANA_ACTIONS.find(a => a.id === id)),
       showBis: () => activateAction(FALLBACK_ANA_ACTIONS.find(a => a.id === 'monitor-bis')),
       showItuBis: () => setInstructorMonitorDisplay('monitor-bis', true),
       defaultPatient: DEFAULT_MONITOR_STATE,
@@ -33,7 +35,7 @@ const bundle = await build({
       diagnostics: () => getActionRuntimeDiagnostics(),
       block: () => currentNeuromuscularBlock(getActionRuntimeSimulationTime()),
       intensity: (id, value) => setActionIntensity(id, value),
-      reset: () => resetSimulation('LoppjuSIM-Anaesth'),
+      reset: () => resetSimulation(location.pathname.endsWith('/icu') ? 'LoppjuSIM-ICU' : 'LoppjuSIM-Anaesth'),
       atropine: () => activateAction(FALLBACK_ANA_ACTIONS.find(action => action.id === 'atropine')),
       // Stub only the account and scenario service, not the launcher or runtime.
       scenario: assignment => {
@@ -60,7 +62,7 @@ const bundle = await build({
         supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } })
         if (assignment) {
           supabase.rpc = async name => ({ error: null, data: name === 'start_self_directed_run' ? [{
-            run_id: window.runId ?? 'run-1', assignment_id: 'assignment-1', title: 'Case',
+            run_id: window.runId ?? 'run-1', assignment_id: window.assignmentId ?? 'assignment-1', title: 'Case',
             scenario: { envelopeVersion: 1, product: location.pathname.endsWith('/icu') ? 'edumon-icu' : 'edumon-ana', scenario },
           }] : null })
         } else {
@@ -191,6 +193,7 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   }
   w.icuSedation = remote?.icuSedation
   w.runId = remote?.runId
+  w.assignmentId = remote?.assignmentId
   w.learner = remote?.learner
   if (remote?.fixedJitter) w.Math.random = () => 0.75
   w.observeBis = read => { w.readBis = read }
@@ -262,6 +265,14 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
     intensity: (id, value) => act(async () => w.fixture.intensity(id, value)),
     reset: () => act(async () => w.fixture.reset()),
     entries: () => Array.from(entries()),
+    toggleDisplay: (name, local = module === 'icu' || name === 'capnography') =>
+      act(async () => w.fixture.toggleDisplay('monitor-' + name, local)),
+    displays: () => [
+      Boolean(w.document.querySelector('.edumon-value-bis .edumon-value-main')),
+      w.document.documentElement.dataset.edumonMonitorInvBp === 'true',
+      Boolean(w.document.querySelector('.edumon-temperature-container')),
+      w.document.documentElement.dataset.edumonMonitorCapnography === 'true',
+    ],
     showBis: () => act(async () => module === 'icu' ? w.fixture.showItuBis() : w.fixture.showBis()),
     defaultPatient: w.fixture.defaultPatient,
     bisContract: { localBisScope: w.fixture.localBisScope, recoverBis: w.fixture.recoverBis },
