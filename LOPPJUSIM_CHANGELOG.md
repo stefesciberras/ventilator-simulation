@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.46 — Step 8G: active transition recovery (30 December 2026)
+
+- Seed the first monitor or integrator window from the saved point in a running transition, not the startup default or selected endpoint. Use the same preparation for local and accepted room state.
+- Preserve the remaining duration on repeated MV refreshes, including a paused long ramp at 4×. Leave normal interpolation, smoothing and session ownership unchanged.
+- Verify first model input, measured HR and subsequent progression, not just the presence of a saved ramp. See [recovery details and separate transition-start finding](SESSION_ARCHITECTURE_V3.md#13146--step-8g-recover-a-transition-before-the-first-samples).
+
 ## 1.3.1.45 — Step 8F: patient depth recovery (30 December 2026)
 
 - Restore base depth and the original response baseline before local measurements in Anaesth and ITU. Preserve the previous automatic depth reference, including a selection made while paused before the first gas frame.

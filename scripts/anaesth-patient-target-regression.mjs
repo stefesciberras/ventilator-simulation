@@ -186,3 +186,76 @@ for (const [mode, search] of [
   await local.close()
 }
 console.log('Anaesth Patient targets: standalone, Simulation, Classroom rehearsal and Remote assignment passed.')
+
+// A correct target and a correct second tick can still hide a bad first window.
+for (const module of ['ana', 'icu']) {
+  const options = { fixedJitter: true, icuSedation: true }
+  const open = stored => monitor(undefined, options, stored, '', module)
+  for (const target of [140, 45]) {
+    const rising = target === 140
+    let m = await open()
+    await m.showBis()
+    await m.advance(3)
+    if (module === 'ana') await m.change('Depth of anaesthesia', 3)
+    else await m.changeDepth(3)
+    if (!rising) await m.change('Heart rate', 140)
+    await m.advance(40)
+    await m.change('Transition time', 10)
+    if (!rising) await m.setSpeed(4)
+    await m.change('Heart rate', target)
+    await m.advance(rising ? 50 : 12)
+    if (!rising) await m.pause()
+    const model = m.effective().heartRate
+    const bis = m.bis()
+    assert.ok(model > 78 && model < 140)
+    for (let n = 0; n < 2; n++) {
+      m = await open(await m.close())
+      assert.equal(m.patient().heartRate, target)
+      if (module === 'ana') assert.equal(m.values()[0], target)
+      assert.ok(Math.abs(m.firstHR - model) < 1e-6, module + ': first model')
+      assert.ok(Math.abs(m.pulse() - model) < 2, module + ': first display')
+      assert.equal(m.depth(), 3)
+      assert.equal(m.bis().display, bis.display)
+      assert.equal(m.bis().time, bis.time)
+      assert.equal(m.speed(), rising ? 1 : 4)
+      assert.equal(m.paused(), !rising)
+    }
+    if (!rising) {
+      await m.advance(3)
+      assert.equal(m.effective().heartRate, model)
+      await m.pause()
+    }
+    await m.advance(1)
+    assert.ok(rising ? m.effective().heartRate > model : m.effective().heartRate < model)
+    await m.advance(rising ? 65 : 25)
+    assert.equal(m.effective().heartRate, target)
+    await m.close()
+  }
+}
+
+for (const role of ['instructor', 'candidate']) {
+  const seed = await monitor()
+  const patient = structuredClone(seed.defaultPatient)
+  await seed.close()
+  const remote = {
+    fixedJitter: true, sequence: 1,
+    snapshot: { patient: { ...patient, heartRate: 140,
+      anaestheticPhysiology: { ...patient.anaestheticPhysiology, depthOfAnaesthesia: 3 } },
+      transition: 10, paused: false, speed: 1,
+      ramp: { from: { heartRate: 78, systolicPressure: 122, diastolicPressure: 68, rhythm: 'sinus',
+        spo2: 98, peripheralPerfusion: 1 }, start: 8, duration: 10 } },
+    clock: { revision: 1, generation: 0, speed: 1, paused: false, elapsedMs: 9500 }
+  }
+  let m = await monitor(role, remote)
+  assert.ok(Math.abs(m.pulse() - 87.3) < 1)
+  await m.advance(10)
+  remote.clock = { ...remote.clock, revision: 2, elapsedMs: 10500 }
+  m = await monitor(role, remote, await m.close())
+  assert.equal(m.depth(), 3)
+  assert.ok(Math.abs(m.effective().heartRate - 93.5) < 1e-6)
+  assert.ok(Math.abs(m.pulse() - 93.5) < 1)
+  await m.advance(5)
+  assert.ok(m.effective().heartRate > 93.5)
+  await m.close()
+}
+console.log('First samples: standalone Anaesth/ITU, repeated and paused 4x refresh, instructor and candidate catch-up passed.')
