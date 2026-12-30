@@ -3,6 +3,8 @@ import { monitorAlarms } from '../alarms/alarmConfig'
 import { useTeachingClock } from '../teaching/session/useTeachingClock'
 import { captureRamp, recoverRamp, type PatientRamp } from '../core/transitionRecovery.mjs'
 import { useLocalTransition } from '../core/useLocalTransition'
+import { useLocalCheckpoint } from '../core/useLocalCheckpoint'
+import { captureLocalDrugs, restoreLocalDrugs } from '../edusim/actions/localDrugCheckpoint'
 import { createSessionClock } from '../core/sessionClock.mjs'
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
 import { validMonitorPatient, validVitals, vitalInputs, withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
@@ -324,6 +326,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const simulationPausedRef = useRef(false)
   const simulationSpeedRef = useRef<EdumonSimulationSpeed>(1)
   const scenarioTransitionRef = useRef<EdumonScenarioPatientTransition | null>(null)
+  const [localRecoveryTime, setLocalRecoveryTime] = useState<number>()
   const [elapsed, setElapsed] = useState(TRACE_WINDOW_SECONDS)
   const elapsedRef = useRef(elapsed)
   elapsedRef.current = elapsed
@@ -546,6 +549,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const liveTeachingMedia = useTeachingMediaPresentation(teachingSession.role, teachingSession.session?.id ?? null)
   useEffect(() => {
     const onReset = () => {
+      setLocalRecoveryTime(undefined)
       patientTransitionRef.current = null
       scenarioTransitionRef.current = null
       previousTarget.current = patientState
@@ -592,8 +596,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     setLaserEnabled: setLaserActive,
   })
 
+  const recoveredStage = useRef<string | null>(null)
   const edumonScenarioAdapter = useMemo(() => createEdumonScenarioRuntimeAdapter((snapshot, stageContext) => {
     const saved = stageContext.recovery
+    recoveredStage.current = saved ? stageContext.scenario.id + ':' + stageContext.stageIndex : null
     const previous = saved?.state as EdumonScenarioRuntimeContext | undefined
     const origin = previous?.transitionOrigin
     const resume = saved && origin && validMonitorPatient(origin.from) && Number.isFinite(origin.start) &&
@@ -692,11 +698,39 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     persistence.writeJson('alarm-limits', productId === 'icu' ? legacyAlarmLimits.restore(alarmLimits) : alarmLimits)
   }, [alarmLimits, persistence, productId])
 
-  const localScope = link || v2PreviewEnabled || scenarioRuntime.status !== 'idle' ||
-    new URLSearchParams(location.search).has('assignment') || new URLSearchParams(location.search).has('scenario')
-    ? null : teachingSession.role === 'standalone' ? productId + ':standalone'
+  // The room owns all linked clinical state. Local teaching runs are
+  // isolated by product, session and learner role, just like manual ramps.
+  const owner = link || v2PreviewEnabled ? null : teachingSession.role === 'standalone' ? productId + ':standalone'
     : teachingSession.runtimeMode === 'teaching' && teachingSession.session
       ? productId + ':' + teachingSession.session.id + ':' + teachingSession.role : null
+  const params = new URLSearchParams(location.search)
+  const localScope = scenarioRuntime.status !== 'idle' || params.has('assignment') || params.has('scenario')
+    ? null : owner
+  const stageKey = scenarioRuntime.scenario && scenarioRuntime.status !== 'idle'
+    ? scenarioRuntime.scenario.id + ':' + scenarioRuntime.stageIndex : null
+  // A local scenario must have passed the existing recovery/expiry checks
+  // before its tab-local drugs are eligible. Never import into a new stage.
+  const drugScope = owner && stageKey
+    ? owner + ':scenario:' + stageKey + ':assignment:' + (params.get('assignment') ?? '')
+    : localScope
+  useLocalCheckpoint(drugScope && 'loppjusim.local-drugs:' + drugScope, () => {
+    const drugs = captureLocalDrugs()
+    if (!drugs) return null
+    return { drugs, time: elapsedRef.current, paused: simulationPausedRef.current, speed: simulationSpeedRef.current }
+  }, saved => {
+    if (stageKey && recoveredStage.current !== stageKey) return
+    if (typeof saved.paused !== 'boolean' || ![0.5, 1, 1.5, 2, 4].includes(saved.speed) ||
+        !Number.isFinite(saved.time) || saved.time < TRACE_WINDOW_SECONDS || !restoreLocalDrugs(saved.drugs, saved.time)) return
+    // Do not turn a historical administration into a new scenario trigger.
+    const last = getActionRuntimeLog().at(-1)
+    if (last) scenarioActionBaselineRef.current.local = last.sequence
+    if (teachingSession.role === 'standalone') {
+      setLocalRecoveryTime(saved.time)
+      timing.restore(saved.time)
+      setSimulationPaused(saved.paused)
+      setSimulationSpeed(saved.speed)
+    }
+  })
   useLocalTransition(localScope, () => ({ ramp: patientTransitionRef.current, time: elapsedRef.current }),
     validMonitorPatient, saved => {
       restoringManual.current = true
@@ -1083,6 +1117,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               onTransitionSecondsChange={setPatientTransitionSeconds}
               teachingHost={teachingHost}
               actionsOnly={following}
+              localRecoveryTime={localRecoveryTime}
               simulation={connection?.simulation}
               simulationFiSevo={link ? {
                 role: link.role,

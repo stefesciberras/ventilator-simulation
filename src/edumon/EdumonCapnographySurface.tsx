@@ -192,7 +192,8 @@ function CapnographyCanvas({ samples, etCo2 }: { samples: CapnographySample[]; e
   )
 }
 
-export function EdumonCapnographySurface({ simulation, patientState, v2RespiratoryState }: {
+export function EdumonCapnographySurface({ simulation, patientState, v2RespiratoryState, localRecoveryTime }: {
+  localRecoveryTime?: number
   simulation?: SimulationActions
   patientState: MonitorPatientState; v2RespiratoryState?: SessionV2RespiratoryRuntime
 }) {
@@ -250,10 +251,10 @@ export function EdumonCapnographySurface({ simulation, patientState, v2Respirato
     // In v2, render only from canonical respiratory snapshots. Never start
     // the local v1 gas-exchange runtime or a competing simulation clock.
     if (v2RespiratoryState !== undefined) return
-    if (linked) {
-      // A refreshed candidate must not rewind the restored action clock to zero.
-      if (generation === undefined) return
-      const time = getActionRuntimeSimulationTime()
+    // A fresh respiratory frame must not rewind a restored drug clock to zero.
+    if (linked && generation === undefined) return
+    const time = linked ? getActionRuntimeSimulationTime() : localRecoveryTime
+    if (time !== undefined) {
       runtimeRef.current = createEdumonRespiratoryRuntime(patientRef.current, time)
       simulationTimeRef.current = time
       lastSampleTimeRef.current = time
@@ -314,7 +315,7 @@ export function EdumonCapnographySurface({ simulation, patientState, v2Respirato
 
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [v2RespiratoryState !== undefined, linked, generation, simulation?.readTime])
+  }, [v2RespiratoryState !== undefined, linked, generation, simulation?.readTime, localRecoveryTime])
 
   useEffect(() => {
     if (v2RespiratoryState === undefined) return
