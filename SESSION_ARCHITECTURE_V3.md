@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## 1.3.1.46 — Step 8G: recover a transition before the first samples
+
+On main 96c03a42 the Anaesth Standalone test used Step 3, a 10 s transition to HR 140 and a refresh after 5 s. The selected target was 140 and the interpolated rate was 107.44 before and after reload, but the measured display fell from 97 to 78. The first waveform window was generated at the recovered time before the active transition was loaded. The five contributing beats were all 78. The first accepted Simulation snapshot could also leave provisional beats in the initial window (81 displayed for 87.3 modelled in a short catch-up). In MV Standalone, a compliance ramp from 65 to 45 produced 59 immediately before reload, 45 in the initial integration window and 58.8 on the next tick. The saved ramp was valid in both products; the first model input was not.
+
+For a plain Standalone refresh, the existing tab-local checkpoint is inspected before the initial patient and waveform are constructed. The mounted owner still consumes it once. Product, age, origin, target, duration and active interval are checked. Scenario, assignment and session links are excluded. The initial target is combined with the existing depth checkpoint, not a second depth command. A new monitor window uses the model at the recovered time; it does not reconstruct the preceding five beats. The display can therefore move forward relative to the last averaged reading. Existing smoothing continues from the new samples.
+
+The same core preparation accepts the authoritative Simulation ramp at the session's simulation time, with the original product interpolation. A newly mounted monitor discards only provisional history on first acceptance of an active room ramp. An already attached page does not clear history on reconnect. No additional sync messages are sent. In MV the private window is rebased to the checkpoint's progress, including when a long transition began before the new window. The same projection is used for accepted room recovery. Neither the local window nor time spent reloading is counted as extra ramp progress.
+
+The first-sample tests cover both directions, repeated refresh, paused 4× resume, and simulated instructor and candidate snapshots. MV coverage includes the mounted Standalone integrator and the Simulation adapter contract, not live pairing. Classroom rehearsal and Remote assignment retain their stage/learner scope. Live Classroom was unavailable for Step 8F test 12; tests 9–11 passed according to the operator.
+
+Separate finding, outside recovery: after a completed local HR ramp, a second change can start at its new target even without a reload. The render path can overwrite the effective reference before the change effect captures its origin. This is not addressed here. To isolate recovery, establish the initial rate with transition time zero, then choose a duration before setting the new target.
+
 ## 1.3.1.45 — Step 8F: patient depth recovery
 
 On main 62a522c3, the mounted Anaesth Patient slider was set to 3 after three 100 ms frames. After another 40 frames, the simulator read 12.3 s, BIS index 80.3265, display 85. Pagehide saved a BIS sample and visibility but neither a drug nor a running ramp. The remount started at 8 s, depth 5, still showing 85. Ten frames later the index and display were both 100.

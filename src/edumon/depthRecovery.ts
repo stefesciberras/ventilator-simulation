@@ -1,4 +1,4 @@
-import { readLocalCheckpoint } from '../core/useLocalCheckpoint'
+import { plainStandalone, readLocalCheckpoint } from '../core/useLocalCheckpoint'
 import { localBisScope } from './bisRecovery'
 import type { EdumonSimulationSpeed } from './EdumonTopBar'
 import type { AnaestheticDepth, MonitorPatientState } from './types'
@@ -32,10 +32,8 @@ export function validDepth(saved: DepthCheckpoint, origin: number) {
 // Only an ordinary standalone reload can be seeded before the first patient
 // render. A possible stage must pass the scenario runtime's own checks first.
 export function initialDepth(product: string, origin: number) {
-  const params = new URLSearchParams(location.search)
-  if (params.has('assignment') || params.has('scenario')) return
+  if (!plainStandalone()) return
   try {
-    if (localStorage.getItem('loppjusim.scenario-runtime:' + location.pathname)) return
     const key = depthKey(localBisScope(product + ':standalone', null))
     if (!key) return
     const saved = readLocalCheckpoint<DepthCheckpoint>(key)

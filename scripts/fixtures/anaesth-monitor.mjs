@@ -113,6 +113,7 @@ const bundle = await build({
         window.changeDepth = depth => setPatientState(current => ({
           ...current, anaestheticPhysiology: { ...current.anaestheticPhysiology, depthOfAnaesthesia: depth },
         }))
+        window.firstHR ??= effectivePatientState.heartRate
         window.firstDepth ??= effectivePatientState.anaestheticPhysiology?.depthOfAnaesthesia
         const liveSamples = useMemo`) }
     })
@@ -253,7 +254,7 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   return {
     input, change, wait, advance, values, pulse, temperature, reading, systolic, captions, couple,
     effective: () => w.effectivePatient,
-    patient: () => w.patient, firstDepth: w.firstDepth,
+    patient: () => w.patient, firstDepth: w.firstDepth, firstHR: w.firstHR,
     changeDepth: value => act(async () => w.changeDepth(value)),
     diagnostics: () => w.fixture.diagnostics(),
     block: () => w.fixture.block(),

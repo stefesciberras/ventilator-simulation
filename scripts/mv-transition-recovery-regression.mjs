@@ -17,6 +17,8 @@ const bundle = await build({
   plugins: [{ name: 'observe-mv', setup(build) {
     build.onLoad({ filter: /src[\/]App\.tsx$/ }, async ({ path }) => ({
       loader: 'tsx', contents: (await readFile(path, 'utf8')).replace(
+        /((?:const initialSamples = advanceSimulation\(\s*simulationStateRef.current,\s*ventilator,\s*))(\w+(?:\.current)?),/,
+        '$1(window.initialPatient = $2),').replace(
         'const nextSamples = advanceSimulation(', 'window.lastPatient = simulationPatient; const nextSamples = advanceSimulation(')
     }))
   } }],
@@ -25,8 +27,8 @@ const bundle = await build({
   define: { 'import.meta.env': '{}' },
 })
 
-async function simulator(stored = {}, scenario) {
-  const { window: w } = new JSDOM('<div id="root"></div>', { url: 'https://test.invalid/mv' + (scenario ? '?assignment=ABCD1234' : ''), runScripts: 'outside-only', pretendToBeVisual: true })
+async function simulator(stored = {}, scenario, search = '') {
+  const { window: w } = new JSDOM('<div id="root"></div>', { url: 'https://test.invalid/mv' + (scenario ? '?assignment=ABCD1234' : search), runScripts: 'outside-only', pretendToBeVisual: true })
   Object.assign(w.sessionStorage, stored.tab)
   Object.assign(w.localStorage, stored.local)
   const timers = new Map()
@@ -73,7 +75,10 @@ async function simulator(stored = {}, scenario) {
     })
   }
   const click = selector => act(async () => w.document.querySelector(selector).click())
-  return { change, advance, click, pressure: () => w.document.querySelector('.pressure-limit-card input').value, patient: () => w.lastPatient, async close() {
+  return { change, advance, click, initial: () => w.initialPatient,
+    target: () => Number([...w.document.querySelectorAll('label')].find(el => el.textContent.startsWith('Compliance')).querySelector('input').value),
+    paused: () => w.document.querySelector('.top-simulation-pause').classList.contains('paused'),
+    speed: () => Number(w.document.querySelector('.simulation-speed-control select').value), pressure: () => w.document.querySelector('.pressure-limit-card input').value, patient: () => w.lastPatient, async close() {
     w.dispatchEvent(new w.Event('pagehide'))
     const saved = { tab: { ...w.sessionStorage }, local: { ...w.localStorage } }
     await act(async () => unmount())
@@ -88,7 +93,14 @@ await first.change('Compliance', 45)
 await first.advance(31)
 const mid = first.patient().compliance
 assert.ok(mid > 45 && mid < 65)
-const second = await simulator(await first.close())
+const standaloneRamp = await first.close()
+const invited = await simulator(standaloneRamp, undefined, '?session=ABC123')
+assert.equal(invited.initial().compliance, 45, 'no standalone ramp on a session link')
+await invited.close()
+const second = await simulator(standaloneRamp)
+assert.equal(second.target(), 45)
+// The last tick integrated the previous 100 ms; the checkpoint is at its end.
+assert.ok(Math.abs(second.initial().compliance - (mid - 0.2)) < 0.01)
 await second.advance(1)
 assert.ok(second.patient().compliance < mid && second.patient().compliance > mid - 1)
 await second.advance(72)
@@ -96,6 +108,29 @@ assert.equal(second.patient().compliance, 45)
 const complete = await second.close()
 assert.equal(complete.tab['loppjusim.manual-transition:mv:standalone'], undefined)
 console.log('MV standalone: recovery resumed intermediate compliance at the original rate and cleared the completed transition.')
+
+// An elapsed segment longer than the private window must survive two reloads.
+const long = await simulator(complete)
+await long.change('Transition time', 30)
+await long.change('Compliance', 65)
+await long.change('SPEED', 4)
+await long.advance(40)
+const longMid = long.patient().compliance
+assert.ok(longMid > 45 && longMid < 65)
+await long.click('.top-simulation-pause')
+const paused = await simulator(await long.close())
+assert.ok(paused.paused())
+assert.equal(paused.speed(), 4)
+assert.ok(Math.abs(paused.initial().compliance - (longMid + 20 * 0.4 / 30)) < 0.01)
+await paused.advance(5)
+const repeated = await simulator(await paused.close())
+assert.ok(repeated.paused())
+assert.equal(repeated.target(), 65)
+assert.ok(Math.abs(repeated.initial().compliance - paused.initial().compliance) < 0.01)
+await repeated.click('.top-simulation-pause')
+await repeated.advance(1)
+assert.ok(repeated.patient().compliance > longMid && repeated.patient().compliance < 65)
+await repeated.close()
 
 // The second step changes both the patient and device, at different rates.
 assert.equal(complete.local['edusim.mv.alarm-limits'], undefined)

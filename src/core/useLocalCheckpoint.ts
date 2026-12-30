@@ -1,6 +1,13 @@
 import { useEffect, useRef } from 'react'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from './platformEvents'
 
+export function plainStandalone() {
+  const params = new URLSearchParams(location.search)
+  if (params.has('assignment') || params.has('scenario') || params.has('simulation') || params.has('session')) return false
+  try { return !localStorage.getItem('loppjusim.scenario-runtime:' + location.pathname) }
+  catch { return false }
+}
+
 // A first render may inspect a checkpoint without consuming it. Only the
 // mounted owner clears it and registers pagehide/reset listeners.
 export function readLocalCheckpoint<T extends object>(key: string): T | null {
