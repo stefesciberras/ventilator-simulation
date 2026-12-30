@@ -122,6 +122,9 @@ function isEdumonProduct(productId: SimulationProductId) {
 interface UseProductTeachingSessionArgs<TState> {
   productId: SimulationProductId
   state: TState
+  prepareSessionState?: (state: TState) => Promise<TState>
+  onSessionAlarms?: (id: string, role: string, state: TState) => void
+  onSessionAlarmsCleared?: () => void
   setState: (state: TState, managedClock?: boolean) => void
   /** Teaching-mode candidates preserve these local fields when instructor state arrives. */
   mergeCandidateState?: (localState: TState, instructorState: TState) => TState
@@ -136,6 +139,9 @@ interface UseProductTeachingSessionArgs<TState> {
 export function useProductTeachingSession<TState>({
   productId,
   state,
+  prepareSessionState,
+  onSessionAlarms,
+  onSessionAlarmsCleared,
   setState,
   mergeCandidateState,
   instructorBroadcastDebounceMs = 120,
@@ -206,6 +212,7 @@ export function useProductTeachingSession<TState>({
         // Explicit lifecycle role is available before React publishes the DOM role.
         // After instructor refresh, re-establish the local authority immediately.
         repository.connectLocalForRole(row, nextRole)
+        onSessionAlarms?.(row.id, nextRole, row.product_state)
         const rowRuntimeMode = stateRuntimeMode(row.product_state) ?? 'teaching'
         if (rowRuntimeMode === 'simulation') {
           canonicalStateRef.current = row.product_state
@@ -234,6 +241,7 @@ export function useProductTeachingSession<TState>({
         }
       },
       onSessionCleared: () => {
+        onSessionAlarmsCleared?.()
         candidateStateInitialisedRef.current = false
         canonicalStateRef.current = null
         canonicalStateSignatureRef.current = ''
@@ -427,10 +435,11 @@ export function useProductTeachingSession<TState>({
     if (simulationMutationTimerRef.current != null) window.clearTimeout(simulationMutationTimerRef.current)
   }, [])
 
-  const startInstructor = (runtimeModeOverride?: ProductSessionRuntimeMode) => {
+  const startInstructor = async (runtimeModeOverride?: ProductSessionRuntimeMode) => {
     const nextMode = runtimeModeOverride ?? preferredRuntimeMode
     if (runtimeModeOverride && runtimeModeOverride !== preferredRuntimeMode) setPreferredRuntimeMode(runtimeModeOverride)
-    return core.startInstructor({ productId, state: withRuntimeMode(stateRef.current, nextMode) })
+    const initial = prepareSessionState ? await prepareSessionState(stateRef.current) : stateRef.current
+    return core.startInstructor({ productId, state: withRuntimeMode(initial, nextMode) })
   }
 
   return { ...core, startInstructor, runtimeMode, preferredRuntimeMode, setPreferredRuntimeMode, localRuntimeConnection }

@@ -2,7 +2,9 @@ import { captureMv, validMvPatient, type MvCheckpoint, type MvStageOrigin, type 
 import { captureRamp, recoverRamp, type PatientRamp } from './core/transitionRecovery.mjs'
 import { useLocalTransition } from './core/useLocalTransition'
 import { alarmResetLocked } from './alarms/alarmSessionPolicy'
-import { mvAlarms, mvDefaults, mvLowSpo2Threshold } from './alarms/alarmConfig'
+import { useSessionAlarms } from './configuration/useSessionAlarms'
+import { applyBannerPriorities } from './configuration/alarmPin'
+import { mvAlarms, mvLowSpo2Threshold } from './alarms/alarmConfig'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { PatientControls, VentilatorControls } from './components/Controls'
 import { EduventSessionPanel } from './eduvent/EduventSessionPanel'
@@ -79,10 +81,8 @@ const waveformConfig: Record<OptionalWaveform, { label: string; unit: string; mi
 
 const initialWaveformDisplay: WaveformDisplaySettings = { third: 'volume', fourth: null }
 
-const initialAlarmLimits = mvDefaults
 const VENTILATOR_STORAGE_KEY = 'eduvent.ventilator-settings'
 const PATIENT_STORAGE_KEY = 'eduvent.patient-settings'
-const ALARM_STORAGE_KEY = 'eduvent.alarm-limits'
 const WAVEFORM_STORAGE_KEY = 'eduvent.waveform-display'
 const PATIENT_TRANSITION_STORAGE_KEY = 'eduvent.patient-transition-seconds'
 const SHOW_PATIENT_EFFORT_STORAGE_KEY = 'eduvent.show-patient-effort'
@@ -423,32 +423,8 @@ export default function App() {
     const stored = eduventPersistence.readNumber('patient-transition-seconds', 0, [PATIENT_TRANSITION_STORAGE_KEY])
     return [0, 5, 10, 30, 60].includes(stored) ? stored : 0
   })
-  const [alarmLimits, setAlarmLimits] = useState<AlarmLimits>(() => {
-    const stored = loadStoredSettings(ALARM_STORAGE_KEY, initialAlarmLimits)
-    const pressureLimit = Math.max(5, Math.min(60, stored.pressureLimit ?? initialAlarmLimits.pressureLimit))
-    const peakPressure = Math.max(0, Math.min(pressureLimit, stored.peakPressure))
-    const co2Min = Math.max(0, Math.min(100, stored.co2Min))
-    const co2Max = Math.max(co2Min, Math.min(100, stored.co2Max))
-    const minuteVentilationMin = Math.max(0, Math.min(20, stored.minuteVentilationMin))
-    const minuteVentilationMax = Math.max(minuteVentilationMin, Math.min(20, stored.minuteVentilationMax))
-    const tidalVolumeMin = Math.max(0, Math.min(1000, stored.tidalVolumeMin))
-    const tidalVolumeMax = Math.max(tidalVolumeMin, Math.min(1000, stored.tidalVolumeMax))
-    const respiratoryRateMin = Math.max(0, Math.min(40, stored.respiratoryRateMin))
-    const respiratoryRateMax = Math.max(respiratoryRateMin, Math.min(40, stored.respiratoryRateMax))
-    return {
-      pressureLimit,
-      apneaTime: Math.max(15, Math.min(120, stored.apneaTime)),
-      peakPressure,
-      co2Min,
-      co2Max,
-      minuteVentilationMin,
-      minuteVentilationMax,
-      tidalVolumeMin,
-      tidalVolumeMax,
-      respiratoryRateMin,
-      respiratoryRateMax,
-    }
-  })
+  const sessionAlarms = useSessionAlarms('mv', new URLSearchParams(location.search).has('assignment') ? 'assignment' : 'local')
+  const { limits: alarmLimits, setLimits: setAlarmLimits } = sessionAlarms
   const [waveformDisplay, setWaveformDisplay] = useState<WaveformDisplaySettings>(() => {
     const stored = loadStoredSettings(WAVEFORM_STORAGE_KEY, initialWaveformDisplay)
     const valid = (value: unknown): value is OptionalWaveform =>
@@ -524,6 +500,7 @@ export default function App() {
   }, [])
 
   const teachingSession = useTeachingSession({
+    sessionAlarms,
     patient,
     ventilator,
     alarmLimits,
@@ -819,10 +796,6 @@ export default function App() {
   }, [patient, patientTransitionSeconds])
 
   useEffect(() => {
-    eduventPersistence.writeJson('alarm-limits', alarmLimits)
-  }, [alarmLimits])
-
-  useEffect(() => {
     if (teachingSession.candidateAlarmsLocked) setAlarmDialogOpen(false)
   }, [teachingSession.candidateAlarmsLocked])
 
@@ -1101,7 +1074,7 @@ export default function App() {
       candidateCanEditAlarms: Boolean(teachingSession.session?.candidate_can_edit_alarms),
       alarmsSilent: Boolean(teachingSession.session?.alarms_silent),
     },
-    evaluations: alarmEvaluations,
+    evaluations: applyBannerPriorities(alarmEvaluations, sessionAlarms.pin),
     paused: simulationPaused,
     onAudibleLevelChange: setCandidateAlarmLevelForSession,
   })
@@ -1557,6 +1530,7 @@ export default function App() {
               role={teachingSession.role}
               sessionId={teachingSession.session?.id ?? null}
               currentScenario={currentInstructorScenario}
+              sessionAlarms={sessionAlarms}
               readTransition={() => ({ stage: stageOrigin.current, manual: captureRamp(patientTransitionRef.current, scenarioClockOriginRef.current) })}
               onLoadScenario={loadInstructorScenario}
               simulationPaused={simulationPaused}
@@ -1745,7 +1719,7 @@ export default function App() {
                   </div>
                   <AlarmLimitActions
                     resetDisabled={teachingSession.candidateAlarmsLocked || alarmResetLocked(teachingSession.role, teachingSession.runtimeMode)}
-                    onReset={() => setAlarmLimits({ ...mvDefaults })}
+                    onReset={sessionAlarms.reset}
                     onClose={() => setAlarmDialogOpen(false)}
                   />
                 </section>

@@ -105,3 +105,14 @@
   color: inherit;
   background: #13262f;
 }
+
+.session-launcher .launch-settings {
+  display: inline-flex;
+  align-items: center;
+  padding: .65rem .85rem;
+  min-height: 44px;
+  border: 1px solid #3d5866;
+  border-radius: .55rem;
+  text-decoration: none;
+}
+.session-launcher .launch-settings:hover { background: #1e2c35; }

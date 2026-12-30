@@ -1,3 +1,4 @@
+import { validMonitorPin } from '../src/configuration/monitorPin.mjs'
 import { readClock, recordClock, validClockRequest } from './sessionV3Clock.mjs'
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
@@ -40,6 +41,8 @@ export class SessionV3Room {
   async fetch(request) {
     const action = new URL(request.url).pathname.slice(1)
     const input = await request.json()
+    if (input.alarmDefaults !== undefined && (action !== 'start' || !validMonitorPin('anaesth', input.alarmDefaults)))
+      return reply({ error: 'Invalid alarm defaults.' }, 400)
     if (!validClockRequest(action, input)) return reply({ error: 'Invalid clock request.' }, 400)
     if (input.interventions !== undefined && (!['publish', 'follow'].includes(action) ||
         !validExchange(input.interventions, action === 'publish'))) return reply({ error: 'Invalid intervention exchange.' }, 400)
@@ -70,6 +73,10 @@ export class SessionV3Room {
         if (room) return reply({ ...summary(room), watch: room.watch, room: this.state.id.toString() })
         if (action === 'resume') return reply({ session: null })
         room = { session: secret(), expires: now + roomLifetime, watch: secret(), candidate: null, revision: 0 }
+        if (input.alarmDefaults) {
+          room.alarmDefaults = input.alarmDefaults
+          room.alarmLimits = { revision: 1, values: room.alarmDefaults.limits }
+        }
         await this.storage.setAlarm(room.expires)
         return this.invite(room)
       }
@@ -135,6 +142,7 @@ export class SessionV3Room {
           const online = Boolean(room.controller?.until > now)
           const clockRecovering = input.clockRevision !== undefined ? room.controller?.restoringClock : undefined
           return reply({ online, interventions, nibp, tof, alarmLimits, clockRecovering,
+            alarmDefaults: input.alarmLimits?.revision === 0 ? room.alarmDefaults : undefined,
             clock: online && !clockRecovering && input.clockRevision !== undefined &&
               input.clockRevision !== room.clock?.revision ? readClock(room, now) : undefined,
             sequence: room.sequence ?? 0,
@@ -161,7 +169,7 @@ export class SessionV3Room {
         // A new controller also fences requests issued against the old page.
         if (room.snapshot) room.sequence++
         await this.storage.put('room', room)
-        return reply({ writer, clock: readClock(room, now, true), sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
+        return reply({ writer, alarmDefaults: room.alarmDefaults, clock: readClock(room, now, true), sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
       }
       if (action === 'publish') {
         if (!room.controller || typeof input.writer !== 'string' || !key.test(input.writer) ||

@@ -1,5 +1,6 @@
 export const EDUSIM_ROUTES = {
   home: '/',
+  settings: '/settings',
   eduvent: '/eduvent',
   edumon: '/edumon',
   edumonAna: '/edumon/ana',

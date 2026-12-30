@@ -38,12 +38,12 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
 }
 
 type Status = { tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
-type Update = { clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
+type Update = { alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
   fallback: EdusimActionDefinition[], restoreTime: (at: number) => void, sampleNibp: (index: number) => NibpSample,
-  alarmLimits: EdumonAlarmLimits, applyAlarmLimits: (values: EdumonAlarmLimits) => void, timing?: AnaesthClock) {
+  alarmLimits: EdumonAlarmLimits, applyAlarmLimits: (values: EdumonAlarmLimits) => void, timing?: AnaesthClock, applyAlarmDefaults?: (pin: unknown) => void) {
   const [status, setStatus] = useState<Status>({ message: 'Connecting…', ready: false })
   const [actions, setActions] = useState<AnaesthActions>()
   const [actionMessage, setActionMessage] = useState('')
@@ -56,8 +56,8 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   const startTof = useCallback(() => active.current?.startTof(), [])
   const requestNibp = useCallback((command: NibpCommand) => active.current?.requestNibp(command), [])
   const onPublished = link?.role === 'instructor' ? logPublishedSettings : undefined
-  const current = useRef({ settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished, timing })
-  current.current = { settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, onPublished, timing }
+  const current = useRef({ settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, applyAlarmDefaults, onPublished, timing })
+  current.current = { settings, apply, pause, sampleNibp, alarmLimits, applyAlarmLimits, applyAlarmDefaults, onPublished, timing }
 
   useEffect(() => {
     if (!link) return
@@ -141,6 +141,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   sampleNibp?: (index: number) => NibpSample
   alarmLimits?: EdumonAlarmLimits
   applyAlarmLimits?: (values: EdumonAlarmLimits) => void
+  applyAlarmDefaults?: (pin: unknown) => void
   timing?: AnaesthClock
   onPublished?: typeof logPublishedSettings
 }, onStatus: (status: Status) => void, adapter?: InterventionAdapter) {
@@ -215,6 +216,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           writer = result.writer
           clock?.attach(result)
           sequence = result.sequence
+          if (result.alarmDefaults) current().applyAlarmDefaults?.(result.alarmDefaults)
           limits?.receive(result.alarmLimits)
           if (result.snapshot) {
             if (!validSnapshot(result.snapshot)) throw new RoomError(409, 'Incompatible simulator settings.')
@@ -329,6 +331,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         running = true
         nibp.receive(result.nibp)
         tof.receive(result.tof)
+        if (result.alarmDefaults) current().applyAlarmDefaults?.(result.alarmDefaults)
         limits?.receive(result.alarmLimits)
         update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }

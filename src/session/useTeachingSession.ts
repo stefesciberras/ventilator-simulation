@@ -25,6 +25,7 @@ export type {
 } from './useTeachingSessionBase'
 
 interface UseTeachingSessionArgs {
+  sessionAlarms: ReturnType<typeof import('../configuration/useSessionAlarms').useSessionAlarms<'mv'>>
   patient: PatientSettings
   ventilator: VentilatorSettings
   alarmLimits: AlarmLimits

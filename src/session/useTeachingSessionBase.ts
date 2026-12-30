@@ -1,3 +1,5 @@
+import { organisationAlarms } from '../configuration/organisationAlarms'
+import { validLimits, validPin, type AlarmPin } from '../configuration/alarmPin'
 import { readMv, type MvPatient, type MvCheckpoint } from '../eduvent/transitionRecovery'
 import { sharesAlarmLimits } from '../alarms/alarmSessionPolicy'
 import { useTeachingClock, type TeachingAnchor } from '../teaching/session/useTeachingClock'
@@ -39,6 +41,7 @@ export interface InstructorSessionInitialState {
 }
 
 interface UseTeachingSessionArgs {
+  sessionAlarms: ReturnType<typeof import('../configuration/useSessionAlarms').useSessionAlarms<'mv'>>
   patient: PatientSettings
   ventilator: VentilatorSettings
   alarmLimits: AlarmLimits
@@ -73,6 +76,7 @@ interface PolicyPatch {
 }
 
 export function useTeachingSession({
+  sessionAlarms,
   patient,
   ventilator,
   alarmLimits,
@@ -103,6 +107,8 @@ export function useTeachingSession({
   const patientRef = useRef(patient)
   const ventilatorRef = useRef(ventilator)
   const alarmLimitsRef = useRef(alarmLimits)
+  const alarmPinRef = useRef<AlarmPin<'mv'> | undefined>(undefined)
+  const sessionSettings = (limits: AlarmLimits) => ({ ...limits, alarmDefaults: alarmPinRef.current })
   const patientTransitionSecondsRef = useRef(patientTransitionSeconds)
   const alarmLevelRef = useRef<CandidateAlarmLevel>(candidateAlarmLevel)
   const simulationPausedRef = useRef(simulationPaused)
@@ -167,12 +173,23 @@ export function useTeachingSession({
         return Object.keys(patch).length ? await updateTeachingSession(row.id, patch) : row
       },
       onSessionRow: (row, nextRole, _source, force) => {
+        const scope = 'teaching:' + row.id + ':' + nextRole
+        const { alarmDefaults, ...limits } = row.alarm_settings ?? {}
+        if (sessionRef.current?.id !== row.id || force) {
+          alarmPinRef.current = validPin('mv', alarmDefaults) ? alarmDefaults : undefined
+          const shared = shareAlarmLimits(row)
+          alarmLimitsRef.current = sessionAlarms.enter(scope, alarmPinRef.current,
+            shared || (nextRole === 'instructor' && _source === 'start') ? limits : undefined)
+        }
         sessionRef.current = row
         if (nextRole === 'candidate' && localRuntimeConnectionRef.current !== 'connected') {
           applyCandidateSessionRef.current(row, force)
         }
       },
       onSessionCleared: () => {
+        sessionAlarms.leave()
+        alarmPinRef.current = undefined
+        sessionRef.current = null
         localTransportRef.current?.disconnect()
         localTransportRef.current = null
         localRuntimeConnectionRef.current = 'disabled'
@@ -312,7 +329,7 @@ export function useTeachingSession({
       show_patient_effort: snapshot.policy.showPatientEffort,
       patient_settings: snapshot.patient,
       ventilator_settings: snapshot.ventilator,
-      alarm_settings: snapshot.alarmLimits,
+      alarm_settings: sessionSettings(snapshot.alarmLimits),
       transition_ms: snapshot.patientTransitionMs,
       simulation_paused: snapshot.simulationPaused,
       updated_at: new Date(snapshot.sentAt).toISOString(),
@@ -442,7 +459,8 @@ export function useTeachingSession({
     }
 
     if (shareAlarmLimits(next) && next.alarm_settings && alarmChanged) {
-      setAlarmLimits(next.alarm_settings)
+      const { alarmDefaults: _defaults, ...limits } = next.alarm_settings
+      if (validLimits('mv', limits)) setAlarmLimits(limits)
     }
 
     if (pauseChanged && !next.session_clock && localRuntimeConnectionRef.current !== 'connected') setSimulationPaused(Boolean(next.simulation_paused))
@@ -457,10 +475,11 @@ export function useTeachingSession({
 
   const startInstructor = async (initial?: InstructorSessionInitialState) => {
     setHostError(null)
+    const alarmDefaults = await organisationAlarms('mv')
     const input: EduventTeachingSessionCreateInput = {
       patient: initial?.patient ?? patientRef.current,
       ventilator: initial?.ventilator ?? ventilatorRef.current,
-      alarmLimits: initial?.alarmLimits ?? alarmLimitsRef.current,
+      alarmLimits: { ...(initial?.alarmLimits ?? alarmDefaults.limits), alarmDefaults },
       patientTransitionSeconds: initial?.patientTransitionSeconds ?? patientTransitionSecondsRef.current,
       simulationPaused: simulationPausedRef.current,
     }
@@ -547,7 +566,7 @@ export function useTeachingSession({
     }
     if (mode === 'simulation' && patch.syncAlarms === true && !current.sync_alarms) {
       alarmRevisionRef.current += 1
-      databasePatch.alarm_settings = alarmLimits
+      databasePatch.alarm_settings = sessionSettings(alarmLimitsRef.current)
       databasePatch.alarm_revision = alarmRevisionRef.current
     }
 
@@ -582,7 +601,7 @@ export function useTeachingSession({
     }
     if (shareAlarmLimits(current)) {
       alarmRevisionRef.current += 1
-      patch.alarm_settings = alarmLimits
+      patch.alarm_settings = sessionSettings(alarmLimits)
       patch.alarm_revision = alarmRevisionRef.current
     }
     if (!Object.keys(patch).length) return
@@ -653,7 +672,7 @@ export function useTeachingSession({
       alarmRevisionRef.current += 1
       try {
         const next = await updateTeachingSession(latest.id, {
-          alarm_settings: alarmLimits,
+          alarm_settings: sessionSettings(alarmLimits),
           alarm_revision: alarmRevisionRef.current,
         })
         storeSession(next)
