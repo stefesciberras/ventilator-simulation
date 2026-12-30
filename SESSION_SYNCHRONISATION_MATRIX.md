@@ -1,5 +1,15 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 8D · 30 December 2026 · v1.3.1.42** — [BIS numerical recovery](BIS_RECOVERY.md) uses one owner and validator. Only the source and scope vary. The table distinguishes mounted paths from contracts for future teaching routes.
+
+| Product | Standalone | Simulation | Classroom | Remote |
+|---|---|---|---|---|
+| Anaesth | Local tab | V3 instructor checkpoint and per-role tab | Independent learner, accepted stage | Assignment, learner and stage |
+| ITU | Same local tab contract | Shared contract; no ITU V3 launcher yet | Same independent learner contract | Same assignment contract |
+| MV | N/A | N/A | N/A | N/A |
+
+Classroom coverage is local rehearsal and scope validation. Remote is same-tab recovery, not cross-device assignment synchronisation. Neither changes lesson clock or clinical authority.
+
 **Step 8B · 29 December 2026 · v1.3.1.38** — A transient transition is distinct from the selected duration and the target. Restore the original start and apply the existing interpolation at the appropriate simulation time.
 
 | Product / path | Gradual inputs | Owner and recovery |
@@ -179,7 +189,7 @@ All rows use Vent and its existing conversion helpers. C changes are optimistic 
 | ITU shared monitor | Product-specific action library | Same local recovery for available drug definitions, isolated from Anaesth. |
 | MV | No corresponding drug runtime | Not applicable. |
 
-Reset clears local drug recovery. The Session Logger retains its own history policy. This does not restore BIS numerical history.
+Reset clears local drug recovery. The Session Logger retains its own history policy. Step 8D restores the last BIS numerical sample separately, not historical trend points.
 
 The table enumerates the 32 built-in fallback definitions, not an assertion about the live database. The panel loads Anaesth/all definitions from Supabase; the fallback is used initially and on a failed load. For a live definition use its ID, short-press mode, long-press mode, effect list, priority and access policy. A custom action is not a special network opcode.
 
@@ -237,7 +247,8 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | Show invasive BP checkbox | Panel / patient-control-cleanup.css | showInvasiveBloodPressure and DOM attribute | No | No | Hidden | Local | Legacy preference | Hidden by CSS in main.tsx; keep hidden, preserve its existing alarm gate |
 | Inv BP / BIS / Temp instructor-only copies | Actions.renderInstructorOnlyMonitors | Displays.INSTRUCTOR_ONLY_MONITORS | Teaching only | No | Legacy only | Local | Preference | Keep instructor-only overrides independent from shared switches; no new panel |
 | EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Both roles restore their own local switch on refresh. The separate scenario setting is unchanged. |
-| BIS value / trend, temperature, capnography and ART | EdumonBisTrend / EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Both roles restore local visibility on refresh. BIS sample recovery is separate; no trend history or continuous samples are shared. |
+| BIS value / trend | EdumonBisTrend | Single workspace owner | Read | Read | Instructor seed plus local sample | Same | Runtime | Index, displayed sample, time, phase and jitter recover. Latest valid sample wins. Visibility and history remain local; no new publication. |
+| Temperature, capnography and ART | EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Both roles restore local visibility on refresh. |
 | TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | C→I only | C→I only | Measurement | Instructor measurements stay local. Candidate press highlights the instructor tile; the result updates it once. Restore completed readings only, scoped to the current simulation and reset |
 | NIBP display / start short press, dismiss | Cuff | open and long-press timer | Yes | Yes | Local | Local | Preference | Open menu only; outside dismiss local. Legacy inactive tile removed by Bar |
 | NIBP STAT / hold tile | Cuff / Link | Room.nibp | Yes | Yes | Both request; I→C result | Both | Measurement | One extra cuff cycle, preserve auto schedule; defer a due cycle until the cuff is free. No repeat on refresh |

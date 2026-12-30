@@ -6,6 +6,8 @@ import { JSDOM } from 'jsdom'
 // Exercise the real Patient controls and the V3 client with a deterministic clock.
 const bundle = await build({
   stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
+    import {localBisScope, recoverBis} from './src/edumon/bisRecovery'
+    import {effectiveAnaestheticDepth} from './src/edumon/anaestheticPhysiology'
     import {createRoot} from 'react-dom/client'
     import {act} from 'react'
     import {EdumonApp} from './src/edumon/EdumonApp'
@@ -20,9 +22,13 @@ const bundle = await build({
     import {fetchStandaloneSessionLogEntries} from './src/teaching/session/sessionLog'
     const root = createRoot(document.querySelector('#root'))
     window.fixture = {
-      act,
+      act, localBisScope, recoverBis,
       mount: () => root.render(<EdumonApp/>), unmount: () => root.unmount(),
       entries: () => fetchStandaloneSessionLogEntries('anaesth'),
+      showBis: () => activateAction(FALLBACK_ANA_ACTIONS.find(a => a.id === 'monitor-bis')),
+      showItuBis: () => setInstructorMonitorDisplay('monitor-bis', true),
+      defaultPatient: DEFAULT_MONITOR_STATE,
+      depth: () => effectiveAnaestheticDepth(window.effectivePatient, getActionRuntimeSimulationTime()),
       showTemperature: () => setInstructorMonitorDisplay('monitor-temp', true),
       diagnostics: () => getActionRuntimeDiagnostics(),
       block: () => currentNeuromuscularBlock(getActionRuntimeSimulationTime()),
@@ -48,14 +54,14 @@ const bundle = await build({
           transition: { mode: 'immediate' }, transitionOverrides: undefined,
           snapshot: { ...stage.snapshot, patient: { ...patient, heartRate: 90, temperatureC: 36.6 } },
         })
-        const user = { id: 'test', is_anonymous: assignment, email: assignment ? undefined : 'test@example.invalid' }
+        const user = { id: window.learner ?? 'test', is_anonymous: assignment, email: assignment ? undefined : 'test@example.invalid' }
         supabase.auth.getSession = async () => ({ data: { session: { user, access_token: 'test' } }, error: null })
         supabase.auth.getUser = async () => ({ data: { user }, error: null })
         supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } })
         if (assignment) {
           supabase.rpc = async name => ({ error: null, data: name === 'start_self_directed_run' ? [{
-            run_id: 'run-1', assignment_id: 'assignment-1', title: 'Case',
-            scenario: { envelopeVersion: 1, product: 'edumon-ana', scenario },
+            run_id: window.runId ?? 'run-1', assignment_id: 'assignment-1', title: 'Case',
+            scenario: { envelopeVersion: 1, product: location.pathname.endsWith('/icu') ? 'edumon-icu' : 'edumon-ana', scenario },
           }] : null })
         } else {
           const from = supabase.from.bind(supabase)
@@ -75,7 +81,19 @@ const bundle = await build({
         supabase.from = table => {
           if (table !== 'edusim_action_definitions') return from(table)
           const query = { select: () => query, order: () => query,
-            in: async () => ({ error: null, data: FALLBACK_ANA_ACTIONS.filter(a => a.id === 'beta-blocker') }) }
+            in: async () => ({ error: null, data: FALLBACK_ANA_ACTIONS.filter(a => a.id === 'beta-blocker' || (window.icuSedation && a.id === 'propofol'))
+              .map(a => ({ ...a, setting: 'itu' })) }) }
+          return query
+        }
+      },
+      catalogue: () => {
+        const from = supabase.from.bind(supabase)
+        supabase.from = table => {
+          if (table !== 'edusim_action_definitions') return from(table)
+          const query = { select: () => query, order: () => query, in: async () => {
+            await window.catalogueReady
+            return { data: FALLBACK_ANA_ACTIONS, error: null }
+          } }
           return query
         }
       },
@@ -85,6 +103,14 @@ const bundle = await build({
   // Observe the actual input to the existing five-beat measurement function.
   // A new page has no previous beats, so its displayed average can differ.
   plugins: [{ name: 'observe-patient', setup(build) {
+    // Inspect the mounted model, not just the saved payload or the fixed 100 scale.
+    build.onLoad({ filter: /EdumonBisTrend\.tsx$/ }, async ({ path }) => {
+      const source = await (await import('node:fs/promises')).readFile(path, 'utf8')
+      return { loader: 'tsx', contents: source.replace('  const visiblePoints =', `
+        window.observeBis?.(() => ({ index: currentBisRef.current, phase: sampleAccumulatorRef.current,
+          jitter: jitterTargetRef.current, sample: bis, points, time: source.time }))
+        const visiblePoints =`) }
+    })
     build.onLoad({ filter: /edumon[\/]monitorEngine\.ts$/ }, async ({ path }) => {
       const source = await (await import('node:fs/promises')).readFile(path, 'utf8')
       return { loader: 'ts', contents: source.replace(
@@ -97,12 +123,13 @@ const bundle = await build({
   define: { 'import.meta.env': '{}' },
 })
 
-const room = 'a'.repeat(64)
+const defaultRoom = 'a'.repeat(64)
 export const labels = ['Heart rate', 'Systolic pressure', 'Diastolic pressure', 'SpO₂ ceiling', 'Peripheral perfusion', 'Temperature']
 export async function monitor(role, remote, stored = {}, search = '', module = 'ana') {
   const url = 'https://test.invalid/edumon/' + module + (role ? '?simulation=' + role : search)
   const { window: w } = new JSDOM('<div id="root"></div>', { url, runScripts: 'outside-only', pretendToBeVisual: true })
   const { local = {}, ...tab } = stored
+  const room = remote?.room ?? defaultRoom
   Object.assign(w.localStorage, local)
   Object.assign(w.sessionStorage, tab)
   if (role === 'instructor') w.sessionStorage.setItem('loppjusim-v3-instructor', JSON.stringify({ room, session: 'b'.repeat(64) }))
@@ -116,10 +143,15 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   w.cancelAnimationFrame = id => frames.delete(id)
   w.fetch = async (url, init) => {
     if (!String(url).startsWith('/api/session-v3/')) return new Response('{}', { status: 503 })
-    const { snapshot, sequence } = JSON.parse(init.body)
+    const body = JSON.parse(init.body)
+    const { snapshot, sequence } = body
     const action = url.split('/').pop()
-    if (action === 'publish' && snapshot) Object.assign(remote, { snapshot, sequence })
+    if (action === 'publish' && snapshot && !remote.exchange) Object.assign(remote, { snapshot, sequence })
     const reply = { ...remote, writer: 'host', online: true, candidate: 'Candidate' }
+    if (remote.exchange) {
+      if (remote.disconnected) return new Response('{}', { status: 503 })
+      await remote.exchange(action, body, reply)
+    }
     return new Response(JSON.stringify(reply))
   }
   w.structuredClone = structuredClone
@@ -138,14 +170,46 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   w.IntersectionObserver = w.ResizeObserver
   w.scrollTo = () => {}
   w.IS_REACT_ACT_ENVIRONMENT = true
+  if (remote?.exchange) {
+    // Let the test drive only the existing V3 poll intervals, without sleeping.
+    const schedule = w.setTimeout.bind(w)
+    const cancel = w.clearTimeout.bind(w)
+    const polls = new Map()
+    let id = -1
+    w.setTimeout = (fn, delay, ...args) => {
+      if (![700, 1500, 150].includes(delay) || fn.name !== 'poll') return schedule(fn, delay, ...args)
+      polls.set(--id, fn)
+      return id
+    }
+    w.clearTimeout = id => polls.delete(id) || cancel(id)
+    w.poll = () => {
+      const [id, fn] = polls.entries().next().value
+      polls.delete(id)
+      return fn()
+    }
+    w.catalogueReady = remote.catalogueReady
+  }
+  w.icuSedation = remote?.icuSedation
+  w.runId = remote?.runId
+  w.learner = remote?.learner
+  if (remote?.fixedJitter) w.Math.random = () => 0.75
+  w.observeBis = read => { w.readBis = read }
   w.eval(bundle.outputFiles[0].text)
   const { act, auth, mount, unmount, entries } = w.fixture
   if (module === 'icu') w.fixture.ituLibrary()
   if (role === 'instructor') auth()
+  if (remote?.exchange) w.fixture.catalogue()
   if (search) w.fixture.scenario(search.startsWith('?assignment='))
+  const shown = []
+  const observer = new w.MutationObserver(() => {
+    const value = w.document.querySelector('.edumon-value-bis .edumon-value-main')?.textContent
+    if (value && shown.at(-1) !== Number(value)) shown.push(Number(value))
+  })
+  observer.observe(w.document.body, { childList: true, subtree: true, characterData: true })
   const wait = ms => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
   act(() => { mount() })
   await wait(35)
+  if (remote?.exchange) await wait(10)
   if (search) await wait(0)
   // The same layout must be mounted for every role and scenario entry point.
   const layout = w.document.querySelector('.edumon-monitor-body.monitor-rows')
@@ -198,10 +262,21 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
     intensity: (id, value) => act(async () => w.fixture.intensity(id, value)),
     reset: () => act(async () => w.fixture.reset()),
     entries: () => Array.from(entries()),
+    showBis: () => act(async () => module === 'icu' ? w.fixture.showItuBis() : w.fixture.showBis()),
+    defaultPatient: w.fixture.defaultPatient,
+    bisContract: { localBisScope: w.fixture.localBisScope, recoverBis: w.fixture.recoverBis },
+    depth: w.fixture.depth, shown,
+    bis: () => {
+      const nodes = w.document.querySelectorAll('.edumon-value-bis .edumon-value-main')
+      assert.ok(nodes.length <= 1, 'Expected one BIS owner')
+      return { ...w.readBis?.(), display: nodes.length ? Number(nodes[0].textContent) : null }
+    },
+    poll: () => act(async () => { await w.poll() }),
     showTemperature: () => act(async () => { w.fixture.showTemperature() }),
     atropine: () => act(async () => { w.fixture.atropine() }),
     async close() {
-      w.dispatchEvent(new w.Event('pagehide'))
+      observer.disconnect()
+      await act(async () => { w.dispatchEvent(new w.Event('pagehide')) })
       const storage = { ...w.sessionStorage, local: { ...w.localStorage } }
       await act(async () => unmount())
       w.close()

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { MonitorPatientState } from './types'
-import { EdumonBisTrend } from './EdumonBisTrend'
 import {
   EDUMON_MONITOR_DISPLAY_ACTION_IDS,
   useEdumonMonitorDisplayDomBridge,
@@ -49,5 +48,5 @@ export function EdumonTemperatureSurface({ patientState }: { patientState: Monit
     )
     : null
 
-  return <><EdumonBisTrend patientState={patientState} />{temperaturePortal}</>
+  return temperaturePortal
 }

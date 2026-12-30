@@ -77,7 +77,7 @@ const app = read('src/edumon/EdumonApp.tsx')
 const worker = read('worker/sessionV2Room.mjs')
 assert.ok(panel.includes('v2-readonly'), 'v2 FiSevo must not look editable yellow')
 assert.ok(css.includes('.edumon-gas-row.v2-readonly > strong'), 'Restore neutral FiSevo styling')
-assert.ok(bis.includes('if (!ownsSurface || v2BisState !== undefined) return'),
+assert.ok(bis.includes('if (!ownsSurface || !live) return'),
   'v2 must disable competing v1 BIS clock')
 assert.ok(panel.includes('tofValue?.count'), 'v2 TOF panel reads checkpointed measurement')
 assert.ok(panel.includes('onV2TofMeasure?.()'), 'v2 TOF press is authoritative action')

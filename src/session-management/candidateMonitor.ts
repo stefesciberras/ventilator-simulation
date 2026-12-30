@@ -1,7 +1,7 @@
 import type { PressureLimits } from '../edumon/alarmSources'
 import { edumonAlarmLimits } from '../edumon/alarmLimits.mjs'
 import type { EdusimActionDefinition } from '../edumon/actionLibrary'
-import { bisTargetForDepth } from '../edumon/sharedAnaestheticMeasurements.mjs'
+import { validBisSample, type BisReading, type BisSample } from '../edumon/bisRecovery'
 import { MONITOR_DISPLAY_ACTION_IDS as ids } from '../core/monitorDisplayCapabilities'
 import {
   isInstructorMonitorDisplayEnabled, setInstructorMonitorDisplay, subscribeToInstructorMonitorDisplays,
@@ -10,19 +10,11 @@ import {
   exportActionRuntimeState, importActionRuntimeState, isActionToggleRunning, subscribeToActionRuntime,
 } from '../edusim/actions/ActionRuntime'
 
+export { initialLinkedBis } from '../edumon/bisRecovery'
+
 const storageKey = 'loppjusim-v3-candidate-monitor'
 type CuffLimits = { cycle: number; measuredAt: number; limits: PressureLimits }
-type BisReading = { index: number; displayed: number }
 const inRange = (value: unknown): value is number => typeof value === 'number' && value >= 0 && value <= 100
-
-export function initialLinkedBis(depth: number, saved?: BisReading, checkpoint?: number): BisReading {
-  // Ignore a default awake reading saved by an older client for a patient
-  // whose restored state already includes effective anaesthesia.
-  if (saved && (depth === 5 || saved.index < 100)) return saved
-  const index = inRange(checkpoint) && (depth === 5 || checkpoint < 100)
-    ? checkpoint : bisTargetForDepth(depth)
-  return { index, displayed: Math.round(index) }
-}
 
 // Only local presentation state belongs here. Never store a claim, replay a
 // clinical action or reuse a reading from an earlier simulation reset.
@@ -37,7 +29,7 @@ export function candidateMonitor(room: string, generation: number, role: 'candid
   } catch { /* Storage may be blocked or malformed. */ }
   const enabled = Array.isArray(saved.enabled) ? saved.enabled : []
   const initialBis = inRange(saved.bis?.index) && inRange(saved.bis?.displayed) ? saved.bis : undefined
-  let bis = initialBis
+  let bis: BisReading | undefined = initialBis
   let cuff = saved.cuff
   let visible: string[] = []
   let attached = false
@@ -58,8 +50,9 @@ export function candidateMonitor(room: string, generation: number, role: 'candid
       return limits
     },
     get initialBis() { return bis },
-    saveBis(index: number, displayed: number) {
-      bis = { index, displayed }
+    saveBis(sample: BisReading | BisSample) {
+      if ('time' in sample && (!validBisSample(sample) || (validBisSample(bis) && sample.time < bis.time))) return
+      bis = sample
       write()
     },
     attach(definitions: EdusimActionDefinition[]) {
