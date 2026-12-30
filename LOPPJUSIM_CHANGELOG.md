@@ -1,5 +1,10 @@
 # loppjuSIM development change log
 
+## Unreleased — build pipeline
+
+- Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
+- Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
+
 ## 1.3.1.46 — Step 8G: active transition recovery (30 December 2026)
 
 - Seed the first monitor or integrator window from the saved point in a running transition, not the startup default or selected endpoint. Use the same preparation for local and accepted room state.
