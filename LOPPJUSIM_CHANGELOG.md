@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.42 — Step 8D: BIS numerical recovery (30 December 2026)
+
+- Replace the competing temperature and gas BIS mounts with one shared Anaesth/ITU workspace owner. Restore the unrounded index, displayed sample, phase and jitter against simulated time. Keep presentation and trend history local.
+- Use the existing tab and instructor clinical checkpoints, with validated sample ordering and reset isolation. No extra room traffic or changes to calculation, drug recovery, clock authority or layout.
+- Add mounted numerical regressions for local, scenario and linked recovery. See [the reproduction, coverage and manual checks](BIS_RECOVERY.md), including the separate manual-depth limitation and the current Anaesth-only V3 launcher.
+
 ## 1.3.1.41 — Step 8C: local drug recovery (30 December 2026)
 
 - Restore Anaesth Standalone boluses, infusion levels and stop times, blockade, reversal and drug history after a same-tab refresh. Continue from the saved simulation time, speed and pause state. Reset removes the previous drug state.

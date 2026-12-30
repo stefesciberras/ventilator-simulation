@@ -10,6 +10,7 @@ export type ClinicalCommand =
 export type ClinicalCheckpoint = {
   /** Optional instructor measurement seed. Not an action or a display setting. */
   bisIndex?: number
+  bisSample?: import('../edumon/bisRecovery').BisSample
   at: number
   position: number
   counter: number

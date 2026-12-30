@@ -8,6 +8,8 @@ import type { TeachingHostAdapter, TeachingRole } from '../teaching/types'
 import { EdumonTeachingLibraries } from './EdumonTeachingLibraries'
 import { EdumonNibpControl } from './EdumonNibpControl'
 import { EdumonCapnographySurface } from './EdumonCapnographySurface'
+import { EdumonBisTrend } from './EdumonBisTrend'
+import type { BisSource } from './bisRecovery'
 import { EdumonTemperatureSurface } from './EdumonTemperatureSurface'
 import { EdumonAnaGasControl, type SimulationFiSevo } from './EdumonAnaGasControl'
 import type { SessionV2MonitorRuntime, SessionV2RespiratoryRuntime, SessionV2VentilatorChange } from './AnaesthSessionV2Preview'
@@ -39,6 +41,7 @@ interface EdumonWorkspacePanelProps {
   onTransitionSecondsChange: (seconds: number) => void
   teachingHost: TeachingHostAdapter
   actionsOnly?: boolean
+  bisSource?: BisSource
   localRecoveryTime?: number
   simulation?: SimulationActions
   simulationFiSevo?: SimulationFiSevo
@@ -73,6 +76,7 @@ export function EdumonWorkspacePanel({
   onTransitionSecondsChange,
   teachingHost,
   actionsOnly = false,
+  bisSource,
   localRecoveryTime,
   simulation,
   simulationFiSevo,
@@ -386,6 +390,8 @@ export function EdumonWorkspacePanel({
       <EdumonNibpControl timeMs={nibpTimeMs} linked={simulation?.nibp} patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
       <EdumonCapnographySurface localRecoveryTime={localRecoveryTime} patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
       <EdumonTemperatureSurface patientState={patientState} />
+      {bisSource && <EdumonBisTrend key={bisSource.scope} source={bisSource} patientState={patientState} simulation={simulation}
+        v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />}
       {view === 'instructor' && (
         <div className="edumon-instructor-ventilator-host">
           <EdumonVentilatorControl linkedSimulation={Boolean(simulation)} patientState={devicePatientState} onPatientStateChange={onPatientStateChange} disabled={deviceControlsLocked} v2RespiratoryState={v2RespiratoryState} onV2VentilatorChange={onV2VentilatorChange} />

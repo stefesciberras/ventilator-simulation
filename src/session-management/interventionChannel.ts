@@ -185,7 +185,7 @@ export function createInterventionChannel(role: Role, adapter: InterventionAdapt
           else {
             const state = clinical.checkpoint(applied)
             // A changing measurement must not trigger extra checkpoint writes.
-            const key = JSON.stringify({ ...state, bisIndex: undefined, at: Math.floor(state.at) })
+            const key = JSON.stringify({ ...state, bisIndex: undefined, bisSample: undefined, at: Math.floor(state.at) })
             if (key !== lastCheckpoint) {
               checkpoint = state
               lastCheckpoint = key

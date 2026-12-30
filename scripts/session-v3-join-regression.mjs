@@ -639,7 +639,7 @@ assert.match(appSource, /<LinkedWaveformFreeze.Provider value=\{link \? frozen :
 assert.match(capnoSource, /if \(!linked && waveformIsFrozen\(\)\)/)
 assert.match(capnoSource, /<CapnographyCanvas samples=\{frame.samples\} etCo2=\{frame.etCo2\}/)
 assert.match(bisSource, /return paused \|\| \(!linked && Boolean\(findVisibleHost\('\.edumon-freeze-indicator'\)\)\)/)
-assert.match(bisSource, /<BisTrendCanvas points=\{visiblePoints\}/)
+assert.match(bisSource, /<BisTrendCanvas key=\{bisResetEpoch\} points=\{visiblePoints\}/)
 // The instructor target stays fixed even as the measured value moves.
 for (const hr of [80, 65, 50]) {
   const panel = heartRatePanel(hr, 50)
@@ -701,7 +701,7 @@ exchange(bisRoom, { ...bisHello, scope: bisScope, reset: crypto.randomUUID() }, 
 assert.equal(exchange(bisRoom, bisHello, 'candidate').checkpoint.bisIndex, undefined)
 
 const instructorDisplay = candidateMonitor(guest.room, 0, 'instructor')
-instructorDisplay.saveBis(51.5, 54)
+instructorDisplay.saveBis({ index: 51.5, displayed: 54 })
 assert.deepEqual(candidateMonitor(guest.room, 0, 'instructor').initialBis, { index: 51.5, displayed: 54 })
 assert.equal(candidateMonitor(guest.room, 1, 'instructor').initialBis, undefined)
 assert.equal(candidateMonitor(guest.room, 0).initialBis, undefined)
@@ -711,7 +711,7 @@ const display = candidateMonitor(guest.room, 0)
 const stopDisplay = display.attach(defs)
 activateAction(defs.find(d => d.id === 'monitor-bis'))
 setInstructorMonitorDisplay('monitor-capnography', true)
-display.saveBis(43.6, 45)
+display.saveBis({ index: 43.6, displayed: 45 })
 stopDisplay()
 clearActionRuntime()
 setInstructorMonitorDisplay('monitor-capnography', false)

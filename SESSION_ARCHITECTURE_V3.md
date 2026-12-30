@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.42 — Step 8D: one BIS numerical owner
+
+[The mounted reproduction and recovery contract](BIS_RECOVERY.md) supersede the earlier BIS notes below. The temperature instance previously owned both portals, leaving the linked gas instance unable to save or display its recovered reading. The workspace now mounts the same model for Anaesth and ITU. It reads the restored run before creating the numerical surface and advances on committed simulation deltas, with the original action-time depth lookup.
+
+The existing instructor checkpoint carries an optional **bisSample** alongside **bisIndex**. Its time, index, display, phase and jitter travel with existing clinical writes only. A later valid sample supersedes an older one; a tie preserves the local display. Reset removes both fields. The local role store is scoped by room and generation. Standalone and learner-local runs use the existing pagehide checkpoint, isolated by product, owner, accepted stage, learner and verified assignment where applicable. These are recovery inputs, not new teaching permissions. No BIS history or new traffic is shared. The V3 launcher remains Anaesth-only.
+
 ## 1.3.1.41 — Step 8C: drug recovery
 
 **Cause.** The V3 instructor already checkpoints active actions. Standalone had no corresponding snapshot, and local scenario checkpoints retained the patient and stage but not active drugs. A new monitor therefore started with an empty action runtime. The first independent capnography frame could also set the action time back to zero after import, even while paused.
