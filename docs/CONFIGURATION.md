@@ -1,14 +1,19 @@
-# loppjuSIM Configuration — Settings v0.5.0.1
+# loppjuSIM Configuration — Settings v0.5.0.2
 
-The v1.3.1.36 configuration foundation now has a dashboard editor. **Alarms** is the only registered section. The [module version registry](../src/moduleVersions.ts) tracks Settings independently of the overall application release (v1.3.1.43), payload schema (1) and user revisions. Other module versions are deferred.
+**Alarms** is the only registered configuration module. The [module version registry](../src/moduleVersions.ts) tracks Settings independently of the overall application release (v1.3.1.45), payload schema (1) and user revisions. Other module versions are deferred.
 
 ## Using the page
 
-Open **Dashboard → Configuration** (`/settings`) and sign in with an instructor account. Select the organisation or **Personal settings**. The page uses the active organisation if it is still available, otherwise the first available organisation or personal scope. Personal settings are private, not a copy of the organisation document. The editor loads the selected scope's draft, its latest publication, or factory defaults, in that order. Members without organisation write access see published values or defaults, never the organisation draft.
+Open **Dashboard → Configuration** (`/settings`) and sign in with an instructor account. The left sidebar stays visible on wider screens. At 820 px and below, open **Sections** to choose a section. Selecting one closes the list; Escape closes it without changing sections.
+
+- **Alarms** opens first. **History** shows alarm revisions for the same scope. **General**, **Display**, **Network**, **Teaching** and **Simulation** are placeholders, not configuration modules. They have no controls, defaults or storage.
+- Switching sections keeps the selected simulator and unsaved edits in memory. It does not reload, save or publish. Changing scope or reloading still prompts before discarding unsaved changes.
+
+Select the organisation or **Personal settings** in Alarms or History. The page uses the active organisation if it is still available, otherwise the first available organisation or personal scope. Personal settings are private, not a copy of the organisation document. The editor loads the selected scope's draft, its latest publication, or factory defaults, in that order. Members without organisation write access see published values or defaults, never the organisation draft.
 
 - Choose **Anaesth**, **MV** or **ICU**. One document covers all three. The ICU subset shares the corresponding Anaesth limits and banner priorities; the page marks these fields. MV is independent. A larger integer (1–10) means higher banner priority. Severity and activation recency remain the existing tie-breakers. Fixed and inactive entries are not editable.
 - **Save draft** stores the complete validated document. One draft per module and scope is shared by the organisation's authorised editors, or private to the individual instructor. **Discard draft** removes only that draft. Unsaved edits are not saved automatically.
-- **Publish** confirms and consumes the saved draft. **Revision history** shows the stored revisions, dates and rollback sources. **View** opens a read-only snapshot. **Roll back** requires no pending edits or draft, confirms the chosen earlier revision and publishes a new revision with its values.
+- **Publish** confirms and consumes the saved draft. **History** shows the stored revisions, dates and rollback sources. **View** opens a read-only snapshot in Alarms. **Back to editor** restores the working values. **Roll back** requires no pending edits or draft, confirms the chosen earlier revision and publishes a new revision with its values.
 - **Restore factory defaults** replaces all three sets in the current editor only. It never writes directly, deletes history or changes a simulator panel. Save and publish to persist the reset. A concurrent change requires a reload before editing again.
 - **Reset to defaults** in an alarm panel restores that simulator's pinned limits only. It does not publish, affect another session, clear local silencing or replace priorities. A running session never follows a later publication or rollback.
 
@@ -29,7 +34,7 @@ Run `npm run build` for the regression suite and production bundle. The Settings
 
 ## Installation and access control
 
-The [Settings migration](../supabase/migrations/20261229141429_organisation_configuration.sql) is prepared, **not applied to production**. Before enabling persistence, review and apply it in the target database after the existing organisation migration, using the project's migration process. Without the RPC the page reports that storage is unavailable; it does not substitute browser storage. The existing Supabase client and instructor sign-in are used. No service key is needed in the browser.
+Settings v0.5.0.2 requires **no new migration**. For a new installation, verify that the [Settings migration](../supabase/migrations/20261229141429_organisation_configuration.sql) is installed after the existing organisation migration. Without the RPC the page reports that storage is unavailable; it does not substitute browser storage. The existing Supabase client and instructor sign-in are used. No service key is needed in the browser.
 
 The [adapter](../src/settings/ConfigurationRepository.ts) calls the authenticated, security-invoker `public.edusim_configuration` RPC. The private implementation derives the actor from `auth.uid()`, rejects anonymous accounts, checks the asserted actor and verifies current membership or personal ownership for each operation. It serialises writes by scope and module, rechecks organisation write access, checks both revision heads, and validates the whole document on the server. Direct table and sequence access is revoked for client roles; the private table has RLS enabled and no client policies. Only the authenticated RPC path grants access. The response is a single scope-bound snapshot, including history, and excludes other users' IDs. The database retains the author ID and timestamp on each surviving revision. Deleting the associated organisation or personal account cascades to its configuration.
 
@@ -54,7 +59,7 @@ The [policy helper](../src/configuration/contracts.ts) checks the authenticated 
 
 ## Module and resolution contract
 
-[The registry](../src/configuration/index.ts) maps stable module IDs to a typed factory, schema version and validator. Adding a section requires its own data type, fresh factory values, exact validation, tests and a registry entry. General, Displays, Simulation, Sessions, Scenarios, Assessment and Permissions are future options only. None is registered or connected.
+[The navigation](../src/settings/SettingsPage.tsx) lists page sections separately from [the registry](../src/configuration/index.ts), which maps stable module IDs to a typed factory, schema version and validator. History is another view of the same [scoped workspace](../src/settings/ConfigurationWorkspace.tsx), not a module. To activate a placeholder, add a typed contract, fresh factory values, exact validation, tests, a registry entry and a scoped editor. A label alone never enables persistence.
 
 [Resolution](../src/configuration/resolve.ts) is a pure operation over explicitly supplied inputs. It does not discover a user, load settings or apply them to the simulator. The caller selects the applicable context and supplies only authorised records, not every record it can access.
 

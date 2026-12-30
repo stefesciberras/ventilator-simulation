@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.45 — Settings v0.5.0.2 (30 December 2026)
+
+- Give Configuration a persistent desktop sidebar and a collapsible mobile section list. Alarms opens first. General, Display, Network, Teaching and Simulation are placeholders only.
+- Move alarm revisions to History. Keep the same scope, permissions, simulator selection and unsaved edits while navigating. Viewing a revision is read-only; rollback still requires a clean editor and no saved draft.
+- Cover navigation, draft preservation, read-only access and rollback in the Settings regression. No new schema, migration or simulator changes. See [Configuration](docs/CONFIGURATION.md).
+
 ## 1.3.1.44 — Step 8E: local monitor visibility (30 December 2026)
 
 - Restore BIS, invasive BP, temperature and EtCO₂ selections after a same-tab refresh in Anaesth and ITU. Reuse the V3 display reader and restore logic; keep visibility separate from measurements, active drugs and alarms.

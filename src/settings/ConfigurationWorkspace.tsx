@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import type { ConfigurationModule, PersistentScope } from '../configuration'
 import { configurationRepository, type ConfigurationState } from './ConfigurationRepository'
 
@@ -10,7 +10,9 @@ type Props<Id extends string, T extends object> = {
   canManage: boolean
   onChangeScope: (scope: string) => void
   scopeChoices: { id: string; label: string }[]
-  navigation?: (canNavigate: () => boolean) => ReactNode
+  historyView: boolean
+  preview: number | null
+  onPreview: (revision: number | null) => void
 }
 
 // JSONB may return the same document with a different key order.
@@ -23,13 +25,12 @@ function fingerprint(values: object) {
 }
 
 export function ConfigurationWorkspace<Id extends string, T extends object>({
-  module, Editor, scope, actorId, canManage, onChangeScope, scopeChoices, navigation,
+  module, Editor, scope, actorId, canManage, onChangeScope, scopeChoices, historyView, preview, onPreview,
 }: Props<Id, T>) {
   const repository = useMemo(() => configurationRepository(module, scope, actorId), [module, scope, actorId])
   const [state, setState] = useState<ConfigurationState<Id, T> | null>(null)
   const [values, setValues] = useState<T>(() => module.factory())
   const [busy, setBusy] = useState(false)
-  const [preview, setPreview] = useState<number | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [reload, setReload] = useState(0)
@@ -46,7 +47,6 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
     setState(null)
     setError('')
     setNotice('')
-    setPreview(null)
     void repository.load().then(next => {
       if (!current) return
       setState(next)
@@ -100,7 +100,6 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
   }
 
   return <>
-    {navigation?.(() => !busy && mayLeave())}
     <div className="settings-toolbar">
       <label>Scope
         <select value={scope.kind === 'organisation' ? scope.organisationId : 'personal'} disabled={busy}
@@ -108,7 +107,11 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
           {scopeChoices.map(choice => <option value={choice.id} key={choice.id}>{choice.label}</option>)}
         </select>
       </label>
-      <button type="button" disabled={busy} onClick={() => { if (mayLeave()) setReload(n => n + 1) }}>Reload</button>
+      <button type="button" disabled={busy} onClick={() => {
+        if (!mayLeave()) return
+        if (selected) onPreview(null)
+        setReload(n => n + 1)
+      }}>Reload</button>
     </div>
     {error && <p role="alert" className="settings-error">{error}</p>}
     {!state && !error && <p role="status">Loading configuration…</p>}
@@ -117,32 +120,33 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
         <strong>{selected ? 'Viewing revision ' + selected.revision : draft ? 'Saved draft' : published ? 'Published revision ' + published.revision : 'Factory defaults'}</strong>
         {!editable && <span>Read-only · Organisation owners and admins can edit these settings.</span>}
         {dirty && <span>Unsaved changes</span>}
-        {selected && <button type="button" onClick={() => setPreview(null)}>Back to editor</button>}
+        {selected && <button type="button" onClick={() => onPreview(null)}>Back to editor</button>}
         <p role="status">{busy ? 'Saving…' : notice}</p>
       </div>
-      {editable && !selected && <div className="settings-actions">
-        <button type="button" disabled={busy} onClick={reset}>Restore factory defaults</button>
-        {draft && <button type="button" disabled={busy || dirty} onClick={() => void save('discard')}>Discard draft</button>}
-        <button type="button" disabled={busy || !dirty || !valid} onClick={() => void save('save')}>Save draft</button>
-        <button type="button" className="settings-primary" disabled={busy || dirty || !draft} onClick={() => void save('publish')}>Publish</button>
-      </div>}
-      {!valid && <p role="alert" className="settings-error">Check the highlighted limits and the order of each pair before saving.</p>}
-      <Editor values={selected?.values ?? values} disabled={!editable || busy || Boolean(selected)}
-        onChange={next => { setNotice(''); setValues(next) }} />
-      <details className="settings-history">
-        <summary>Revision history ({state.history.length})</summary>
+      {historyView ? <section className="settings-history" aria-labelledby="settings-history-title">
+        <h3 id="settings-history-title">Alarm revisions ({state.history.length})</h3>
         {!published && <p>No published revisions yet.</p>}
         {state.history.map(entry => <div key={entry.revision} className="settings-revision">
           <span>Revision {entry.revision}{entry === published ? ' · Current' : ''}
             {entry.restoredFrom !== null ? ' · Restored from ' + entry.restoredFrom : ''}
             <small>{new Date(entry.createdAt).toLocaleString()}</small>
           </span>
-          <button type="button" disabled={busy} onClick={() => setPreview(entry.revision)}>View</button>
-          {editable && entry !== published && <button type="button" disabled={busy || dirty || Boolean(draft) || Boolean(selected)}
+          <button type="button" disabled={busy} onClick={() => onPreview(entry.revision)}>View</button>
+          {editable && entry !== published && <button type="button" disabled={busy || dirty || Boolean(draft)}
             onClick={() => void save('rollback', entry.revision)}>Roll back</button>}
         </div>)}
         {editable && (draft || dirty) && <p className="settings-note">Publish or discard the draft and clear unsaved edits before rolling back.</p>}
-      </details>
+      </section> : editable && !selected && <div className="settings-actions">
+        <button type="button" disabled={busy} onClick={reset}>Restore factory defaults</button>
+        {draft && <button type="button" disabled={busy || dirty} onClick={() => void save('discard')}>Discard draft</button>}
+        <button type="button" disabled={busy || !dirty || !valid} onClick={() => void save('save')}>Save draft</button>
+        <button type="button" className="settings-primary" disabled={busy || dirty || !draft} onClick={() => void save('publish')}>Publish</button>
+      </div>}
+      {!historyView && !selected && !valid && <p role="alert" className="settings-error">Check the highlighted limits and the order of each pair before saving.</p>}
+      <div hidden={historyView}>
+        <Editor values={selected?.values ?? values} disabled={!editable || busy || Boolean(selected)}
+          onChange={next => { setNotice(''); setValues(next) }} />
+      </div>
     </>}
   </>
 }

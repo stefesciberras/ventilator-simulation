@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
 import { canManageConfiguration, configurationModules, type ConfigurationModuleId, type PersistentScope } from '../configuration'
 import { getStoredActiveOrganisationId, listOrganisationMemberships, type OrganisationMembership } from '../organisations/OrganisationService'
@@ -7,14 +7,40 @@ import { AlarmEditor } from './AlarmEditor'
 import { ConfigurationWorkspace } from './ConfigurationWorkspace'
 import './settings.css'
 
+// Navigation includes planned sections. Only registered modules get an editor or storage.
 const sections = {
-  alarms: { title: 'Alarms', module: configurationModules.alarms, Editor: AlarmEditor },
-} satisfies Record<ConfigurationModuleId, { title: string; module: unknown; Editor: unknown }>
+  general: 'General', alarms: 'Alarms', display: 'Display', network: 'Network',
+  teaching: 'Teaching', simulation: 'Simulation', history: 'History',
+} satisfies Record<ConfigurationModuleId, string> & Record<string, string>
+type Section = keyof typeof sections
+
+function SectionNavigation({ active, onSelect }: { active: Section; onSelect: (id: Section) => void }) {
+  const [open, setOpen] = useState(false)
+  const toggle = useRef<HTMLButtonElement>(null)
+  return <div className="settings-sidebar" onKeyDown={event => {
+    if (event.key === 'Escape' && open) {
+      setOpen(false)
+      toggle.current?.focus()
+    }
+  }}>
+    <button ref={toggle} type="button" className="settings-menu" aria-expanded={open}
+      aria-controls="settings-sections" onClick={() => setOpen(value => !value)}>
+      Sections · {sections[active]}
+    </button>
+    <nav id="settings-sections" aria-label="Configuration sections">
+      {(Object.keys(sections) as Section[]).map(id => <button key={id} type="button"
+        aria-current={active === id ? 'true' : undefined}
+        onClick={() => { setOpen(false); onSelect(id) }}>{sections[id]}</button>)}
+    </nav>
+  </div>
+}
 
 function SettingsAccount({ actorId }: { actorId: string }) {
   const [memberships, setMemberships] = useState<OrganisationMembership[] | null>(null)
   const [selected, setSelected] = useState('personal')
-  const [section, setSection] = useState<ConfigurationModuleId>('alarms')
+  const [section, setSection] = useState<Section>('alarms')
+  const [revision, setRevision] = useState<number | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [error, setError] = useState('')
   useEffect(() => {
     let current = true
@@ -38,18 +64,27 @@ function SettingsAccount({ actorId }: { actorId: string }) {
     ...memberships.map(row => ({ id: row.organisation.id, label: row.organisation.name + ' · ' + row.membership.role })),
     { id: 'personal', label: 'Personal settings' },
   ]
-  const ids = Object.keys(sections) as ConfigurationModuleId[]
-  const active = sections[section]
-  return <>
-    <h2>{active.title}</h2>
-    <ConfigurationWorkspace key={section + ':' + selected} module={active.module} Editor={active.Editor}
-      navigation={canNavigate => ids.length > 1 && <nav aria-label="Configuration sections">
-        {ids.map(id => <button key={id} type="button" aria-pressed={section === id}
-          onClick={() => { if (id !== section && canNavigate()) setSection(id) }}>{sections[id].title}</button>)}
-      </nav>}
-      actorId={actorId} scope={scope} canManage={canManageConfiguration({ instructorId: actorId, membership }, scope)}
-      scopeChoices={choices} onChangeScope={setSelected} />
-  </>
+  const show = (id: Section, snapshot: number | null = null) => {
+    setSection(id)
+    setRevision(snapshot)
+    heading.current?.focus()
+  }
+  const workspaceVisible = section === 'alarms' || section === 'history'
+  return <div className="settings-layout">
+    <SectionNavigation active={section} onSelect={show} />
+    <section className="settings-content" aria-labelledby="settings-heading">
+      <h2 id="settings-heading" tabIndex={-1} ref={heading}>{sections[section]}</h2>
+      {!workspaceVisible && <p className="settings-note">No {sections[section].toLowerCase()} settings are available yet.</p>}
+      {/* Keep the scoped workspace mounted so navigation never discards edits or reloads data. */}
+      <div hidden={!workspaceVisible}>
+        {section === 'alarms' && <p className="settings-note">New sessions use published organisation defaults. Changes during a session are temporary. Personal settings and drafts do not apply automatically.</p>}
+        <ConfigurationWorkspace key={selected} module={configurationModules.alarms} Editor={AlarmEditor}
+          historyView={section === 'history'} preview={revision} onPreview={value => show('alarms', value)}
+          actorId={actorId} scope={scope} canManage={canManageConfiguration({ instructorId: actorId, membership }, scope)}
+          scopeChoices={choices} onChangeScope={value => { setRevision(null); setSelected(value) }} />
+      </div>
+    </section>
+  </div>
 }
 
 export function SettingsPage() {
@@ -63,7 +98,6 @@ export function SettingsPage() {
         </button>
       </header>
       <h1>Configuration <small>v{MODULE_VERSIONS.settings}</small></h1>
-      <p className="settings-note">New sessions use published organisation defaults. Changes during a session are temporary. Personal settings and drafts do not apply automatically.</p>
       {auth.checking ? <p role="status">Checking account…</p> : auth.account
         ? <SettingsAccount key={auth.account.id} actorId={auth.account.id} />
         : <p>{auth.error || 'Sign in with an instructor account to view configuration.'}</p>}
