@@ -1,4 +1,3 @@
-import { mvDefaults } from '../alarms/alarmConfig'
 import { useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionRole } from '../session/useTeachingSession'
@@ -27,6 +26,7 @@ interface InstructorAccountControlsProps {
   role: SessionRole
   sessionId: string | null
   currentScenario: InstructorScenarioSnapshot
+  sessionAlarms: EduventScenarioRuntimeOptions['sessionAlarms']
   readTransition: EduventScenarioRuntimeOptions['readTransition']
   onLoadScenario: EduventScenarioRuntimeOptions['onLoadScenario']
   simulationPaused: boolean
@@ -75,7 +75,7 @@ const INSTRUCTOR_DEVICE_ACTION_LABELS: Partial<Record<DynamicScenarioActionId, s
   'expiratory-hold': 'Expiratory hold',
 }
 
-const MV_RESET_SCENARIO: InstructorScenarioSnapshot = {
+const MV_RESET_SCENARIO: Omit<InstructorScenarioSnapshot, 'alarmLimits'> = {
   kind: 'static',
   description: '',
   ventilator: {
@@ -102,13 +102,12 @@ const MV_RESET_SCENARIO: InstructorScenarioSnapshot = {
     tLow: 0.5,
   },
   patient: { ...PATIENT_PROFILES.Normal },
-  alarmLimits: { ...mvDefaults },
   patientTransitionSeconds: 0,
   waveformDisplay: { third: 'volume', fourth: null },
   mediaIds: [],
 }
 
-export function InstructorAccountControls({ role, sessionId, currentScenario, readTransition, onLoadScenario, simulationPaused, onSimulationPausedChange, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onAccountConnectionChange, onDynamicScenarioStarted, onStaticScenarioLoaded, onScenarioDiagnosticChange, scenarioActionEvent = null }: InstructorAccountControlsProps) {
+export function InstructorAccountControls({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, simulationPaused, onSimulationPausedChange, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onAccountConnectionChange, onDynamicScenarioStarted, onStaticScenarioLoaded, onScenarioDiagnosticChange, scenarioActionEvent = null }: InstructorAccountControlsProps) {
   const accountChangeLocked = role !== 'standalone'
   const accountAuth = useInstructorAccountAuth({ locked: accountChangeLocked })
   const account = accountAuth.account
@@ -183,7 +182,7 @@ export function InstructorAccountControls({ role, sessionId, currentScenario, re
     }).catch(() => undefined)
   }, [role, simulationPaused])
 
-  const scenarioRuntime = useEduventInstructorScenarioRuntime({ role, sessionId, currentScenario, readTransition, onLoadScenario, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onDynamicScenarioStarted, onScenarioDiagnosticChange, scenarioActionEvent })
+  const scenarioRuntime = useEduventInstructorScenarioRuntime({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onDynamicScenarioStarted, onScenarioDiagnosticChange, scenarioActionEvent })
 
   useEffect(() => registerSimulationResetHandler(() => {
     if (role === 'candidate') return
@@ -194,11 +193,11 @@ export function InstructorAccountControls({ role, sessionId, currentScenario, re
       ...MV_RESET_SCENARIO,
       ventilator: { ...MV_RESET_SCENARIO.ventilator },
       patient: { ...MV_RESET_SCENARIO.patient },
-      alarmLimits: { ...MV_RESET_SCENARIO.alarmLimits },
+      alarmLimits: { ...sessionAlarms.pin.limits },
       waveformDisplay: { ...MV_RESET_SCENARIO.waveformDisplay },
       mediaIds: [],
     }, { pauseSimulation: false, resetScenarioClock: true })
-  }), [role, scenarioRuntime.close, onLoadScenario, onSimulationPausedChange])
+  }), [role, scenarioRuntime.close, onLoadScenario, onSimulationPausedChange, sessionAlarms.pin])
 
   const loadStatic = (preset: InstructorPresetRow) => {
     onLoadScenario(preset.scenario)

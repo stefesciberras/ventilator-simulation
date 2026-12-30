@@ -164,6 +164,7 @@ export interface EduventScenarioRuntimeOptions {
   role: SessionRole
   sessionId: string | null
   currentScenario: InstructorScenarioSnapshot
+  sessionAlarms: ReturnType<typeof import('../configuration/useSessionAlarms').useSessionAlarms<'mv'>>
   readTransition: () => MvTransitionState
   onLoadScenario: (scenario: InstructorScenarioSnapshot, options?: { pauseSimulation?: boolean; resetScenarioClock?: boolean; stageTransition?: DynamicScenarioStage; recovery?: MvStageRecovery }) => void
   physiologyMeasurements: PhysiologicalMeasurements
@@ -308,6 +309,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     const definition = definitionFor(preset)
     if (!definition.stages.length) return
     setActivePreset(preset)
+    if (selfDirectedRef.current) options.sessionAlarms.leave()
     setSelfDirectedRun(null)
     selfDirectedRef.current = false
     setQuestionState({ answered: false, correct: false })
@@ -379,6 +381,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
         created_at: '',
         updated_at: '',
       }
+      options.sessionAlarms.enter(run.alarmScope, run.alarmDefaults)
       selfDirectedRef.current = true
       setSelfDirectedRun(run)
       setActivePreset(preset)
@@ -424,6 +427,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   const close = () => {
     runtime.stop()
     setActivePreset(null)
+    if (selfDirectedRef.current) options.sessionAlarms.leave()
     setSelfDirectedRun(null)
     selfDirectedRef.current = false
     setSelfDirectedError(null)

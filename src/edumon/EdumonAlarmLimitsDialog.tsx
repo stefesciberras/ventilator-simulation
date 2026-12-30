@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { SharedAlarmLimitsDialog } from '../alarms/SharedAlarmLimits'
 import { SharedAlarmLimitsControl } from '../alarms/SharedAlarmLimitsControl'
 import { edumonAlarmLimits, legacyAlarmLimits } from './alarmLimits.mjs'
@@ -10,6 +10,7 @@ import { registerSimulationResetHandler } from '../core/simulationReset'
 interface Props {
   open: boolean
   limits: EdumonAlarmLimits
+  defaults?: EdumonAlarmLimits
   placement?: { platform: string; measurements: readonly EdumonCommonMeasurementId[] }
   disabled?: boolean
   resetDisabled?: boolean
@@ -22,6 +23,7 @@ interface Props {
 export function EdumonAlarmLimitsDialog({
   open,
   limits,
+  defaults = DEFAULT_EDUMON_ALARM_LIMITS,
   placement,
   disabled = false,
   resetDisabled = false,
@@ -42,20 +44,20 @@ export function EdumonAlarmLimitsDialog({
     return true
   })
 
+  const resetValues = useMemo(() => placement ? defaults : legacyAlarmLimits.restore(defaults), [placement, defaults])
   useEffect(() => registerSimulationResetHandler(() => {
     if (disabled) return
     setOpenedFromSharedControl(false)
     onClose()
-    onChange(placement ? { ...DEFAULT_EDUMON_ALARM_LIMITS } : { ...limits, ...legacyAlarmLimits.defaults })
-  }), [disabled, limits, onChange, onClose, placement])
+    onChange({ ...limits, ...resetValues })
+  }), [disabled, limits, onChange, onClose, resetValues])
 
   const resetLimits = () => {
     if (disabled || resetDisabled) return
     // Include all configured pairs, even on hidden tabs. ICU and legacy
     // sessions only own their three pairs, not saved Anaesth preferences.
-    const defaults = placement ? DEFAULT_EDUMON_ALARM_LIMITS : legacyAlarmLimits.defaults
-    const keys = Object.keys(defaults) as (keyof EdumonAlarmLimits)[]
-    const next = { ...limits, ...defaults }
+    const keys = Object.keys(resetValues) as (keyof EdumonAlarmLimits)[]
+    const next = { ...limits, ...resetValues }
     const changed = keys.filter(key => limits[key] !== next[key])
     if (!changed.length) return
     onChange(next)

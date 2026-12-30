@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.42 — Settings v0.5.0.1 (30 December 2026)
+
+- Add Dashboard → Configuration → Alarms for Anaesth, MV and ICU. Settings has its own version. Keep organisation permissions, private drafts, publication history and rollback. The included Supabase migration is prepared only.
+- Restore factory defaults across all three products in the editor, with explicit save and publish. In a session, reset only the current panel to the pinned organisation defaults.
+- Pin limits and priorities for Standalone, Simulation and Classroom at the session boundary and for Remote at assignment issue. Recover temporary edits on same-session refresh without reusing them in new sessions. Keep existing sharing, local silencing, alarm evaluation and physiology.
+- Add isolated database, editor, recovery, panel and room lifecycle tests. See [Configuration](docs/CONFIGURATION.md) for fallback and recovery rules.
+
 ## 1.3.1.41 — Step 8C: local drug recovery (30 December 2026)
 
 - Restore Anaesth Standalone boluses, infusion levels and stop times, blockade, reversal and drug history after a same-tab refresh. Continue from the saved simulation time, speed and pause state. Reset removes the previous drug state.

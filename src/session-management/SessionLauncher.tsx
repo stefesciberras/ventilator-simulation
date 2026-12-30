@@ -1,3 +1,4 @@
+import { EDUSIM_ROUTES } from '../edusimRoutes'
 import { InstructorLobby, CandidateLobby } from './SimulationLobby'
 import { useState, type FormEvent } from 'react'
 import { InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
@@ -128,6 +129,7 @@ function AccountLauncher({ mode }: { mode: SessionMode }) {
     </nav>
     <div className="launch-actions">
       <p>{mode === 'simulation' ? 'Start an online Anaesth session and invite one candidate.' : modes[mode].detail}</p>
+      {(mode === 'standalone' || instructor) && <a className="launch-settings" href={EDUSIM_ROUTES.settings}>Configuration</a>}
       <button type="button" onClick={() => { auth.setAuthMode('signin'); auth.setOpen(true) }}>
         {instructor ? 'Instructor account' : 'Instructor sign in'}
       </button>

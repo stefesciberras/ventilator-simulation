@@ -72,7 +72,8 @@ async function simulator(stored = {}, scenario) {
       for (const { fn, delay } of timers.values()) if (delay === 100 || (delay === 200 && tick % 2 === 0)) fn()
     })
   }
-  return { change, advance, patient: () => w.lastPatient, async close() {
+  const click = selector => act(async () => w.document.querySelector(selector).click())
+  return { change, advance, click, pressure: () => w.document.querySelector('.pressure-limit-card input').value, patient: () => w.lastPatient, async close() {
     w.dispatchEvent(new w.Event('pagehide'))
     const saved = { tab: { ...w.sessionStorage }, local: { ...w.localStorage } }
     await act(async () => unmount())
@@ -97,8 +98,25 @@ assert.equal(complete.tab['loppjusim.manual-transition:mv:standalone'], undefine
 console.log('MV standalone: recovery resumed intermediate compliance at the original rate and cleared the completed transition.')
 
 // The second step changes both the patient and device, at different rates.
+assert.equal(complete.local['edusim.mv.alarm-limits'], undefined)
+const alarmKey = 'loppjusim.alarm-session:mv'
+const alarmCheckpoint = JSON.parse(complete.tab[alarmKey])
+alarmCheckpoint.pin.revision = 8
+alarmCheckpoint.pin.limits.pressureLimit = 47
+alarmCheckpoint.limits.pressureLimit = 45
+const panel = await simulator({ tab: { [alarmKey]: JSON.stringify({ ...alarmCheckpoint, savedAt: Date.now() }) } })
+await panel.click('.metrics-alarm-limits')
+assert.equal(panel.pressure(), '45')
+await panel.change('Pressure limitation', 48)
+assert.equal(panel.pressure(), '48')
+await panel.click('.alarm-limit-actions button')
+assert.equal(panel.pressure(), '47')
+const afterReset = await panel.close()
+assert.equal(JSON.parse(afterReset.tab[alarmKey]).limits.pressureLimit, 47)
+assert.equal(afterReset.local['edusim.mv.alarm-limits'], undefined)
+console.log('MV panel: recovered temporary pressure limit, reset to revision 8, no product-wide write.')
 const base = { patient: JSON.parse(complete.local['edusim.mv.patient-settings']), ventilator: JSON.parse(complete.local['edusim.mv.ventilator-settings']),
-  alarmLimits: JSON.parse(complete.local['edusim.mv.alarm-limits']), patientTransitionSeconds: 0,
+  alarmLimits: JSON.parse(complete.tab['loppjusim.alarm-session:mv']).limits, patientTransitionSeconds: 0,
   waveformDisplay: { third: 'volume', fourth: null }, mediaIds: [] }
 const scenario = { ...base, kind: 'dynamic', schemaVersion: 8, stages: [
   { name: 'Initial', snapshot: base, advanceTrigger: { type: 'time', seconds: 1 } },

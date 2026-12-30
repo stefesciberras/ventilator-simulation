@@ -229,16 +229,17 @@ Object.assign(window, { async checkAlarmDisplay() {
   const saved = { ...edumonAlarmLimits.defaults, heartRateLow: 45, temperatureHigh: 40, etco2Low: 35 }
   for (const product of ['anaesth', 'icu'] as const) {
     const placement = product === 'anaesth' ? { platform: product, measurements: ['heart-rate' as const] } : undefined
+    const defaults = { ...edumonAlarmLimits.defaults, heartRateLow: 52, temperatureHigh: 39 }
     for (const resetDisabled of [true, false]) {
       const updates: typeof saved[] = []
       await act(async () => root.render(h(EdumonAlarmLimitsDialog, {
-        open: true, limits: saved, placement, resetDisabled, onClose: () => {},
+        open: true, limits: saved, defaults, placement, resetDisabled, onClose: () => {},
         onChange: values => updates.push(values),
       })))
       const reset = document.querySelector<HTMLButtonElement>('.alarm-limit-actions button')!
       assert(reset.textContent === 'Reset to defaults' && reset.disabled === resetDisabled, product + ' reset permissions')
       await act(async () => reset.click())
-      const expected = product === 'anaesth' ? edumonAlarmLimits.defaults : { ...saved, ...legacyAlarmLimits.defaults }
+      const expected = product === 'anaesth' ? defaults : { ...saved, ...legacyAlarmLimits.restore(defaults) }
       assert(updates.length === (resetDisabled ? 0 : 1), product + ' reset must be blocked or atomic')
       if (!resetDisabled) assert(edumonAlarmLimits.same(updates[0], expected), product + ' reset scope')
     }

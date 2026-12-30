@@ -1,15 +1,19 @@
+import { organisationAlarms } from './configuration/organisationAlarms'
+import { validPin, type AlarmPin } from './configuration/alarmPin'
 import type { InstructorScenarioSnapshot } from './instructorAccount'
 import { normaliseSimulationProductId, toLegacyProductId } from './core/SimulationProductAdapter'
 import { ensureAnonymousSession, supabase } from './session/supabase'
 import { SCENARIO_PRODUCTS, type ScenarioProductId } from './teaching/scenario/products'
 
 export interface SelfDirectedScenarioEnvelope<TScenario = unknown> {
+  alarmDefaults?: AlarmPin
   envelopeVersion: 1
   product: ScenarioProductId
   scenario: TScenario
 }
 
 interface StoredSelfDirectedScenarioEnvelope {
+  alarmDefaults?: AlarmPin
   envelopeVersion: 1
   product: string
   scenario: unknown
@@ -23,6 +27,8 @@ export interface SelfDirectedAssignmentCreated {
 }
 
 export interface SelfDirectedRunStart<TScenario = InstructorScenarioSnapshot> {
+  alarmDefaults?: AlarmPin
+  alarmScope: string
   runId: string
   assignmentId: string
   accessCode: string
@@ -41,7 +47,8 @@ function decodeEnvelope(value: unknown): SelfDirectedScenarioEnvelope<unknown> |
   const record = value as Record<string, unknown>
   const product = normaliseSimulationProductId(record.product)
   if (!product || !('scenario' in record)) return null
-  return { envelopeVersion: 1, product, scenario: record.scenario }
+  return { envelopeVersion: 1, product, scenario: record.scenario,
+    alarmDefaults: validPin(product, record.alarmDefaults) ? record.alarmDefaults : undefined }
 }
 
 export function selfDirectedAssignmentUrl(accessCode: string, product: ScenarioProductId = 'mv') {
@@ -68,7 +75,7 @@ export async function createSelfDirectedAssignment<TScenario = InstructorScenari
   const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
   const { data, error } = await supabase.rpc('create_self_directed_assignment', {
     p_title: title.trim(),
-    p_scenario: prepareSelfDirectedScenario(product, scenario),
+    p_scenario: { ...prepareSelfDirectedScenario(product, scenario), alarmDefaults: await organisationAlarms(product) },
     p_expires_at: expiresAt,
   })
   if (error) throw error
@@ -105,7 +112,7 @@ export async function routeToSelfDirectedAssignment(accessCode: string) {
 }
 
 export async function startSelfDirectedRun<TScenario = InstructorScenarioSnapshot>(accessCode: string): Promise<SelfDirectedRunStart<TScenario>> {
-  await ensureAnonymousSession()
+  const learner = await ensureAnonymousSession()
   const code = cleanAccessCode(accessCode)
   if (code.length !== 8) throw new Error('Enter a valid 8-character self-directed session code.')
   const { data, error } = await supabase.rpc('start_self_directed_run', { p_access_code: code })
@@ -117,12 +124,17 @@ export async function startSelfDirectedRun<TScenario = InstructorScenarioSnapsho
   const envelope = decodeEnvelope(stored) ?? { envelopeVersion: 1 as const, product: 'mv' as const, scenario: stored }
 
   return {
+    // The existing RPC mints a new reporting run on each reload. Alarm
+    // recovery follows the same tab/assignment as scenario recovery, with
+    // the learner included to prevent reuse across account changes.
+    alarmScope: 'remote:' + result.assignment_id + ':' + learner.user.id,
     runId: String(result.run_id),
     assignmentId: String(result.assignment_id),
     accessCode: code,
     title: String(result.title ?? 'Self-directed scenario'),
     product: envelope.product,
     scenario: envelope.scenario as TScenario,
+    alarmDefaults: envelope.alarmDefaults,
     expiresAt: String(result.expires_at),
   }
 }

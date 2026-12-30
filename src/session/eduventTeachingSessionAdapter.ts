@@ -22,7 +22,7 @@ import {
 export interface EduventTeachingSessionCreateInput {
   patient: PatientSettings
   ventilator: VentilatorSettings
-  alarmLimits: AlarmLimits
+  alarmLimits: AlarmLimits & { alarmDefaults?: import('../configuration/alarmPin').AlarmPin<'mv'> }
   patientTransitionSeconds: number
   simulationPaused: boolean
 }

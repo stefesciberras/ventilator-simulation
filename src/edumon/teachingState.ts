@@ -18,6 +18,7 @@ export interface EdumonTeachingState {
   simulationPaused: boolean
   simulationSpeed: EdumonSimulationSpeed
   alarmLimits: LegacyAlarmLimits
+  alarmDefaults?: import('../configuration/alarmPin').AlarmPin<'anaesth' | 'icu'>
   /** Instructor-issued cold reset token, propagated to Simulation candidates. */
   resetRevision?: string | null
   /** Runtime topology selected by the instructor. Legacy sessions default to teaching. */

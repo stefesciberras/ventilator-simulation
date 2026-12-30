@@ -384,6 +384,44 @@ try {
   assert.notEqual(newRoom.session, session)
   await host('end', { session }, 410)
   await host('end', { session: newRoom.session })
+  // The host's published pin is immutable for this room, including a
+  // second start, invite replacement, controller reattachment and follow.
+  const catalogue = JSON.parse(await readFile('src/alarms/alarmConfig.json', 'utf8'))
+  const priorities = Object.fromEntries(Object.entries(catalogue.monitor).map(([k, alarm]) => [k, alarm.bannerPriority]))
+  const pin = { product: 'anaesth', schemaVersion: 1, revision: 6,
+    limits: { ...edumonAlarmLimits.defaults, heartRateLow: 48 }, priorities: { ...priorities, spo2Low: 10 } }
+  for (const bad of [
+    { ...pin, product: 'icu' }, { ...pin, revision: 0 }, { ...pin, schemaVersion: 2 },
+    { ...pin, priorities: { ...priorities, spo2Low: 11 } }, { ...pin, priorities: { ...priorities, bisLow: 1 } },
+    { ...pin, limits: { ...pin.limits, heartRateLow: 140 } }, { ...pin, other: 'not a setting' },
+  ]) await host('start', { alarmDefaults: bad }, 400)
+  const lesson = await host('start', { alarmDefaults: pin })
+  const attached = await host('attach', { session: lesson.session })
+  assert.deepEqual(attached.alarmDefaults, pin)
+  assert.deepEqual(attached.alarmLimits.values, pin.limits)
+  const replaced = await host('replace', { session: lesson.session, revision: lesson.revision })
+  const guest = { room: lesson.room, claim: key() }
+  await request('join', { ...guest, ticket: replaced.ticket }, 200)
+  const pinnedFollow = { ...guest, sequence: 0, alarmLimits: { revision: 0 } }
+  await request('follow', { ...pinnedFollow, alarmDefaults: pin }, 400)
+  const pinnedPublish = { room: lesson.room, session: lesson.session, writer: attached.writer, sequence: 1, snapshot: settings }
+  await request('publish', { ...pinnedPublish, alarmDefaults: pin }, 400)
+  await request('publish', { ...pinnedPublish, alarmLimits: { revision: 1, values: { ...pin.limits, heartRateLow: 42 } } }, 200)
+  const shared = await request('follow', pinnedFollow, 200)
+  assert.deepEqual(shared.alarmDefaults, pin)
+  assert.equal(shared.alarmLimits.values.heartRateLow, 42)
+  await host('start', { alarmDefaults: { ...pin, revision: 7 } })
+  const resumedPin = await host('attach', { session: lesson.session })
+  assert.deepEqual(resumedPin.alarmDefaults, pin)
+  assert.equal(resumedPin.alarmLimits.values.heartRateLow, 42)
+  await host('end', { session: lesson.session })
+  const nextLesson = await host('start')
+  assert.equal(nextLesson.room, lesson.room)
+  const fresh = await host('attach', { session: nextLesson.session })
+  assert.equal(fresh.alarmDefaults, undefined)
+  assert.equal(fresh.alarmLimits, undefined)
+  await host('end', { session: nextLesson.session })
+  console.log('V3 room: validated pinned defaults, independent live edits, reattachment and new-session isolation passed.')
   await testInterventions(request, host, settings)
   // The actual monitor sends clock data alongside other exchanges. A direct
   // room test cannot detect rejection or loss at the public Worker gateway.

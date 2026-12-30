@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { organisationAlarms } from '../configuration/organisationAlarms'
 import { QRCodeSVG } from 'qrcode.react'
 import { openMonitor, inviteUrl, joinInvitation, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
 
@@ -78,7 +79,8 @@ export function InstructorLobby() {
     setCopy('')
     setConfirm(null)
     try {
-      const result = await roomRequest<HostRoom>(action, { session: room?.session, revision: room?.revision }, true)
+      const alarmDefaults = action === 'start' ? await organisationAlarms('anaesth') : undefined
+      const result = await roomRequest<HostRoom>(action, { session: room?.session, revision: room?.revision, alarmDefaults }, true)
       setRoom(result.session ? result : null)
       if (!result.session) setNotice('Session ended.')
       setOffline(false)
