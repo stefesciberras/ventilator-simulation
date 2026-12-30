@@ -39,6 +39,7 @@ interface EdumonWorkspacePanelProps {
   onTransitionSecondsChange: (seconds: number) => void
   teachingHost: TeachingHostAdapter
   actionsOnly?: boolean
+  localRecoveryTime?: number
   simulation?: SimulationActions
   simulationFiSevo?: SimulationFiSevo
   teachingRole?: TeachingRole
@@ -72,6 +73,7 @@ export function EdumonWorkspacePanel({
   onTransitionSecondsChange,
   teachingHost,
   actionsOnly = false,
+  localRecoveryTime,
   simulation,
   simulationFiSevo,
   teachingRole = 'standalone',
@@ -382,7 +384,7 @@ export function EdumonWorkspacePanel({
   return (
     <>
       <EdumonNibpControl timeMs={nibpTimeMs} linked={simulation?.nibp} patientState={patientState} v2Reading={v2NibpReading} onV2Measure={onV2NibpMeasure} />
-      <EdumonCapnographySurface patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
+      <EdumonCapnographySurface localRecoveryTime={localRecoveryTime} patientState={patientState} v2RespiratoryState={v2RespiratoryState} simulation={simulation} />
       <EdumonTemperatureSurface patientState={patientState} />
       {view === 'instructor' && (
         <div className="edumon-instructor-ventilator-host">

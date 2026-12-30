@@ -59,7 +59,7 @@ export interface ActionRuntimeSnapshot {
   activeToggleActions: ActiveToggleAction[]
 }
 
-const MAX_ACTION_LOG_ENTRIES = 500
+export const MAX_ACTION_LOG_ENTRIES = 500
 let simulationTime = 0
 let sequence = 0
 let logSequence = 0
@@ -363,6 +363,19 @@ export function importActionRuntimeState(state: ActionRuntimeSnapshot & { counte
   activeEffects = state.activeEffects.map(active => ({ ...active, effect: { ...active.effect } }))
   activeToggleActions = state.activeToggleActions.map(toggle => ({ ...toggle, effectIds: [...toggle.effectIds] }))
   notifyActionRuntime()
+}
+
+// Local history is diagnostic state, not a series of commands. Keep the
+// existing Session Logger untouched and preserve any non-drug local switches.
+export function importLocalDrugState(state: ActionRuntimeSnapshot & { counter: number }, history: ActionRuntimeLogEntry[]): void {
+  actionLog = [...actionLog.filter(entry => entry.actionKind !== 'drug'), ...history].slice(-MAX_ACTION_LOG_ENTRIES)
+  logSequence = Math.max(logSequence, ...history.map(entry => entry.sequence))
+  importActionRuntimeState({
+    ...state,
+    counter: Math.max(sequence, state.counter),
+    activeEffects: [...activeEffects.filter(a => a.actionKind !== 'drug'), ...state.activeEffects],
+    activeToggleActions: [...activeToggleActions.filter(a => a.actionKind !== 'drug'), ...state.activeToggleActions],
+  })
 }
 
 // A committed suffix can be newer than the last stored checkpoint. Apply it

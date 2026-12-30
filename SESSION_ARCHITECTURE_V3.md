@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## 1.3.1.41 — Step 8C: drug recovery
+
+**Cause.** The V3 instructor already checkpoints active actions. Standalone had no corresponding snapshot, and local scenario checkpoints retained the patient and stage but not active drugs. A new monitor therefore started with an empty action runtime. The first independent capnography frame could also set the action time back to zero after import, even while paused.
+
+**Local recovery.** [The shared checkpoint hook](src/core/useLocalCheckpoint.ts) writes to tab session storage on pagehide, consumes the entry once and expires it after five minutes. This is refresh recovery, not crash recovery. Elapsed wall time never advances a dose. A drug checkpoint is independent of whether a patient ramp is active. The monitor restores its simulation time, speed and pause state and seeds capnography at that time. The existing engines determine the effect at each simulated instant.
+
+[The drug snapshot](src/edusim/actions/localDrugCheckpoint.ts) uses the existing runtime representation and includes original effect IDs, start and stop times, intensities, active infusions, the instance counter and bounded drug history. It validates the saved data before import. Import does not call the administration path, emit room commands or replay Session Logger entries. Non-drug actions and monitor switches are not restored from the drug snapshot. Reset clears the active runtime, runtime history and local checkpoint.
+
+**Authority.** Linked V3 Simulation and V2 do not use the Standalone record. The V3 instructor checkpoint and accepted command suffix remain authoritative. Local runs are scoped to product and owner, with scenario, stage and assignment where applicable. A scenario must first pass its existing recovery checks. Current Classroom rehearsal and Remote assignment paths are local; no new live Classroom transport is introduced. ITU uses the shared monitor and its own action library. MV has no corresponding drug runtime. BIS numerical history remains separate (Step 8D).
+
+See [the automated refresh regression](scripts/anaesth-drug-recovery-regression.mjs) and the [synchronisation matrix](SESSION_SYNCHRONISATION_MATRIX.md#4-drugs-and-events).
+
 ## 1.3.1.38 — Step 8B: physiological transition recovery
 
 **Cause.** The V3 patient snapshot contained the target and the selected duration. On initial apply the candidate seeded its previous target with that same patient and cleared its local transition. The clock recovered correctly but no origin remained to interpolate. The same loss occurred when an instructor reattached. A second issue in the scenario lifecycle cancelled the checkpoint writer when a restored stage replaced its adapter.

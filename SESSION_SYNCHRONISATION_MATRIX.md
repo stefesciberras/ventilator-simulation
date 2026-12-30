@@ -169,6 +169,18 @@ All rows use Vent and its existing conversion helpers. C changes are optimistic 
 
 ## 4. Drugs and Events
 
+**Step 8C · 30 December 2026 · v1.3.1.41** — Recovery is distinct from permission to administer a drug. Restoring an instance never records a new administration.
+
+| Mode / product | Drug authority | Refresh behaviour |
+|---|---|---|
+| Anaesth Simulation, both roles | V3 instructor checkpoint and accepted interventions | Existing room recovery only. No local Standalone import. |
+| Anaesth Standalone | Local action runtime | Same-tab, single-use checkpoint, under five minutes. Restore effects, history, simulation time, pause and speed. |
+| Classroom rehearsal / Remote assignment | Local scenario runtime | Require a recovered matching case and stage, with assignment scope for Remote. Do not replay a drug as a stage trigger. |
+| ITU shared monitor | Product-specific action library | Same local recovery for available drug definitions, isolated from Anaesth. |
+| MV | No corresponding drug runtime | Not applicable. |
+
+Reset clears local drug recovery. The Session Logger retains its own history policy. This does not restore BIS numerical history.
+
 The table enumerates the 32 built-in fallback definitions, not an assertion about the live database. The panel loads Anaesth/all definitions from Supabase; the fallback is used initially and on a failed load. For a live definition use its ID, short-press mode, long-press mode, effect list, priority and access policy. A custom action is not a special network opcode.
 
 **V3 access:** The existing visual role continues to determine layout, not authority. The linked panel submits through the [clinical adapter](src/session-management/anaesthActions.ts). The instructor validates the actual room role and pinned definition at decision time. A visible candidate button may be refused. Explicit room grants for events are separate from Teaching. Both† requires a definition marked allowed or a current grant. The three display-only definitions stay local to each monitor.

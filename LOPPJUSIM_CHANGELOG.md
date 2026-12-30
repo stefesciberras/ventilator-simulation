@@ -1,5 +1,12 @@
 # loppjuSIM development change log
 
+## 1.3.1.41 — Step 8C: local drug recovery (30 December 2026)
+
+- Restore Anaesth Standalone boluses, infusion levels and stop times, blockade, reversal and drug history after a same-tab refresh. Continue from the saved simulation time, speed and pause state. Reset removes the previous drug state.
+- Share the local checkpoint lifecycle with manual transitions. Require an accepted matching stage for local Classroom rehearsals and Remote assignments. Apply the same recovery to the shared ITU monitor when its library supplies a drug.
+- Initialise capnography at the recovered time instead of letting the first respiratory frame rewind drug progression. No changes to kinetic formulas, waveform generation, V3 authority, Session Logger writes or BIS numerical recovery.
+- Add automated refresh, repeated dose, pause, recovery, infusion, reset, transition, product and role isolation tests to the production build.
+
 ## 1.3.1.40 — Restore the original MV display (29 December 2026)
 
 - Restore the v1.3.1.38 MV waveform layout and independent measurements column in all modes and roles, including the original reading order, gas tile, spacer and mobile sizing. Revert only the MV presentation changes from #537.
