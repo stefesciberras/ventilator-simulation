@@ -1,5 +1,19 @@
 # loppjuSIM session management V3
 
+## 1.3.1.45 — Step 8F: patient depth recovery
+
+On main 62a522c3, the mounted Anaesth Patient slider was set to 3 after three 100 ms frames. After another 40 frames, the simulator read 12.3 s, BIS index 80.3265, display 85. Pagehide saved a BIS sample and visibility but neither a drug nor a running ramp. The remount started at 8 s, depth 5, still showing 85. Ten frames later the index and display were both 100.
+
+The numerical checkpoint contains no patient inputs. The local drug checkpoint is conditional on drugs and the ramp checkpoint expires on completion. Otherwise the monitor constructs a fresh awake patient. There is a second overwrite: the first local gas frame compares its zero-concentration depth to a null previous automatic depth and can replace a manually restored selection. The linked startup already protects the instructor snapshot. Neither changing BIS smoothing nor saving its displayed number can correct the missing patient input.
+
+[Depth recovery](src/edumon/depthRecovery.ts) restores the **base** depth, sensitivity, response, pre-depth response baseline and last automatic depth. The last automatic depth is the comparison reference, not the selected depth. If paused before the first gas frame, the reference comes from the existing zero-MAC calculation. The action runtime still computes drug-adjusted depth once. The existing display resynchronises when drug restoration completes. The depth selector does not replay an intervention or restore a whole patient.
+
+- **Standalone:** read a validated tab checkpoint before initialising the patient and elapsed time. The existing pagehide/reset hook alone consumes and clears it. For a selected non-awake depth the saved simulation seconds, pause and speed are the initial clock inputs. The five-minute wall-time window limits eligibility only. The six-vital ramp retains its original start, duration and interpolated values; the depth input travels alongside them.
+- **Simulation:** both roles use the existing instructor patient snapshot, including the response baseline. No local depth record, new messages or change to candidate permissions. The V3 launcher currently supports Anaesth, not ITU.
+- **Classroom:** use the accepted local product/session/role, learner and stage identity, never an instructor clock override. A rehearsal uses the standalone case path. A live learner's local checkpoint does not set pause, speed or time.
+- **Remote:** require a verified assignment and learner as well as the accepted case/stage and matching simulation time. A reissued run ID does not change the learner identity. The generic scenario record is keyed by invitation, so only authored depth is eligible until that scoped record is verified. Do not copy a previous learner's live depth or response baseline.
+- **Boundary:** the common Anaesth/ITU monitor handles the same patient field. ITU has no manual depth slider; its tests supply the shared patient input. The [mounted tests](scripts/depth-recovery-regression.mjs) and [linked tests](scripts/bis-recovery-regression.mjs) check the next simulated frame, not just storage. No expansion of volatile-agent, drug, general patient or waveform recovery. MV is unchanged.
+
 ## 1.3.1.44 — Step 8E: local monitor visibility
 
 On v1.3.1.43 a fresh tab context retained the BIS value but lost all four enabled displays in both products. The local drug checkpoint intentionally excludes events, while the V3 role store alone subscribed to the monitor switches. The fix shares [the display reader and restorer](src/edumon/monitorVisibility.ts), not the drug or numerical payload. It imports only recognised effect-free event toggles, preserving existing actions without replay or logging. The local EtCO₂ switch and instructor-only copies retain their own presentation source. Visibility never changes access rights.

@@ -39,9 +39,9 @@ With no injected readings, the linked monitor also produced a suppressed number 
 
 The [mounted tests](scripts/bis-recovery-regression.mjs) inspect live refs, React state, first point and DOM mutations, not merely the stored JSON. ITU uses an injected test catalogue, not a new clinical definition. The suite does not require a live account, deployment or manual simulator access.
 
-### Separate dependency, not changed here
+### Separate dependency in Step 8D
 
-Manual depth without active sedation is a different case. In the Standalone probe, depth 3 produced an index of 84.364 and display 91. Reload restored 84.364 / 91, but the patient itself reloaded at depth 5 and the clock at 8 s instead of 11.1 s. The next sample correctly returned 100 for that input. This is not the ownership failure above, where the patient stayed sedated. Retaining manual depth would require separate patient-state recovery approval. BIS must not invent a sedated patient or suppress real awakening. No claim is made about recovery of other uncheckpointed inputs.
+Manual depth without active sedation is a different case. In the Standalone probe, depth 3 produced an index of 84.364 and display 91. Reload restored 84.364 / 91, but the patient itself reloaded at depth 5 and the clock at 8 s instead of 11.1 s. The next sample correctly returned 100 for that input. This is not the ownership failure above, where the patient stayed sedated. [Step 8F](SESSION_ARCHITECTURE_V3.md#13145--step-8f-patient-depth-recovery) addresses this at the patient input rather than in BIS. BIS must not invent a sedated patient or suppress real awakening. No claim is made about recovery of other uncheckpointed inputs.
 
 ### Manual acceptance after an approved release
 

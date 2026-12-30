@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
@@ -28,6 +28,7 @@ export interface SimulationFiSevo {
 }
 
 interface EdumonAnaGasControlProps {
+  autoDepth: MutableRefObject<AnaestheticDepth | null>
   simulation?: SimulationActions
   simulationFiSevo?: SimulationFiSevo
   patientState: MonitorPatientState
@@ -68,13 +69,12 @@ function resolvedAnaestheticGases(state: MonitorPatientState): MonitorAnaestheti
 }
 
 
-export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState, onPatientStateChange, sideControlsLocked = false, v2VolatileState, v2MonitorState, onV2TofMeasure }: EdumonAnaGasControlProps) {
+export function EdumonAnaGasControl({ autoDepth: lastAutoDepthRef, simulation, simulationFiSevo, patientState, onPatientStateChange, sideControlsLocked = false, v2VolatileState, v2MonitorState, onV2TofMeasure }: EdumonAnaGasControlProps) {
   const patientRef = useRef(patientState)
   const settleTimerRef = useRef<number | null>(null)
   const sevoLogTimerRef = useRef<number | null>(null)
   const tofTimerRef = useRef<number | null>(null)
   const etSevoRef = useRef(0)
-  const lastAutoDepthRef = useRef<AnaestheticDepth | null>(null)
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null)
   const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null)
   const [physioHost, setPhysioHost] = useState<HTMLElement | null>(null)
