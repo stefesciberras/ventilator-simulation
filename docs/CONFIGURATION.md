@@ -1,6 +1,6 @@
 # loppjuSIM Configuration — Settings v0.5.0.1
 
-The v1.3.1.36 configuration foundation now has a dashboard editor. **Alarms** is the only registered section. The [module version registry](../src/moduleVersions.ts) tracks Settings independently of the overall application release (v1.3.1.42), payload schema (1) and user revisions. Other module versions are deferred.
+The v1.3.1.36 configuration foundation now has a dashboard editor. **Alarms** is the only registered section. The [module version registry](../src/moduleVersions.ts) tracks Settings independently of the overall application release (v1.3.1.43), payload schema (1) and user revisions. Other module versions are deferred.
 
 ## Using the page
 

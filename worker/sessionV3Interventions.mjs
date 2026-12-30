@@ -26,9 +26,14 @@ function validClinical(command, instructor) {
 }
 
 function validCheckpoint(state, after) {
-  if (!fields(state, ['position', 'at', 'effects', 'toggles', 'counter', 'selections', 'grants', 'bisIndex']) ||
+  if (!fields(state, ['position', 'at', 'effects', 'toggles', 'counter', 'selections', 'grants', 'bisIndex', 'bisSample']) ||
       (state.bisIndex !== undefined && (!time(state.bisIndex) || state.bisIndex > 100)) ||
       state.position !== after || !time(state.at) || !count(state.counter)) return false
+  const bis = state.bisSample
+  if (bis !== undefined && (!fields(bis, ['index', 'displayed', 'time', 'phase', 'jitter']) ||
+      bis.index !== state.bisIndex || !time(bis.index) || !count(bis.displayed) || bis.displayed > 100 ||
+      !time(bis.time) || bis.time > state.at + 1e-8 || !time(bis.phase) || bis.phase >= 0.75 ||
+      !Number.isFinite(bis.jitter) || Math.abs(bis.jitter) > 7)) return false
   const rows = (items, size, check) => Array.isArray(items) && items.length <= 2048 &&
     items.every(row => Array.isArray(row) && row.length === size && count(row[0]) && check(row))
   return rows(state.effects, 6, ([, effect, serial, intensity, start, stop]) =>
@@ -169,7 +174,12 @@ export function exchange(room, request, actor) {
       // The write won but the response was lost. Keep the durable checkpoint.
     } else if (after !== log.head || checkpoint.at < (log.checkpoint?.at ?? 0) ||
         checkpoint.at < (log.lastAt ?? 0)) return { ...reply, error: 'stale-checkpoint' }
-    else log.checkpoint = checkpoint
+    else if (log.checkpoint?.bisSample && (!checkpoint.bisSample ||
+      checkpoint.bisSample.time < log.checkpoint.bisSample.time)) {
+      // A newer clinical checkpoint may carry an older measurement. Update
+      // the clinical state without rewinding the last accepted BIS sample.
+      log.checkpoint = { ...checkpoint, bisIndex: log.checkpoint.bisIndex, bisSample: log.checkpoint.bisSample }
+    } else log.checkpoint = checkpoint
   }
   if (clinical && fresh) {
     if (log.head && !log.checkpoint) return { ...reply, error: 'missing-checkpoint' }
@@ -187,6 +197,7 @@ export function exchange(room, request, actor) {
     delete log.lastAt
     if (log.checkpoint) {
       delete log.checkpoint.bisIndex
+      delete log.checkpoint.bisSample
       log.checkpoint = { ...log.checkpoint, position: 0, counter: 0, effects: [], toggles: [], selections: [] }
     }
     for (const participant of [room.controller, room.candidate]) {

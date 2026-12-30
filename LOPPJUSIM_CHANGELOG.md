@@ -1,11 +1,18 @@
 # loppjuSIM development change log
 
-## 1.3.1.42 — Settings v0.5.0.1 (30 December 2026)
+## 1.3.1.43 — Settings v0.5.0.1 (30 December 2026)
 
 - Add Dashboard → Configuration → Alarms for Anaesth, MV and ICU. Settings has its own version. Keep organisation permissions, private drafts, publication history and rollback. The included Supabase migration is prepared only.
 - Restore factory defaults across all three products in the editor, with explicit save and publish. In a session, reset only the current panel to the pinned organisation defaults.
 - Pin limits and priorities for Standalone, Simulation and Classroom at the session boundary and for Remote at assignment issue. Recover temporary edits on same-session refresh without reusing them in new sessions. Keep existing sharing, local silencing, alarm evaluation and physiology.
 - Add isolated database, editor, recovery, panel and room lifecycle tests. See [Configuration](docs/CONFIGURATION.md) for fallback and recovery rules.
+- Preserve the original monitor row stylesheet and include the Step 8D BIS regressions in the build.
+
+## 1.3.1.42 — Step 8D: BIS numerical recovery (30 December 2026)
+
+- Replace the competing temperature and gas BIS mounts with one shared Anaesth/ITU workspace owner. Restore the unrounded index, displayed sample, phase and jitter against simulated time. Keep presentation and trend history local.
+- Use the existing tab and instructor clinical checkpoints, with validated sample ordering and reset isolation. No extra room traffic or changes to calculation, drug recovery, clock authority or layout.
+- Add mounted numerical regressions for local, scenario and linked recovery. See [the reproduction, coverage and manual checks](BIS_RECOVERY.md), including the separate manual-depth limitation and the current Anaesth-only V3 launcher.
 
 ## 1.3.1.41 — Step 8C: local drug recovery (30 December 2026)
 

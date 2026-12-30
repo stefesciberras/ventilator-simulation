@@ -2,6 +2,7 @@ import { alarmResetLocked } from '../alarms/alarmSessionPolicy'
 import { applyBannerPriorities } from '../configuration/alarmPin'
 import { organisationAlarms } from '../configuration/organisationAlarms'
 import { useSessionAlarms } from '../configuration/useSessionAlarms'
+import { supabase } from '../session/supabase'
 import { useTeachingClock } from '../teaching/session/useTeachingClock'
 import { captureRamp, recoverRamp, type PatientRamp } from '../core/transitionRecovery.mjs'
 import { useLocalTransition } from '../core/useLocalTransition'
@@ -24,6 +25,7 @@ import { AnaesthV2WaveformRenderer } from './AnaesthV2WaveformRenderer'
 import { SecondaryMonitorSurface } from '../components/SecondaryMonitorSurface'
 import { EdumonTeachingLibraries } from './EdumonTeachingLibraries'
 import { EdumonTopBar, type EdumonSimulationSpeed } from './EdumonTopBar'
+import { localBisScope, type BisSource } from './bisRecovery'
 import { EdumonWorkspacePanel } from './EdumonWorkspacePanel'
 import { LinkedWaveformFreeze } from './linkedWaveforms'
 import { deriveNibpReading } from './EdumonNibpControl'
@@ -822,6 +824,37 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     onClear: () => { sessionAlarms.leave(); scenarioRuntime.stop() },
   })
 
+  // Same run boundaries as local recovery. Do not consume a saved BIS while
+  // a case or assignment is still being identified, or on a fresh launch.
+  const assignment = params.get('assignment') ?? undefined
+  // A Remote launch allocates a new run ID on reload. Use the verified
+  // assignment and the current learner, never the invitation alone.
+  const learnerSession = selfDirected.run?.assignmentId ?? teachingSession.session?.id
+  const [bisLearner, setBisLearner] = useState<{ session: string; user?: string }>()
+  useEffect(() => {
+    if (!learnerSession) return
+    let cancelled = false
+    void supabase.auth.getSession().then(({ data }) => {
+      const user = data.session?.user?.id
+      if (!cancelled) setBisLearner({ session: learnerSession, user })
+    }).catch(() => {
+      if (!cancelled) setBisLearner({ session: learnerSession })
+    })
+    return () => { cancelled = true }
+  }, [learnerSession])
+  const learner = bisLearner?.session === learnerSession ? bisLearner?.user : undefined
+  const bisScope = localBisScope(learnerSession && !learner ? null : owner, stageKey, assignment, selfDirected.run?.assignmentId, learner)
+  const pendingBis = !link && !v2PreviewEnabled && (!scenarioRuntime.persistenceReady ||
+    (assignment && !selfDirected.run && !selfDirected.error) || (learnerSession && bisLearner?.session !== learnerSession))
+  // Keep the live index across stages, but only recover the accepted stage.
+  const bisSource: BisSource | undefined = pendingBis ? undefined : {
+    time: elapsed,
+    scope: link ? JSON.stringify([productId, link.role, link.room, connection?.generation])
+      : JSON.stringify([productId, owner, learner, scenarioRuntime.scenario?.id, selfDirected.run?.assignmentId]),
+    localKey: bisScope && 'loppjusim.local-bis:' + bisScope,
+    recover: !stageKey || recoveredStage.current === stageKey,
+  }
+
   const scenarioActionEvents = useMemo(() => {
     const events: Array<{ sourceId: string; actor: 'candidate' | 'instructor'; actionId: string; sequence: number }> = []
     if (scenarioActionEvent) {
@@ -1116,6 +1149,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               onTransitionSecondsChange={setPatientTransitionSeconds}
               teachingHost={teachingHost}
               actionsOnly={following}
+              bisSource={bisSource}
               localRecoveryTime={localRecoveryTime}
               simulation={connection?.simulation}
               simulationFiSevo={link ? {

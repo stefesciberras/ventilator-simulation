@@ -49,9 +49,10 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
     if (!d || monitors.has(d.id)) throw new Error('Unknown clinical action')
     return d
   }
-  // A checkpoint carries one unjittered measurement, never waveform history.
+  // Carry the index and its latest numerical sample, never waveform history.
   // Only the instructor can publish checkpoints; a candidate only reads the seed.
   let bisIndex: number | undefined
+  let bisSample: ClinicalCheckpoint['bisSample']
   let running = new Map<string, Running>()
   let selections = new Map<string, number>()
   let grants = new Set<string>()
@@ -74,7 +75,11 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
       if (!run) throw new Error('Untracked toggle')
       toggles.push([index(a.actionId), a.intensity, a.startedAtSimulationTime, run.instance, run.version])
     }
-    return { position, at: state.simulationTime, counter: state.counter, effects, toggles, bisIndex,
+    // A respiratory substep can trail the committed patient frame. Do not
+    // attach a future sample to the clinical checkpoint.
+    const sample = bisSample && bisSample.time <= state.simulationTime + 1e-8 ? bisSample : undefined
+    return { position, at: state.simulationTime, counter: state.counter, effects, toggles,
+      bisIndex: sample?.index ?? (bisSample ? undefined : bisIndex), bisSample: sample,
       selections: Array.from(selections, ([key, value]) => [index(key), value]),
       grants: Array.from(grants, index) }
   }
@@ -124,7 +129,10 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
     selections = nextSelections
     importActionRuntimeState({ simulationTime: state.at, counter: state.counter, activeEffects,
       activeToggleActions: [...activeToggleActions, ...local.activeToggleActions.filter(a => monitors.has(a.actionId))] })
-    bisIndex = state.bisIndex
+    if (!bisSample || (state.bisSample && state.bisSample.time > bisSample.time)) {
+      bisIndex = state.bisIndex
+      bisSample = state.bisSample
+    }
     clock(state.at)
     changed()
   }
@@ -182,6 +190,7 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
     catalogue, checkpoint, restore, approve, apply, report, clock: getActionRuntimeSimulationTime,
     reset() {
       bisIndex = undefined
+      bisSample = undefined
       running.clear()
       selections.clear()
       clearActionRuntime()
@@ -199,7 +208,12 @@ export function createAnaesthActions(pinned: Pinned, clock: (at: number) => void
 
   return { adapter, command, definitions,
     get bisIndex() { return bisIndex },
-    saveBisIndex: (index: number) => { bisIndex = index },
+    get bisSample() { return bisSample },
+    saveBis: (sample: NonNullable<ClinicalCheckpoint['bisSample']>) => {
+      if (bisSample && sample.time < bisSample.time) return
+      bisIndex = sample.index
+      bisSample = sample
+    },
     level: (key: string) => selections.get(key),
     granted: (key: string) => grants.has(key) }
 }

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
 import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
@@ -10,7 +10,6 @@ import { currentNeuromuscularBlock, currentTofMinimumCount } from './actionPhysi
 import { tofReadingFromBlock } from './sharedAnaestheticMeasurements.mjs'
 import { tofStorage, type TofReading } from '../session-management/tof'
 import type { SimulationActions } from '../session-management/useAnaesthConnection'
-import { EdumonBisTrend } from './EdumonBisTrend'
 import {
   DEFAULT_MONITOR_ANAESTHETIC_GAS_SETTINGS,
   type AnaestheticDepth,
@@ -81,7 +80,6 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
   const [physioHost, setPhysioHost] = useState<HTMLElement | null>(null)
   const [fiSevoActive, setFiSevoActive] = useState(false)
   const [etSevo, setEtSevo] = useState(0)
-  const [bisResetEpoch, setBisResetEpoch] = useState(0)
   const [etO2, setEtO2] = useState(16)
   const [tofReading, setTofReading] = useState<TofReading | null>(() =>
     !simulation && !v2MonitorState ? standaloneTof.load()?.reading ?? null : null)
@@ -132,7 +130,6 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
       lastAutoDepthRef.current = null
       setFiSevoActive(false)
       setEtSevo(0)
-      setBisResetEpoch((previous) => previous + 1)
       setEtO2(16)
       if (!simulation && !v2MonitorState) standaloneTof.clear()
       setTofReading(null)
@@ -328,12 +325,5 @@ export function EdumonAnaGasControl({ simulation, simulationFiSevo, patientState
     </>, physioHost,
   ) : null
 
-  return <>
-    <Fragment key={simulation ? simulation.role + '-' + simulation.generation : 'local'}>
-      <EdumonBisTrend key={bisResetEpoch} patientState={patientState}
-        simulation={simulation}
-        v2BisState={v2MonitorState === undefined ? undefined : { value: v2MonitorState.bisValue, simulationTime: v2MonitorState.simulationTime }} />
-    </Fragment>
-    {footer}{overlay}{sideControl}
-  </>
+  return <>{footer}{overlay}{sideControl}</>
 }

@@ -1,11 +1,12 @@
-import { useContext, useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { LinkedWaveformFreeze, useWaveformFrame } from './linkedWaveforms'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
-import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
+import { useLocalCheckpoint } from '../core/useLocalCheckpoint'
 import { effectiveAnaestheticDepth } from './anaestheticPhysiology'
+import { getActionRuntimeSimulationTime } from '../edusim/actions/ActionRuntime'
 import type { SimulationActions } from '../session-management/useAnaesthConnection'
-import { initialLinkedBis } from '../session-management/candidateMonitor'
+import { BIS_JITTER, BIS_SAMPLE_INTERVAL_SECONDS, recoverBis, validBisSample, type BisSource, type BisSample } from './bisRecovery'
 import { advanceBisIndex } from './sharedAnaestheticMeasurements.mjs'
 import type { MonitorPatientState } from './types'
 import { EDUMON_MONITOR_DISPLAY_ACTION_IDS, useMonitorDisplayEnabled } from './monitorDisplayActions'
@@ -17,6 +18,7 @@ type BisPoint = {
 }
 
 interface EdumonBisTrendProps {
+  source: BisSource
   simulation?: SimulationActions
   patientState: MonitorPatientState
   /** Present only in v2; disables independent local BIS model. */
@@ -24,9 +26,6 @@ interface EdumonBisTrendProps {
 }
 
 const BIS_WINDOW_SECONDS = 60
-const BIS_SAMPLE_INTERVAL_SECONDS = 0.75
-const BIS_JITTER = 7
-
 
 // Responsive/session shells can transiently mount more than one controller tree.
 // BIS is a single physical monitor capability, so exactly one mounted surface
@@ -57,12 +56,6 @@ function findVisibleHost(selector: string): HTMLElement | null {
   return candidates.find((candidate) => candidate.isConnected && candidate.getClientRects().length > 0)
     ?? candidates.find((candidate) => candidate.isConnected)
     ?? null
-}
-
-function currentSimulationSpeed(): number {
-  const select = findVisibleHost('.simulation-speed-control select') as HTMLSelectElement | null
-  const value = Number(select?.value ?? 1)
-  return Number.isFinite(value) ? value : 1
 }
 
 function simulationIsPaused(linked: boolean): boolean {
@@ -124,25 +117,48 @@ function BisTrendCanvas({ points }: { points: BisPoint[] }) {
   return <canvas ref={canvasRef} aria-label="BIS trend over time" />
 }
 
-export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonBisTrendProps) {
-  // The temperature surface can own this portal without a simulation prop.
+// Load once per run, before mounting the numerical model. A temporary loss of
+// the link must not remount an already verified surface or rewind its state.
+export function EdumonBisTrend(props: EdumonBisTrendProps) {
+  const { simulation, source, v2BisState } = props
+  const local = !simulation && v2BisState === undefined
+  const key = local ? source.localKey : null
+  const latest = useRef<BisSample | null>(null)
+  const [saved, setSaved] = useState<BisSample>()
+  const [checked, setChecked] = useState(false)
+  const [verified, setVerified] = useState(false)
+  const ready = simulation?.ready && !!simulation.localMonitor && !!simulation.actions
+  useLocalCheckpoint(key, () => latest.current, sample => {
+    if (source.recover && validBisSample(sample)) setSaved(sample)
+  })
+  useEffect(() => { if (key) setChecked(true) }, [key])
+  useEffect(() => { if (ready) setVerified(true) }, [ready])
+  if (simulation && !verified && !ready) return null
+  if (key && !checked) return null
+  return <BisSurface {...props} latest={latest} saved={saved} />
+}
+
+function BisSurface({ simulation, patientState, source, v2BisState, latest, saved }: EdumonBisTrendProps & {
+  latest: RefObject<BisSample | null>
+  saved?: BisSample
+}) {
   const linked = useContext(LinkedWaveformFreeze) !== null
   const localMonitor = simulation?.localMonitor
-  const ready = !simulation || (simulation.ready && Boolean(localMonitor))
-  const publishIndex = simulation?.role === 'instructor' ? simulation.actions?.saveBisIndex : undefined
+  const publishIndex = simulation?.role === 'instructor' ? simulation.actions?.saveBis : undefined
   const ownerRef = useRef(Symbol('edumon-bis-surface'))
-  const patientRef = useRef(patientState)
-  // A linked surface remounts only for a new verified reset generation.
-  // Never run the model on the default patient while the room is loading.
   const [initial] = useState(() => {
-    if (!localMonitor) return { index: 100, displayed: 100 }
+    const time = source.time
     const depth = effectiveAnaestheticDepth(patientState, getActionRuntimeSimulationTime())
-    return initialLinkedBis(depth, localMonitor.initialBis, simulation?.actions?.bisIndex)
+    return recoverBis(time, depth, saved ?? localMonitor?.initialBis, simulation?.actions?.bisSample,
+      simulation?.actions?.bisIndex)
   })
   const currentBisRef = useRef(initial.index)
+  const previousTime = useRef(source.time)
+  const displayedRef = useRef(initial.displayed)
   const simulationTimeRef = useRef(0)
-  const sampleAccumulatorRef = useRef(0)
-  const jitterTargetRef = useRef(0)
+  const sampleAccumulatorRef = useRef(initial.phase)
+  const jitterTargetRef = useRef(initial.jitter)
+  const [bisResetEpoch, setBisResetEpoch] = useState(0)
   const [ownsSurface, setOwnsSurface] = useState(false)
   const [waveformHost, setWaveformHost] = useState<HTMLElement | null>(null)
   const [measurementHost, setMeasurementHost] = useState<HTMLElement | null>(null)
@@ -150,8 +166,6 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
   const [points, setPoints] = useState<BisPoint[]>([{ time: 0, value: initial.displayed }])
   const visiblePoints = useWaveformFrame(points)
   const bisEnabled = useMonitorDisplayEnabled(EDUMON_MONITOR_DISPLAY_ACTION_IDS.bis)
-
-  patientRef.current = patientState
 
   // The session checkpoint supplies the value and time. Keep only bounded
   // presentation history in this browser; a reconnect must never restart
@@ -171,7 +185,10 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
 
   useEffect(() => {
     const resetBisRuntime = () => {
+      latest.current = null
+      setBisResetEpoch((previous) => previous + 1)
       currentBisRef.current = 100
+      displayedRef.current = 100
       simulationTimeRef.current = 0
       sampleAccumulatorRef.current = 0
       jitterTargetRef.current = 0
@@ -180,7 +197,7 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
     }
     window.addEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, resetBisRuntime)
     return () => window.removeEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, resetBisRuntime)
-  }, [])
+  }, [latest])
 
   useEffect(() => {
     const owner = ownerRef.current
@@ -223,58 +240,77 @@ export function EdumonBisTrend({ simulation, patientState, v2BisState }: EdumonB
     }
   }, [ownsSurface, bisEnabled, waveformHost, measurementHost])
 
+  const save = () => {
+    const sample = latest.current
+    if (sample) localMonitor?.saveBis(sample)
+  }
   useEffect(() => {
-    if (!ownsSurface || v2BisState !== undefined) return
-    if (!ready) return
-    // Publish a seed even for a paused instructor, without advancing the clock.
-    publishIndex?.(currentBisRef.current)
-    let frame = 0
-    let previous = performance.now()
-    const tick = (now: number) => {
-      const wallDt = clamp((now - previous) / 1000, 0, 0.1)
-      previous = now
+    if (!ownsSurface || !localMonitor) return
+    window.addEventListener('pagehide', save)
+    return () => window.removeEventListener('pagehide', save)
+  }, [ownsSurface, localMonitor, latest])
 
-      if (!simulationIsPaused(linked)) {
-        const dt = wallDt * currentSimulationSpeed()
-        simulationTimeRef.current += dt
-        sampleAccumulatorRef.current += dt
+  // Consume the committed simulator clock, not a second RAF or wall time.
+  // Restoring an absolute time is a new origin, not time spent under a drug.
+  const shared = !!simulation
+  const authority = simulation?.role === 'candidate' ? simulation.actions?.bisSample : undefined
+  const live = v2BisState === undefined
+  useEffect(() => {
+    if (!ownsSurface || !live) return
+    const now = source.time
+    const dt = now - previousTime.current
+    previousTime.current = now
+    // A reconnect can momentarily expose an older clock than the last
+    // sample. Never re-label a newer sample with that older timestamp.
+    const last = latest.current ?? initial
+    const newer = validBisSample(authority) && authority.time > last.time
+    if (newer) {
+      currentBisRef.current = authority.index
+      displayedRef.current = authority.displayed
+      sampleAccumulatorRef.current = authority.phase
+      jitterTargetRef.current = authority.jitter
+      simulationTimeRef.current = 0
+      setBis(authority.displayed)
+      setPoints([{ time: 0, value: authority.displayed }])
+    } else if (dt > 0 && (!shared || now > last.time) && !simulationIsPaused(linked)) {
+      simulationTimeRef.current += dt
+      sampleAccumulatorRef.current += dt
+      const depth = effectiveAnaestheticDepth(patientState, getActionRuntimeSimulationTime())
+      const awake = depth === 5
 
-        const depth = effectiveAnaestheticDepth(patientRef.current, getActionRuntimeSimulationTime())
-        const awake = depth === 5
-
-        if (awake) {
-          currentBisRef.current = 100
-          jitterTargetRef.current = 0
-        } else {
-          currentBisRef.current = advanceBisIndex(currentBisRef.current, depth, dt)
-        }
-
-        if (sampleAccumulatorRef.current >= BIS_SAMPLE_INTERVAL_SECONDS) {
-          sampleAccumulatorRef.current = 0
-          if (!awake) jitterTargetRef.current = (Math.random() * 2 - 1) * BIS_JITTER
-          const displayed = awake ? 100 : Math.round(clamp(currentBisRef.current + jitterTargetRef.current, 0, 100))
-          setBis(displayed)
-          localMonitor?.saveBis(currentBisRef.current, displayed)
-          publishIndex?.(currentBisRef.current)
-          const nextPoint = { time: simulationTimeRef.current, value: displayed }
-          setPoints((current) => {
-            const cutoff = simulationTimeRef.current - BIS_WINDOW_SECONDS - 5
-            const retained = current.filter((point) => point.time >= cutoff)
-            return [...retained, nextPoint]
-          })
-        }
+      if (awake) {
+        currentBisRef.current = 100
+        jitterTargetRef.current = 0
+      } else {
+        currentBisRef.current = advanceBisIndex(currentBisRef.current, depth, dt)
       }
-
-      frame = requestAnimationFrame(tick)
+      if (sampleAccumulatorRef.current >= BIS_SAMPLE_INTERVAL_SECONDS) {
+        sampleAccumulatorRef.current = 0
+        if (!awake) jitterTargetRef.current = (Math.random() * 2 - 1) * BIS_JITTER
+        const displayed = awake ? 100 : Math.round(clamp(currentBisRef.current + jitterTargetRef.current, 0, 100))
+        displayedRef.current = displayed
+        setBis(displayed)
+        const nextPoint = { time: simulationTimeRef.current, value: displayed }
+        setPoints((current) => {
+          const cutoff = simulationTimeRef.current - BIS_WINDOW_SECONDS - 5
+          const retained = current.filter((point) => point.time >= cutoff)
+          return [...retained, nextPoint]
+        })
+      }
     }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [ownsSurface, v2BisState !== undefined, ready, localMonitor, publishIndex, linked])
+    const sample = {
+      index: currentBisRef.current, displayed: displayedRef.current, time: shared ? Math.max(now, last.time, newer ? authority.time : 0) : now,
+      phase: sampleAccumulatorRef.current, jitter: jitterTargetRef.current,
+    }
+    latest.current = sample
+    publishIndex?.(sample)
+    if (!sample.phase || !dt || newer) save()
+  }, [ownsSurface, live, source.time, linked, localMonitor, publishIndex, latest, authority, initial, shared])
 
   const trace = (!simulation || localMonitor) && ownsSurface && bisEnabled && waveformHost ? createPortal(
     <div className="edumon-trace edumon-trace-bis waveform-card">
       <div className="edumon-trace-label waveform-label"><strong>BIS</strong><span>trend · 60 s</span></div>
-      <BisTrendCanvas points={visiblePoints} />
+      <BisTrendCanvas key={bisResetEpoch} points={visiblePoints} />
       <div className="waveform-scale" aria-hidden="true"><span>100</span><span>0</span></div>
     </div>,
     waveformHost,
