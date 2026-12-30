@@ -1,5 +1,15 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 8E · 30 December 2026 · v1.3.1.44** — [Visibility recovery](SESSION_ARCHITECTURE_V3.md#13144--step-8e-local-monitor-visibility) is local for BIS, Inv BP, Temp and EtCO₂. This does not synchronise measurements or alarm limits.
+
+| Product | Standalone | Simulation | Classroom | Remote |
+|---|---|---|---|---|
+| Anaesth | Same tab, product | Room, role and generation | Session, learner, role and accepted stage | Verified assignment, learner and stage |
+| ITU | Same tab, product | Shared contract; no ITU V3 launcher | Same local learner contract | Same local assignment contract |
+| MV | Unchanged | Unchanged | Unchanged | Unchanged |
+
+The local checkpoint is separate from BIS numerical recovery. Classroom coverage is local rehearsal and scope checks, not a live class. The existing scenario and reset rules still apply.
+
 **Step 8D · 30 December 2026 · v1.3.1.42** — [BIS numerical recovery](BIS_RECOVERY.md) uses one owner and validator. Only the source and scope vary. The table distinguishes mounted paths from contracts for future teaching routes.
 
 | Product | Standalone | Simulation | Classroom | Remote |
