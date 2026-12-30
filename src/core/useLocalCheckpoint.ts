@@ -1,6 +1,14 @@
 import { useEffect, useRef } from 'react'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from './platformEvents'
 
+// A first render may inspect a checkpoint without consuming it. Only the
+// mounted owner clears it and registers pagehide/reset listeners.
+export function readLocalCheckpoint<T extends object>(key: string): T | null {
+  const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as (T & { savedAt: number }) | null
+  const age = Date.now() - (saved?.savedAt ?? 0)
+  return saved && Number.isFinite(saved.savedAt) && age >= 0 && age < 5 * 60_000 ? saved : null
+}
+
 /** One short-lived, single-use checkpoint per tab and product/run. Wall time
  * limits eligibility only; the payload always uses the simulator's clock. */
 export function useLocalCheckpoint<T extends object>(key: string | null, read: () => T | null,
@@ -13,10 +21,9 @@ export function useLocalCheckpoint<T extends object>(key: string | null, read: (
       try { sessionStorage.removeItem(key) } catch { /* optional storage */ }
     }
     try {
-      const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as (T & { savedAt: number }) | null
+      const saved = readLocalCheckpoint<T>(key)
       clear()
-      const age = Date.now() - (saved?.savedAt ?? 0)
-      if (saved && Number.isFinite(saved.savedAt) && age >= 0 && age < 5 * 60_000) latest.current.restore(saved)
+      if (saved) latest.current.restore(saved)
     } catch { clear() }
     const save = () => {
       try {

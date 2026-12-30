@@ -25,6 +25,8 @@ import { AnaesthV2WaveformRenderer } from './AnaesthV2WaveformRenderer'
 import { SecondaryMonitorSurface } from '../components/SecondaryMonitorSurface'
 import { EdumonTeachingLibraries } from './EdumonTeachingLibraries'
 import { EdumonTopBar, type EdumonSimulationSpeed } from './EdumonTopBar'
+import { depthKey, initialDepth, validDepth, withDepth, type DepthCheckpoint } from './depthRecovery'
+import { depthFromMac, resolvedAnaestheticPhysiology } from './anaestheticPhysiology'
 import { localBisScope, type BisSource } from './bisRecovery'
 import { EdumonWorkspacePanel } from './EdumonWorkspacePanel'
 import { LinkedWaveformFreeze } from './linkedWaveforms'
@@ -295,8 +297,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       renderToCommitMs: Math.round((commitTime - startTime) * 10) / 10,
     })
   }
-  const [patientState, setPatientState] = useState<MonitorPatientState>(DEFAULT_MONITOR_STATE)
   const v2PreviewEnabled = module.id === 'ana' && new URLSearchParams(window.location.search).get('sessionV2Preview') === '1'
+  const [startup] = useState(() => link || v2PreviewEnabled ? undefined : initialDepth(productId, TRACE_WINDOW_SECONDS))
+  const [patientState, setPatientState] = useState<MonitorPatientState>(
+    () => startup ? withDepth(DEFAULT_MONITOR_STATE, startup) : DEFAULT_MONITOR_STATE)
+  const autoDepth = useRef(startup?.autoDepth ?? null)
   const [v2EtSevo, setV2EtSevo] = useState<number | null>(null)
   const [v2RespiratoryState, setV2RespiratoryState] = useState<SessionV2RespiratoryRuntime>({
     estimatedEtCo2MmHg: null, spo2Percent: null, respiratoryRate: null, tidalVolumeMl: null, simulationTime: null,
@@ -323,7 +328,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const simulationSpeedRef = useRef<EdumonSimulationSpeed>(1)
   const scenarioTransitionRef = useRef<EdumonScenarioPatientTransition | null>(null)
   const [localRecoveryTime, setLocalRecoveryTime] = useState<number>()
-  const [elapsed, setElapsed] = useState(TRACE_WINDOW_SECONDS)
+  const [elapsed, setElapsed] = useState(startup?.time ?? TRACE_WINDOW_SECONDS)
   const elapsedRef = useRef(elapsed)
   elapsedRef.current = elapsed
   const timing = useMemo(() => ({
@@ -331,8 +336,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     restore: (seconds: number) => setElapsed(current => Math.max(current, seconds)),
     follower: createSessionClock(),
   }), [link])
-  const [simulationPaused, setSimulationPaused] = useState(following)
-  const [simulationSpeed, setSimulationSpeed] = useState<EdumonSimulationSpeed>(1)
+  const [simulationPaused, setSimulationPaused] = useState(startup?.paused ?? following)
+  const [simulationSpeed, setSimulationSpeed] = useState<EdumonSimulationSpeed>(startup?.speed ?? 1)
   const [resetRevision, setResetRevision] = useState<string | null>(null)
   const observedResetRevisionRef = useRef<string | null>(null)
   simulationPausedRef.current = simulationPaused
@@ -396,7 +401,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     const ramp = interpolateMonitorPatientState(transition.from, transition.to, progress)
     // The ramp contains six vital signs only. Keep linked device settings and
     // anaesthetic state available while HR and the other vitals are changing.
-    const next = link ? { ...transition.to, ...ramp } : ramp
+    const physiology = transition.to.anaestheticPhysiology
+    const next = link ? { ...transition.to, ...ramp }
+      : physiology && physiology.depthOfAnaesthesia !== 5 ? { ...ramp, anaestheticPhysiology: physiology } : ramp
     effectivePatientRef.current = next
     if (progress >= 1) { effectivePatientRef.current = { ...transition.to }; patientTransitionRef.current = null; return transition.to }
     return next
@@ -604,9 +611,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   })
 
   const recoveredStage = useRef<string | null>(null)
+  const recoveredStageTime = useRef<number | undefined>(undefined)
   const edumonScenarioAdapter = useMemo(() => createEdumonScenarioRuntimeAdapter((snapshot, stageContext) => {
     const saved = stageContext.recovery
     recoveredStage.current = saved ? stageContext.scenario.id + ':' + stageContext.stageIndex : null
+    recoveredStageTime.current = saved?.simulationTime
     const previous = saved?.state as EdumonScenarioRuntimeContext | undefined
     const origin = previous?.transitionOrigin
     const resume = saved && origin && validMonitorPatient(origin.from) && Number.isFinite(origin.start) &&
@@ -625,9 +634,17 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     )
     // Keep the saved target; only the authored stage supplies variable paths
     // and policies. Never trust arbitrary paths from browser storage.
-    const targetPatient = resume && validMonitorPatient(snapshot.patient) ? snapshot.patient : target.patient
+    const restored = resume && validMonitorPatient(snapshot.patient) ? snapshot.patient : target.patient
+    // Scenario storage is keyed by path/invitation, not by verified learner.
+    // Until the scoped checkpoint is accepted, only the authored depth can
+    // be used. Do not import another learner's live response baseline.
+    const isolateDepth = saved && (new URLSearchParams(location.search).has('assignment') || teachingSession.session)
+    const scopedPatient = (patient: MonitorPatientState) => isolateDepth
+      ? { ...patient, anaestheticPhysiology: stageContext.scenario.stages[stageContext.stageIndex].snapshot.patient.anaestheticPhysiology }
+      : patient
+    const targetPatient = scopedPatient(restored)
     const manual = saved && !resume && validMonitorPatient(snapshot.patient)
-      ? recoverRamp(previous?.manualRamp, snapshot.patient, saved.simulationTime, validMonitorPatient) : null
+      ? recoverRamp(previous?.manualRamp, scopedPatient(snapshot.patient), saved.simulationTime, validMonitorPatient) : null
     if (saved && (resume || manual)) timing.restore(saved.simulationTime)
     scenarioPatientBaselineRef.current = { ...targetPatient }
     const transition = stage.transition ?? { mode: 'immediate' as const }
@@ -657,7 +674,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     setPatientState(manual?.to ?? targetPatient)
     if (!following) setSimulationPaused(resume ? snapshot.simulationPaused : target.simulationPaused)
     setSimulationSpeed(resume ? snapshot.simulationSpeed : target.simulationSpeed)
-  }), [module.id, following, timing])
+  }), [module.id, following, timing, teachingSession.session?.id])
   const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link)
   const extendedLimits = productId === 'anaesth' && !v2PreviewEnabled && !teachingSession.session
   const { systolicPressure, diastolicPressure, meanPressure } = measurements
@@ -849,6 +866,40 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const bisScope = localBisScope(learnerSession && !learner ? null : owner, stageKey, assignment, selfDirected.run?.assignmentId, learner)
   const pendingBis = !link && !v2PreviewEnabled && (!scenarioRuntime.persistenceReady ||
     (assignment && !selfDirected.run && !selfDirected.error) || (learnerSession && bisLearner?.session !== learnerSession))
+  // Use the accepted tab/run identity, never an instructor or candidate
+  // room cache. A local stage can only recover after the runtime accepts it.
+  const depthScope = depthKey(!pendingBis && (stageKey || localScope) ? bisScope : null)
+  useLocalCheckpoint<DepthCheckpoint>(depthScope, () => {
+    const physiology = resolvedAnaestheticPhysiology(patientState)
+    if (physiology.depthOfAnaesthesia === 5 && !stageKey && !learnerSession) return null
+    // A paused selection may precede the very first gas frame. In that case
+    // use the existing zero-MAC reference, not a new depth command on resume.
+    const reference = autoDepth.current ?? depthFromMac(0, physiology.anaestheticSensitivity)
+    return { physiology, autoDepth: reference, time: elapsedRef.current,
+      paused: simulationPausedRef.current, speed: simulationSpeedRef.current }
+  }, saved => {
+    if (!validDepth(saved, TRACE_WINDOW_SECONDS) ||
+        (stageKey && (recoveredStage.current !== stageKey || saved.time !== recoveredStageTime.current))) return
+    if (startup && !stageKey && !learnerSession) return
+    autoDepth.current = saved.autoDepth
+    // Attach to the accepted target, without replaying or restarting a ramp.
+    const scenarioRamp = scenarioTransitionRef.current
+    const manualRamp = patientTransitionRef.current
+    if (scenarioRamp) {
+      const to = withDepth(scenarioRamp.to, saved)
+      scenarioTransitionRef.current = { ...scenarioRamp, to }
+      setPatientState(to)
+    } else if (manualRamp && restoringManual.current) {
+      const to = withDepth(manualRamp.to, saved)
+      patientTransitionRef.current = { ...manualRamp, to }
+      setPatientState(to)
+    } else setPatientState(current => withDepth(current, saved))
+    if (teachingSession.role === 'standalone' && saved.physiology.depthOfAnaesthesia !== 5) {
+      timing.restore(saved.time)
+      setSimulationPaused(saved.paused)
+      setSimulationSpeed(saved.speed)
+    }
+  })
   // Keep the live index across stages, but only recover the accepted stage.
   const bisSource: BisSource | undefined = pendingBis ? undefined : {
     time: elapsed,
@@ -1170,6 +1221,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               onTransitionSecondsChange={setPatientTransitionSeconds}
               teachingHost={teachingHost}
               actionsOnly={following}
+              autoDepth={autoDepth}
               bisSource={bisSource}
               localRecoveryTime={localRecoveryTime}
               simulation={connection?.simulation}

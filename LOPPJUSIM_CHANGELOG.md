@@ -1,5 +1,11 @@
 # loppjuSIM development change log
 
+## 1.3.1.45 — Step 8F: patient depth recovery (30 December 2026)
+
+- Restore base depth and the original response baseline before local measurements in Anaesth and ITU. Preserve the previous automatic depth reference, including a selection made while paused before the first gas frame.
+- Keep the instructor snapshot authoritative in Simulation. Use the existing accepted learner, case and assignment identity for local runs. Do not reapply drug effects or replace a running vital-sign transition.
+- Add first-frame, repeated refresh, pause/resume, 4×, drug, awakening, reset, isolation and linked role tests. See [the reproduction and recovery rules](SESSION_ARCHITECTURE_V3.md#13145--step-8f-patient-depth-recovery). No new controls or changes to MV.
+
 ## 1.3.1.44 — Step 8E: local monitor visibility (30 December 2026)
 
 - Restore BIS, invasive BP, temperature and EtCO₂ selections after a same-tab refresh in Anaesth and ITU. Reuse the V3 display reader and restore logic; keep visibility separate from measurements, active drugs and alarms.
