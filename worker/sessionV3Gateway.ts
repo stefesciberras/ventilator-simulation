@@ -72,6 +72,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'JSON required')
   const input = await readBody(request, action).catch(() => null)
   if (!input) return fail(400, 'Invalid request')
+  if (input.candidateDisplay !== undefined && action !== 'publish') return fail(400, 'Invalid candidate display request')
   if (input.resume !== undefined && (action !== 'heartbeat' || typeof input.resume !== 'boolean'))
     return fail(400, 'Invalid resume request')
   if (input.alarmDefaults !== undefined && action !== 'start') return fail(400, 'Invalid alarm defaults')
@@ -80,7 +81,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
       new TextEncoder().encode(JSON.stringify(input)).length > 4096) return fail(400, 'Invalid request')
   if (input.interventions !== undefined || input.nibp !== undefined || input.tof !== undefined || input.alarmLimits !== undefined ||
       input.clock !== undefined || input.clockRevision !== undefined) {
-    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clock']
+    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clock', 'candidateDisplay']
       : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clockRevision'] : []
     if (Object.keys(input).some(key => !allowed.includes(key))) return fail(400, 'Invalid intervention request')
   }
@@ -103,6 +104,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     // Never pass browser headers, user identity or bearer credentials to the room.
     const fields = {
       alarmDefaults: input.alarmDefaults,
+      candidateDisplay: input.candidateDisplay,
       session: input.session, revision: input.revision, ticket: input.ticket,
       claim: input.claim, resume: input.resume, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
       clock: input.clock, clockRevision: input.clockRevision,

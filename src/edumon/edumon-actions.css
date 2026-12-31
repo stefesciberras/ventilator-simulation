@@ -125,6 +125,24 @@
   color: #ffc170;
 }
 
+.edumon-candidate-displays {
+  display: grid;
+  gap: 6px;
+}
+
+.edumon-candidate-displays > div {
+  display: grid;
+  grid-template-columns: minmax(4em, 1fr) repeat(2, minmax(4em, 1fr));
+  align-items: center;
+  gap: 6px;
+  font-size: 0.79rem;
+}
+
+.edumon-candidate-displays button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .edumon-action-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -15,6 +15,8 @@ import type { EdusimActionDefinition } from '../edumon/actionLibrary'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
 import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
+import { createCandidateDisplayChannel, type CandidateDisplay } from './candidateDisplay'
+import type { MonitorDisplayActionId } from '../core/monitorDisplayCapabilities'
 import type { EdumonAlarmLimits } from '../edumon/alarmDefinitions'
 import { logPublishedSettings } from '../edumon/simulationSettingsLog'
 import { alarmLogRun, simulationAlarmLog, type LimitAdjustment } from '../edumon/alarmLimitLog'
@@ -23,6 +25,7 @@ import { createTofChannel, type LinkedTof, type TofReply } from './tof'
 import { createNibpChannel, type LinkedNibp, type NibpCommand, type NibpSample, type NibpState } from './nibp'
 
 export type SimulationActions = {
+  candidateDisplay?: { commands: CandidateDisplay['commands']; set: (id: MonitorDisplayActionId, enabled: boolean) => void }
   generation?: number
   readTime?: () => number
   localMonitor?: CandidateMonitor
@@ -39,8 +42,8 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
   return change.setting === 'fiSevo' ? withFiSevo(patient, change.value) : applyVentilatorRequest(patient, change)
 }
 
-type Status = { tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
-type Update = { alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
+type Status = { candidateDisplay?: CandidateDisplay; tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
+type Update = { candidateDisplay?: CandidateDisplay; alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
@@ -65,6 +68,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     if (!link) return
     const connection = connectAnaesth(link, () => current.current, next => {
       setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
+        previous.candidateDisplay === next.candidateDisplay &&
         previous.tof === next.tof && previous.nibp === next.nibp && previous.generation === next.generation && previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
@@ -119,6 +123,10 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   useEffect(() => {
     if (localMonitor && actions) return localMonitor.attach(actions.definitions)
   }, [localMonitor, actions])
+  useEffect(() => {
+    if (link?.role === 'candidate' && localMonitor && actions && status.ready && status.candidateDisplay)
+      localMonitor.applyDisplay(status.candidateDisplay)
+  }, [link, localMonitor, actions, status.ready, status.candidateDisplay])
   // A completed cuff may arrive before the clinical catalogue has attached.
   // Use its own verified generation for alarm recovery, not an earlier reset.
   const cuffMonitor = useMemo(() => {
@@ -128,6 +136,10 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   }, [link, status.nibp?.generation, status.generation, localMonitor])
   if (!link) return null
   const simulation: SimulationActions = {
+    candidateDisplay: link.role === 'instructor' && status.ready && status.candidateDisplay ? {
+      commands: status.candidateDisplay.commands,
+      set: (id, enabled) => active.current?.setCandidateDisplay(id, enabled),
+    } : undefined,
     tof: { state: status.tof, start: startTof },
     nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp, localMonitor: cuffMonitor },
     readTime: timing?.read, role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
@@ -170,6 +182,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let initial = true
   let running = false
   const instructor = link.role === 'instructor'
+  const display = createCandidateDisplayChannel(instructor)
   const initialLimits = current().alarmLimits
   const limits = initialLimits && createAlarmLimitsChannel(instructor, initialLimits,
     values => current().applyAlarmLimits?.(values), simulationAlarmLog(link))
@@ -179,7 +192,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   const update = (message: string, ready = false, ended = false) => {
     const latest = queued.get('fiSevo') ?? proposal?.change
     const pendingFiSevo = latest?.setting === 'fiSevo' ? latest.value : undefined
-    lastStatus = { message, ready, ended, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
+    lastStatus = { message, ready, ended, candidateDisplay: display.current, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
     onStatus(lastStatus)
   }
   const stop = () => {
@@ -241,6 +254,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const next = sequence + (pending ? 1 : 0)
         const sentInterventions = interventions?.request()
         const reply = await request<Update & { candidate: string | null; change?: SimulationSetting }>('publish', {
+          candidateDisplay: display.request(),
           clock: clock?.publish(pending ?? current().settings, Boolean(interventions && !interventions.ready)),
           room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
           alarmLimits: limits?.request(),
@@ -249,6 +263,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (reply.sequence !== next) throw new RoomError(409, 'Settings are out of date.')
         sequence = next
         clock?.acknowledge(reply)
+        display.receive(reply.candidateDisplay)
         // An instructor edit during the request wins over any earlier proposal.
         if (!pending && validSetting(reply.change, current().settings) && JSON.stringify(current().settings) === sent) {
           const settings = current().settings
@@ -350,6 +365,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           initial = false
         }
         running = true
+        display.receive(result.candidateDisplay)
         nibp.receive(result.nibp)
         tof.receive(result.tof)
         if (result.alarmDefaults) current().applyAlarmDefaults?.(result.alarmDefaults)
@@ -396,6 +412,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   timer = setTimeout(poll, 0)
   return {
     get interventions() { return interventions },
+    setCandidateDisplay(id: MonitorDisplayActionId, enabled: boolean) {
+      if (!signal.aborted && lastStatus.ready) display.set(id, enabled)
+    },
     attachActions(next: InterventionAdapter) {
       if (!signal.aborted && !interventions) interventions = createInterventionChannel(link.role, next)
     },

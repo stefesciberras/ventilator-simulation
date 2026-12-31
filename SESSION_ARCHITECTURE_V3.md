@@ -1,5 +1,13 @@
 # loppjuSIM session management V3
 
+## 1.3.1.50 — One-way candidate display commands
+
+The four local visibility switches from Step 8E remain independent. In linked Anaesth Simulation, the instructor can also issue a **Show** or **Hide** command under Actions → Monitoring → Candidate display. A command changes only the candidate's selected display. It does not change the instructor's monitor, grant an action, or change measurements or alarm rules. This is a live control, not a scripted stage.
+
+- [Instructor channel](src/session-management/candidateDisplay.ts): the existing publish request discovers the target while a candidate monitor is active. The channel batches changes and retries a lost reply with the same revision. The panel highlights the last command accepted by the room, not a delivery receipt or a readback of local choices.
+- [Room](worker/sessionV3Display.mjs): only the current instructor writer can publish the four allowed boolean changes. The room keeps the latest command per monitor and accepts only the next revision in the current target scope and reset generation. Replacement, departure and reset invalidate the target. An expired monitor lease alone does not erase the same claimant's commands.
+- [Candidate](src/session-management/candidateMonitor.ts): follow delivers commands separately from settings and the clinical journal. The monitor applies only newer commands using the existing local visibility controls. The tab stores the applied revision and scope alongside its local choices, so polls and refresh do not undo a later local change. Another explicit command can override it, including a repeat of the previous instruction.
+
 ## 1.3.1.49 — Step 3A: Simulation candidate lifecycle
 
 The [room](worker/sessionV3Room.mjs) serialises membership changes. Each fresh invitation opening creates a random claim. The [browser](src/session-management/simulationRoom.ts) strips the link fragment and keeps only the room and claim in tab session storage after joining. No name, hardware identifier or fingerprint is used. A refresh or wake uses that claim, not a fresh join. A copied tab with the same claim represents the same membership, not a second candidate.
