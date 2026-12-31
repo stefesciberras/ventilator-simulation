@@ -106,6 +106,17 @@ const bundle = await build({
   // A new page has no previous beats, so its displayed average can differ.
   plugins: [{ name: 'observe-patient', setup(build) {
     // Inspect the mounted model, not just the saved payload or the fixed 100 scale.
+    build.onLoad({ filter: /EdumonApp\.tsx$/ }, async ({ path }) => {
+      const source = await (await import('node:fs/promises')).readFile(path, 'utf8')
+      return { loader: 'tsx', contents: source.replace('  const liveSamples = useMemo', `
+        window.patient = patientState
+        window.changeDepth = depth => setPatientState(current => ({
+          ...current, anaestheticPhysiology: { ...current.anaestheticPhysiology, depthOfAnaesthesia: depth },
+        }))
+        window.firstHR ??= effectivePatientState.heartRate
+        window.firstDepth ??= effectivePatientState.anaestheticPhysiology?.depthOfAnaesthesia
+        const liveSamples = useMemo`) }
+    })
     build.onLoad({ filter: /EdumonBisTrend\.tsx$/ }, async ({ path }) => {
       const source = await (await import('node:fs/promises')).readFile(path, 'utf8')
       return { loader: 'tsx', contents: source.replace('  const visiblePoints =', `
@@ -243,6 +254,8 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   return {
     input, change, wait, advance, values, pulse, temperature, reading, systolic, captions, couple,
     effective: () => w.effectivePatient,
+    patient: () => w.patient, firstDepth: w.firstDepth, firstHR: w.firstHR,
+    changeDepth: value => act(async () => w.changeDepth(value)),
     diagnostics: () => w.fixture.diagnostics(),
     block: () => w.fixture.block(),
     paused: () => w.document.querySelector('.top-simulation-pause').classList.contains('paused'),

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { captureRamp, recoverRamp, validRamp } from '../src/core/transitionRecovery.mjs'
+import { captureRamp, prepareTransition, recoverRamp, validRamp } from '../src/core/transitionRecovery.mjs'
 import { validVitals, validSnapshot } from '../src/session-management/anaesthSnapshot.mjs'
 
 const from = { heartRate: 78, rhythm: 'sinus', systolicPressure: 122, diastolicPressure: 68, spo2: 98, peripheralPerfusion: 1 }
@@ -41,6 +41,13 @@ assert.equal(restored.time, 7)
 const modelTime = 8
 const rebased = recoverRamp(restored.ramp, mv.to, restored.time, validMvPatient, modelTime - restored.time)
 assert.equal((modelTime - rebased.start) / rebased.duration, 0.5)
+// Both roles receive the same accepted room checkpoint. Neither may use
+// a private wall clock or the start of the rebuilt integration window.
+const project = (a, b, fraction) => ({ ...b, compliance: a.compliance + (b.compliance - a.compliance) * fraction })
+const prepared = prepareTransition(restored.ramp, mv.to, restored.time, validMvPatient, project, modelTime - restored.time)
+assert.deepEqual(prepared.ramp, rebased)
+assert.equal(prepared.effective.compliance, (mv.from.compliance + mv.to.compliance) / 2)
+assert.equal(prepareTransition(restored.ramp, mv.to, 12, validMvPatient, project).effective, mv.to)
 assert.equal(captureMv(mv, origin, origin + 12, 3), undefined)
 assert.equal(readMv(checkpoint, { ...clock, generation: 4 }, 10000), null)
 assert.equal(readMv(checkpoint, { ...clock, mode: 'teaching' }, 10000), null)

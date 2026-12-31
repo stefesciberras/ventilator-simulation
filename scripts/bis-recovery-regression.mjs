@@ -327,3 +327,46 @@ assert.equal(display(guest).index, 100)
 assert.equal(guest.bis().display, 100)
 await guest.close()
 console.log('New room, role, freshness, validation and reset generation passed')
+
+// A manual depth is an instructor patient input, not a local BIS observation.
+// Reuse the same V3 transport and check both roles with no hypnotic present.
+const depthRoom = makeRoom(patient, 'f')
+const connectDepth = async (role, storage = {}) => {
+  const page = await monitor(role, depthRoom, storage)
+  if (page.bis().index === undefined) await page.poll()
+  return page
+}
+host = await connectDepth('instructor')
+await host.showBis()
+await host.advance(3)
+await host.change('Depth of anaesthesia', 3)
+await host.poll()
+await host.advance(15)
+await host.poll()
+await host.poll()
+const manual = display(host)
+assert.equal(depthRoom.snapshot.patient.anaestheticPhysiology.depthOfAnaesthesia, 3)
+depthRoom.clock = { ...depthRoom.clock, revision: depthRoom.clock.revision + 1, elapsedMs: manual.time * 1000 }
+guest = await connectDepth('candidate')
+await guest.showBis()
+assert.equal(guest.input('Depth of anaesthesia'), undefined)
+for (const [role, page] of [['candidate', guest], ['instructor', host]]) {
+  assert.equal(page.depth(), 3)
+  const tab = await page.close()
+  assert.ok(!Object.keys(tab).some(k => k.startsWith('loppjusim.local-depth:')))
+  const restored = await connectDepth(role, tab)
+  assert.equal(restored.depth(), 3)
+  same(restored, manual)
+  if (role === 'candidate') {
+    depthRoom.disconnected = true
+    await restored.poll()
+    await restored.advance(10)
+    same(restored, manual)
+    depthRoom.disconnected = false
+    await restored.poll()
+    assert.equal(restored.depth(), 3)
+    same(restored, manual)
+  }
+  await restored.close()
+}
+console.log('V3 manual depth, both roles, refresh and reconnect passed')

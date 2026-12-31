@@ -1,10 +1,27 @@
 # loppjuSIM development change log
 
-## 1.3.1.45 — Settings v0.5.0.2 (30 December 2026)
+## Unreleased — build pipeline
+
+- Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
+- Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
+
+## 1.3.1.47 — Settings v0.5.0.2 (31 December 2026)
 
 - Give Configuration a persistent desktop sidebar and a collapsible mobile section list. Alarms opens first. General, Display, Network, Teaching and Simulation are placeholders only.
 - Move alarm revisions to History. Keep the same scope, permissions, simulator selection and unsaved edits while navigating. Viewing a revision is read-only; rollback still requires a clean editor and no saved draft.
 - Cover navigation, draft preservation, read-only access and rollback in the Settings regression. No new schema, migration or simulator changes. See [Configuration](docs/CONFIGURATION.md).
+
+## 1.3.1.46 — Step 8G: active transition recovery (30 December 2026)
+
+- Seed the first monitor or integrator window from the saved point in a running transition, not the startup default or selected endpoint. Use the same preparation for local and accepted room state.
+- Preserve the remaining duration on repeated MV refreshes, including a paused long ramp at 4×. Leave normal interpolation, smoothing and session ownership unchanged.
+- Verify first model input, measured HR and subsequent progression, not just the presence of a saved ramp. See [recovery details and separate transition-start finding](SESSION_ARCHITECTURE_V3.md#13146--step-8g-recover-a-transition-before-the-first-samples).
+
+## 1.3.1.45 — Step 8F: patient depth recovery (30 December 2026)
+
+- Restore base depth and the original response baseline before local measurements in Anaesth and ITU. Preserve the previous automatic depth reference, including a selection made while paused before the first gas frame.
+- Keep the instructor snapshot authoritative in Simulation. Use the existing accepted learner, case and assignment identity for local runs. Do not reapply drug effects or replace a running vital-sign transition.
+- Add first-frame, repeated refresh, pause/resume, 4×, drug, awakening, reset, isolation and linked role tests. See [the reproduction and recovery rules](SESSION_ARCHITECTURE_V3.md#13145--step-8f-patient-depth-recovery). No new controls or changes to MV.
 
 ## 1.3.1.44 — Step 8E: local monitor visibility (30 December 2026)
 

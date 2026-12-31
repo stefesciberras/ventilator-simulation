@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode, type MutableRefObject } from 'react'
 import { DEFAULT_MONITOR_RESPIRATORY_SETTINGS, type AnaestheticDepth, type MonitorPatientState, type MonitorRespiratorySettings } from './types'
 import { applyAnaestheticDepthEffects, effectiveAnaestheticDepth, resolvedAnaestheticPhysiology } from './anaestheticPhysiology'
 import { applyEdumonActionPhysiology } from './actionPhysiology'
@@ -41,6 +41,7 @@ interface EdumonWorkspacePanelProps {
   onTransitionSecondsChange: (seconds: number) => void
   teachingHost: TeachingHostAdapter
   actionsOnly?: boolean
+  autoDepth: MutableRefObject<AnaestheticDepth | null>
   bisSource?: BisSource
   localRecoveryTime?: number
   simulation?: SimulationActions
@@ -76,6 +77,7 @@ export function EdumonWorkspacePanel({
   onTransitionSecondsChange,
   teachingHost,
   actionsOnly = false,
+  autoDepth,
   bisSource,
   localRecoveryTime,
   simulation,
@@ -153,7 +155,7 @@ export function EdumonWorkspacePanel({
     syncEffectiveDepth()
     const timer = window.setInterval(syncEffectiveDepth, 100)
     return () => window.clearInterval(timer)
-  }, [patientState, teachingHost.appId])
+  }, [patientState, teachingHost.appId, localRecoveryTime])
 
   const override = (target: ClinicalTarget) => {
     if (simulation) simulation.send({ op: 'override', target })
@@ -398,7 +400,7 @@ export function EdumonWorkspacePanel({
         </div>
       )}
       {teachingHost.appId === 'anaesth' && (
-        <EdumonAnaGasControl simulation={simulation} simulationFiSevo={simulationFiSevo} patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
+        <EdumonAnaGasControl autoDepth={autoDepth} simulation={simulation} simulationFiSevo={simulationFiSevo} patientState={patientState} onPatientStateChange={onPatientStateChange} sideControlsLocked={deviceControlsLocked} v2VolatileState={v2VolatileState} v2MonitorState={v2MonitorState} onV2TofMeasure={onV2TofMeasure} />
       )}
       {v2RespiratoryState ? <div className="edumon-side-panel">
         <p>Use Expand preview for Session v2 actions and controls.</p>

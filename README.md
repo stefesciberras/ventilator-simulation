@@ -22,15 +22,18 @@ npm install
 npm run dev
 ```
 
-## Build
+## Build and verification
 
-```bash
-npm run build
-```
+Run `npm ci` and then `npm run build` for the full regression suite and production bundle.
+GitHub Actions runs `npm run verify` (the same checks), then installs Chromium and runs
+`npm run test:geometry`. For the individual commands, timings and deployment safeguards,
+see [Build pipeline](docs/BUILD_PIPELINE.md).
 
 ## Production deployment
 
-Cloudflare production builds use the `main` branch, `npm run build` as the build command, and `npx wrangler deploy` as the deploy command. `wrangler preview` is a separate preview workflow and requires its own configuration.
+Keep Cloudflare Workers Builds on `main` with `npm run build` and `npx wrangler deploy`.
+Do not enable branch previews or switch to `npm run build:production` until the
+[merge safeguards](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced.
 
 > For education and simulation training only. LoppjuSIM is educational simulation software and is not intended for use as a medical device, for diagnosis, patient monitoring, treatment, clinical decision-making, or in the care of real patients.
 

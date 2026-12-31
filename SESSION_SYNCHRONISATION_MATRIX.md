@@ -1,5 +1,22 @@
 # Anaesth Simulation synchronisation matrix
 
+**Step 8G · 30 December 2026 · v1.3.1.46** — [Active transition recovery](SESSION_ARCHITECTURE_V3.md#13146--step-8g-recover-a-transition-before-the-first-samples). Targets and ramp origins travel together; measured values are computed locally.
+
+| Product | Standalone | Simulation | Classroom | Remote |
+|---|---|---|---|---|
+| Anaesth / ITU | Product and tab checkpoint before sampling | Existing authoritative snapshot and simulation clock where connected; no local override | Local rehearsal or learner scope, not a shared physiological state | Accepted assignment and stage only |
+| MV | Local ramp projected into the initial integration window | Existing room checkpoint and generation check; shared preparation at acceptance | Existing learner or stage scope | Existing assignment checkpoint |
+
+No new mode, authority, control or broadcast. Live Classroom is not available; the tests exercise rehearsal and assignment contracts instead.
+
+**Step 8F · 30 December 2026 · v1.3.1.45** — [Patient depth](SESSION_ARCHITECTURE_V3.md#13145--step-8f-patient-depth-recovery) is a physiological input, not a local display preference. Drug-adjusted depth remains derived.
+
+| Product | Standalone | Simulation | Classroom | Remote |
+|---|---|---|---|---|
+| Anaesth | Tab, product, accepted stage if applicable | Instructor patient snapshot for both roles | Local learner, session, role and stage; existing clock | Verified assignment, learner and stage |
+| ITU | Same shared patient field; no manual slider | Shared patient contract; no ITU V3 launcher | Same learner contract | Same assignment contract |
+| MV | Not applicable | Not applicable | Not applicable | Not applicable |
+
 **Step 8E · 30 December 2026 · v1.3.1.44** — [Visibility recovery](SESSION_ARCHITECTURE_V3.md#13144--step-8e-local-monitor-visibility) is local for BIS, Inv BP, Temp and EtCO₂. This does not synchronise measurements or alarm limits.
 
 | Product | Standalone | Simulation | Classroom | Remote |

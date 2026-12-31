@@ -1,6 +1,6 @@
 import { captureMv, validMvPatient, type MvCheckpoint, type MvStageOrigin, type MvStageRecovery } from './eduvent/transitionRecovery'
-import { captureRamp, recoverRamp, type PatientRamp } from './core/transitionRecovery.mjs'
-import { useLocalTransition } from './core/useLocalTransition'
+import { captureRamp, prepareTransition, type PatientRamp } from './core/transitionRecovery.mjs'
+import { initialLocalTransition, useLocalTransition } from './core/useLocalTransition'
 import { alarmResetLocked } from './alarms/alarmSessionPolicy'
 import { useSessionAlarms } from './configuration/useSessionAlarms'
 import { applyBannerPriorities } from './configuration/alarmPin'
@@ -36,7 +36,7 @@ import { calculatePhysiologicalMeasurements } from './physiologyMeasurements'
 import { ARDS_PROFILES, ARDS_SEVERITIES, PATIENT_PROFILES, PATIENT_PROFILE_NAMES, patientMatchesProfile, type ArdsSeverity } from './patientProfiles'
 import { MV_PROFILE_KEYS } from './profiles/builtinProfiles'
 import { useProductProfiles } from './profiles/useProductProfiles'
-import { SIMULATION_SPEEDS, type SimulationSpeed } from './simulationSpeed'
+import { isSimulationSpeed, SIMULATION_SPEEDS, type SimulationSpeed } from './simulationSpeed'
 import { APP_VERSION } from './appVersion'
 import { useScreenWakeLock } from './useScreenWakeLock'
 import { useTeachingSharedOxygenFlush } from './teaching/useTeachingSharedOxygenFlush'
@@ -397,7 +397,9 @@ export default function App() {
   const { rows: savedPatientProfiles } = useProductProfiles<PatientSettings>('mv')
   const [instructorAccountConnected, setInstructorAccountConnected] = useState(false)
   const [ventilator, setVentilator] = useState<VentilatorSettings>(() => loadStoredSettings(VENTILATOR_STORAGE_KEY, initialVentilator))
+  const [localTransition] = useState(() => initialLocalTransition('mv', validMvPatient))
   const [patient, setPatient] = useState<PatientSettings>(() => {
+    if (localTransition) return localTransition.target
     const stored = loadStoredSettings(PATIENT_STORAGE_KEY, initialPatient)
     // v0.34 shipped 30% rise / 35% release as the default. Migrate that exact
     // profile once to the corrected sinusoidal normal default so existing local
@@ -452,8 +454,9 @@ export default function App() {
   const [scenarioActionEvent, setScenarioActionEvent] = useState<{ action: DynamicScenarioActionId; sequence: number } | null>(null)
   const scenarioActionSequenceRef = useRef(0)
   const [waveformFrozen, setWaveformFrozen] = useState(false)
-  const [simulationPaused, setSimulationPaused] = useState(false)
-  const [simulationSpeed, setSimulationSpeed] = useState<SimulationSpeed>(1)
+  const [simulationPaused, setSimulationPaused] = useState(localTransition?.paused === true)
+  const [simulationSpeed, setSimulationSpeed] = useState<SimulationSpeed>(
+    isSimulationSpeed(localTransition?.speed) ? localTransition.speed : 1)
   const [frozenSamples, setFrozenSamples] = useState<Sample[] | null>(null)
   const [traceCursor, setTraceCursor] = useState(Math.floor(WINDOW_SAMPLES * 0.7))
   const [inspiratoryHoldRequestTime, setInspiratoryHoldRequestTime] = useState<number | null>(null)
@@ -728,10 +731,18 @@ export default function App() {
   const oxygenBoostDeadlineRef = useRef<number | null>(null)
   const alarmHistoryRef = useRef<Record<string, { everTriggered: boolean; triggerCount: number; firstTriggeredAt: number | null; lastTriggeredAt: number | null }>>({})
   const [timeline, setTimeline] = useState<Sample[]>(() => {
+    // The sample window is private to the integrator, not elapsed lesson time.
+    // Seed it from the same point on the ramp as the first resumed tick.
+    if (localTransition) {
+      const restored = prepareTransition(localTransition.ramp, patient, localTransition.time, validMvPatient,
+        interpolatePatientSettings, WINDOW_SAMPLES * DT - localTransition.time)
+      effectivePatientRef.current = restored.effective
+      patientTransitionRef.current = restored.ramp
+    }
     const initialSamples = advanceSimulation(
       simulationStateRef.current,
       ventilator,
-      patient,
+      effectivePatientRef.current,
       0,
       WINDOW_SAMPLES,
       DT,
@@ -757,11 +768,16 @@ export default function App() {
     : teachingSession.role === 'standalone' ? 'mv:standalone'
     : teachingSession.runtimeMode === 'teaching' && teachingSession.session
       ? 'mv:' + teachingSession.session.id + ':' + teachingSession.role : null
-  useLocalTransition(localScope, () => ({ ramp: patientTransitionRef.current, time: simulationTimeRef.current }),
+  useLocalTransition(localScope, () => ({ ramp: patientTransitionRef.current, time: simulationTimeRef.current,
+    paused: simulationPaused, speed: simulationSpeed }),
     validMvPatient, saved => {
       pendingRecovery.current = { target: saved.target, saved: { ...saved, generation: 0 } }
       setPatient(saved.target)
       setPatientTransitionSeconds(saved.ramp.duration)
+      if (localScope === 'mv:standalone') {
+        if (typeof saved.paused === 'boolean') setSimulationPaused(saved.paused)
+        if (isSimulationSpeed(saved.speed)) setSimulationSpeed(saved.speed)
+      }
     })
 
   useEffect(() => {
@@ -772,9 +788,10 @@ export default function App() {
       const saved = restored.saved
       const origin = scenarioClockOriginRef.current
       const now = Math.max(saved?.time ?? 0, simulationTimeRef.current - origin)
-      const ramp = saved && recoverRamp(saved.ramp, patient, now, validMvPatient, simulationTimeRef.current - now)
-      patientTransitionRef.current = ramp
-      effectivePatientRef.current = ramp ? interpolatePatientSettings(ramp.from, patient, (simulationTimeRef.current - ramp.start) / ramp.duration) : patient
+      const transition = prepareTransition(saved?.ramp, patient, now, validMvPatient, interpolatePatientSettings,
+        simulationTimeRef.current - now)
+      patientTransitionRef.current = transition.ramp
+      effectivePatientRef.current = transition.effective
       return
     }
     if (scenarioStageTransitionRunningRef.current) {
