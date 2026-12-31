@@ -34,8 +34,9 @@ export function RuntimeModeScenarioEditor<TScenario, TSnapshot>({
 
   const runtimeAwareAdapter = useMemo<SharedScenarioEditorAdapter<TScenario, TSnapshot>>(() => ({
     ...adapter,
-    toDocument: (name, scenario) => {
-      const document = adapter.toDocument(name, scenario)
+    toDocument: (name, scenario, options) => {
+      const document = adapter.toDocument(name, scenario, options)
+      if (options?.execution) return document
       const modes = normalizeSupportedRuntimeModes(document.supportedModes)
       modesRef.current = modes
       setSupportedModes((current) => sameModes(current, modes) ? current : [...modes])

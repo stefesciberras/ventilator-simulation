@@ -3,6 +3,7 @@ import {
   createFullDynamicStageApplyMask,
   dynamicBranchTriggerMode,
   dynamicBranchTriggers,
+  dynamicStageTriggers,
   type DynamicScenarioActionId,
   type DynamicScenarioMetric,
   type DynamicScenarioTrigger,
@@ -223,9 +224,9 @@ export function createVentilatorAuthoringAdapter(seed: InstructorScenarioSnapsho
     defaultAppliedVariableIds: () => allWritableVariableIds(),
     transitionVariables: (snapshot) => writable.filter((variable) => variable.type === 'number' && isVentilatorVariableRelevant(variable, snapshot)).map((variable) => ({ id: variable.id, label: variable.label })),
     renderSnapshotEditor: (snapshot, onChange, options): ReactNode => <SnapshotEditor snapshot={snapshot} onChange={onChange} appliedVariableIds={options?.appliedVariableIds} onAppliedVariableIdsChange={options?.onAppliedVariableIdsChange} />,
-    toDocument: (name, scenario) => {
+    toDocument: (name, scenario, options) => {
       const dynamic = (scenario.kind ?? 'static') === 'dynamic' && scenario.stages?.length
-      const sourceStages = dynamic ? scenario.stages! : [{ id: crypto.randomUUID(), name: 'Initial state', comment: '', stageType: 'controls' as const, snapshot: scenario, advanceTriggers: [] as DynamicScenarioTrigger[] }]
+      const sourceStages = dynamic ? scenario.stages! : [{ id: options?.execution ? 'initial' : crypto.randomUUID(), name: 'Initial state', comment: '', stageType: 'controls' as const, snapshot: scenario, advanceTriggers: [] as DynamicScenarioTrigger[] }]
       const stages = sourceStages.map((stage, index) => ({
         id: stage.id ?? `stage-${index}`,
         name: stage.name || `Stage ${index + 1}`,
@@ -235,7 +236,8 @@ export function createVentilatorAuthoringAdapter(seed: InstructorScenarioSnapsho
         appliedVariableIds: variableIdsFromApplyMask(stage),
         transition: stage.transition ?? { mode: 'immediate' as const },
         transitionOverrides: sharedTransitionOverrides(stage),
-        triggers: [] as SharedScenarioAuthoringTrigger[],
+        triggers: options?.execution && dynamic && (scenario.schemaVersion ?? 0) < 9
+          ? dynamicStageTriggers(stage).map(triggerToShared) : [],
         media: stage.media ? { ...stage.media, mediaId: stage.media.mediaId ?? stage.media.storagePath } : undefined,
         question: stage.question,
       }))
@@ -244,7 +246,7 @@ export function createVentilatorAuthoringAdapter(seed: InstructorScenarioSnapsho
         const fallback = triggers[0] ?? triggerToShared({ type: 'manual' })
         return { id: branch.id, fromStageId: branch.fromStageId, toStageId: branch.toStageId, trigger: fallback, triggers: triggers.length ? triggers : [fallback], triggerMode: dynamicBranchTriggerMode(branch), priority: branch.priority, label: branch.label, enabled: branch.enabled }
       })
-      if ((scenario.schemaVersion ?? 0) < 9) {
+      if (!options?.execution && (scenario.schemaVersion ?? 0) < 9) {
         sourceStages.slice(0, -1).forEach((stage, index) => {
           const fromStageId = stages[index]?.id
           const toStageId = stages[index + 1]?.id

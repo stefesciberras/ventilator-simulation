@@ -24,6 +24,7 @@ const rollingSignalHistory = read('src/core/RollingSignalHistory.ts')
 const physiology = read('src/components/PhysiologyMeasurementsDialog.tsx')
 const scenarioProducts = read('src/teaching/scenario/products.ts')
 const scenarioRuntime = read('src/teaching/scenario/runtimeCore.ts')
+const scenarioResolver = read('src/teaching/scenario/resolveTransition.ts')
 const eduventScenarioRuntime = read('src/eduvent/useEduventInstructorScenarioRuntime.tsx')
 const edumonScenarioAdapter = read('src/edumon/scenarioAdapter.ts')
 const registry = read('src/core/products.ts')
@@ -99,8 +100,8 @@ assert(productDashboard.includes('product.session.domains.map'), 'shared dashboa
 assert(productDashboard.includes('product.session?.telemetry'), 'shared dashboard must render product telemetry descriptors')
 
 // Generic sequencer owns branching/timing; product adapters own trigger semantics.
-assert(scenarioRuntime.includes("branch.triggerMode === 'all'"), 'shared scenario runtime must preserve ALL branch semantics')
-assert(scenarioRuntime.includes('triggers.some(triggerMatches)'), 'shared scenario runtime must preserve ANY branch semantics')
+assert(scenarioResolver.includes("branch.triggerMode === 'all'"), 'shared scenario runtime must preserve ALL branch semantics')
+assert(scenarioResolver.includes('triggers.some(triggerMatches)'), 'shared scenario runtime must preserve ANY branch semantics')
 assert(scenarioRuntime.includes('stageStartedSimulationTime'), 'shared scenario runtime must retain its simulation-time stage clock')
 for (const productRuntime of [eduventScenarioRuntime, edumonScenarioAdapter]) {
   assert(productRuntime.includes("trigger.type === 'time'"), 'product scenario adapters must preserve elapsed-time triggers')

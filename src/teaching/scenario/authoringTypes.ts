@@ -90,7 +90,7 @@ export interface SharedScenarioEditorAdapter<TScenario, TSnapshot> {
   product: ScenarioProductId
   productLabel: string
   emptySnapshot: () => TSnapshot
-  toDocument: (name: string, scenario: TScenario) => SharedScenarioAuthoringDocument<TSnapshot>
+  toDocument: (name: string, scenario: TScenario, options?: { execution: true }) => SharedScenarioAuthoringDocument<TSnapshot>
   fromDocument: (document: SharedScenarioAuthoringDocument<TSnapshot>) => TScenario
   renderSnapshotEditor: (
     snapshot: TSnapshot,
