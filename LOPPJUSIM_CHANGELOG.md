@@ -8,6 +8,7 @@
 ## 1.3.1.54 — Step 4D: Anaesth V3 Simulation scenarios (31 December 2026)
 
 - Integrate the [shared scenario runner](src/teaching/scenario/README.md#step-4d--anaesth-v3-simulation) with the instructor's V3 room. Support accepted action and setting triggers, branching, instructor overrides, first-answer MCQs and scoped stage logging.
+- Restore independent authored transition durations and immediate changes in Anaesth Simulation using the Standalone registry. Recover per-parameter origins and derived effects on both monitors through the existing V3 clock; keep manual transition presets separate.
 - Route authored candidate monitoring through existing one-way display commands. Recover the scenario separately from clinical state and do not replay stage actions on refresh.
 - Add a paired automated room/monitor regression for role boundaries, lost acknowledgements, refresh, forced actions, reset and replacement. No engine, alarm, layout or database changes. Classroom and Remote remain future work.
 

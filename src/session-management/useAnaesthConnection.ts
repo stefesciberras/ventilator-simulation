@@ -291,7 +291,16 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         nibp.receive(reply.nibp)
         tof.receive(reply.tof)
         limits?.receive(reply.alarmLimits)
+        const previousGeneration = interventions?.generation
         if (sentInterventions) interventions?.receive(reply.interventions)
+        // The room clears the scripted plan even if the target did not change.
+        // Match that baseline locally so the next publish cannot revive it.
+        if (previousGeneration !== undefined && previousGeneration !== interventions?.generation && published?.scenarioRamp) {
+          const { scenarioRamp: _, ...baseline } = published
+          published = baseline
+          sent = JSON.stringify(baseline)
+          current().apply(baseline, false)
+        }
         update(reply.candidate ? 'Connected: ' + reply.candidate : 'Waiting for candidate monitor', true)
       } else {
         if (running && stale()) {
@@ -350,8 +359,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const previousGeneration = interventions?.generation
         if (sentInterventions) interventions?.receive(result.interventions)
         const reset = previousGeneration !== undefined && interventions?.generation !== previousGeneration
-        if (reset && received?.ramp && !result.snapshot) {
-          const { ramp: _, ...baseline } = received
+        if (reset && (received?.ramp || received?.scenarioRamp) && !result.snapshot) {
+          const { ramp: _, scenarioRamp: __, ...baseline } = received
           received = baseline
         }
         if (clock && (result.clockRecovering || (interventions && !interventions.ready && !running))) {

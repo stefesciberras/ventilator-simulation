@@ -28,10 +28,15 @@ a drug or score a question.
   The runner matches these facts with native measurement/time predicates. An
   explicit instructor force goes through the clinical queue and awaits acceptance;
   an observed action never sends another command.
-- **Stage effects:** use existing V3 patient snapshots and the linked vital ramp.
-  The linked protocol supports immediate changes and a single 5, 10, 30 or 60 s
-  vital ramp; it cannot represent independent per-variable ramps. Unsupported
-  mixed durations are rejected. Only explicitly applied monitoring controls
+- **Stage effects:** Anaesth Simulation resolves the same stage default, per-variable
+  overrides and derived effects as Standalone. Immediate changes apply at entry;
+  linear changes use independent durations in simulation seconds. The instructor's
+  V3 patient snapshot carries the target and an optional `scenarioRamp` with the
+  original start and validated numeric paths, origins and durations. Both monitors
+  interpolate locally, without sending intermediate values or replaying stage actions.
+  Refresh and reconnect use the existing room clock. A later stage replaces the plan,
+  reset clears it, and changing a target cancels only that track. Manual vital ramps
+  retain their separate presets. Only explicitly applied monitoring controls
   use the existing candidate display revision on stage entry. A retry or restore
   does not reapply the display mask. Neither local visibility nor alarms are
   written back to the instructor.

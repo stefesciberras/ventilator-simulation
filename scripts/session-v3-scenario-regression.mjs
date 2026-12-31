@@ -33,7 +33,10 @@ const remote = {
   scenario: scenario => {
     scenario.supportedModes = ['simulation']
     const [initial, next] = scenario.definition.stages
-    initial.appliedVariableIds = ['heartRate', 'monitorInvasiveBloodPressure']
+    initial.appliedVariableIds = ['heartRate', 'temperatureC', 'spo2', 'fiSevoPercent', 'monitorInvasiveBloodPressure']
+    initial.snapshot.patient.anaestheticGases = { fiSevoPercent: 2 }
+    initial.transitionOverrides.spo2 = { mode: 'immediate' }
+    initial.transitionOverrides.fiSevoPercent = { mode: 'linear', durationSeconds: 12.5 }
     initial.snapshot.monitoring = { invasiveBloodPressure: true, bis: true }
     initial.notes = 'Private teaching notes'
     initial.triggers = []
@@ -43,13 +46,18 @@ const remote = {
     next.content = { kind: 'question', question: { title: 'What next?', kind: 'mcq', body: 'Choose', explanation: 'Private rationale',
       correctOptionId: 'yes', options: [{ id: 'yes', text: 'Yes' }, { id: 'no', text: 'No' }] } }
     scenario.definition.stages.push({ ...next, id: 'final', name: 'Final', content: { kind: 'state' },
-      appliedVariableIds: [], triggers: [{ type: 'manual' }] })
+      appliedVariableIds: ['depthOfAnaesthesia'], triggers: [{ type: 'manual' }],
+      snapshot: { ...next.snapshot, patient: { ...next.snapshot.patient, anaestheticPhysiology: {
+        ...next.snapshot.patient.anaestheticPhysiology, depthOfAnaesthesia: 3,
+      } } },
+      transitionOverrides: { depthOfAnaesthesia: { mode: 'linear', durationSeconds: 7.5 } },
+    })
     scenario.definition.branches = [{ id: 'drug', fromStageId: initial.id, toStageId: next.id,
       trigger: { type: 'edusim-action', actor: 'candidate', actionId: 'propofol' } }]
   },
 }
 const launch = m => m.act(async () => m.page.dispatchEvent(new m.page.CustomEvent('loppjusim:run-scenario', {
-  detail: { definition: m.page.scenarioDefinition, simulationTime: 0 },
+  detail: { definition: m.page.scenarioDefinition, simulationTime: m.page.testElapsed },
 })))
 const panel = m => m.page.document.querySelector('.shared-scenario-runtime-panel')
 let host = await monitor('instructor', remote)
@@ -71,6 +79,64 @@ assert.equal(host.displays()[1], false)
 assert.equal(candidate.displays()[1], true)
 assert.equal(candidate.displays()[0], false)
 assert.doesNotMatch(panel(candidate).textContent, /Private|Override|End scenario/)
+// The launcher uses the current simulation clock, which already includes
+// the initial trace window. No parameter should jump to its final target.
+const plan = saved.snapshot.scenarioRamp
+assert.equal(plan.start, host.page.testElapsed)
+assert.deepEqual(plan.tracks, [
+  { path: 'heartRate', from: 78, duration: 5 },
+  { path: 'temperatureC', from: 37, duration: 3 },
+  { path: 'anaestheticGases.fiSevoPercent', from: 0, duration: 12.5 },
+])
+const check = (heartRate, temperatureC, fiSevo) => {
+  for (const { page } of [host, candidate]) {
+    const patient = page.testEffective
+    assert.equal(patient.spo2, 92)
+    assert.ok(Math.abs(patient.heartRate - heartRate) < 0.001)
+    assert.ok(Math.abs(patient.temperatureC - temperatureC) < 0.001)
+    assert.ok(Math.abs(patient.anaestheticGases.fiSevoPercent - fiSevo) < 0.001)
+  }
+}
+check(78, 37, 0)
+await host.advance(15)
+await candidate.advance(15)
+await poll(3)
+check(90.6, 36.4, 0.24)
+const refreshCandidate = await candidate.close()
+candidate = await monitor('candidate', remote, refreshCandidate)
+await poll(3)
+check(90.6, 36.4, 0.24)
+const refreshInstructor = await host.close()
+host = await monitor('instructor', remote, refreshInstructor)
+await poll(4)
+check(90.6, 36.4, 0.24)
+assert.deepEqual(saved.snapshot.scenarioRamp, plan)
+assert.equal(saved.scenario.visit, 1)
+assert.equal(saved.candidateDisplay.revision, 1)
+remote.disconnected = true
+await candidate.poll()
+await candidate.advance(5)
+check(90.6, 36.4, 0.24)
+remote.disconnected = false
+await poll(4)
+await host.advance(22)
+await candidate.advance(22)
+await poll(3)
+check(109.08, 35.8, 0.592)
+assert.deepEqual(saved.snapshot.scenarioRamp, plan)
+// A candidate gesture goes through the normal permission and acceptance path.
+await candidate.click('button[aria-label^="Adjust inspired sevoflurane"]')
+await candidate.setField(candidate.page.document.querySelector('.edumon-gas-slider-overlay input'), 1.6)
+await candidate.wait(10)
+await poll(4)
+check(109.08, 35.8, 1.6)
+assert.equal(saved.snapshot.scenarioRamp.start, plan.start)
+assert.deepEqual(saved.snapshot.scenarioRamp.tracks, plan.tracks.slice(0, 2))
+await host.advance(15)
+await candidate.advance(15)
+await poll(3)
+check(120, 35.8, 1.6)
+assert.equal(saved.snapshot.scenarioRamp, undefined)
 // The instructor's intervention is not a candidate trigger.
 await host.drug('Atropine')
 await poll(5)
@@ -78,6 +144,7 @@ assert.equal(saved.scenario.visit, 1)
 await candidate.drug('Propofol')
 await poll(6)
 assert.equal(saved.scenario.visit, 2)
+assert.equal(saved.snapshot.scenarioRamp, undefined)
 assert.equal(saved.candidateDisplay.revision, 2)
 assert.equal(candidate.displays()[1], false)
 assert.equal(saved.interventions.records.filter(r => r.sequence && r.action === 'propofol').length, 1)
@@ -153,6 +220,25 @@ await host.act(async () => {
 await poll(3)
 assert.equal(saved.scenario.visit, 3)
 assert.equal(saved.scenario.view.stage, 'Final')
+// A derived response inherits the depth override, not the immediate default.
+const depthPlan = saved.snapshot.scenarioRamp
+assert.deepEqual(depthPlan.tracks.map(({ path }) => path), [
+  'anaestheticPhysiology.depthOfAnaesthesia', 'heartRate', 'systolicPressure', 'diastolicPressure',
+  'respiratory.spontaneousRespiratoryRate',
+])
+assert.ok(depthPlan.tracks.every(track => track.duration === 7.5))
+await host.advance(25)
+await candidate.advance(25)
+await poll(3)
+for (const { page } of [host, candidate]) {
+  const progress = (page.testElapsed - depthPlan.start) / 7.5
+  assert.ok(progress > 0 && progress < 1)
+  for (const { path, from } of depthPlan.tracks) {
+    const read = state => path.split('.').reduce((value, key) => value[key], state)
+    const expected = from + (read(saved.snapshot.patient) - from) * progress
+    assert.ok(Math.abs(read(page.testEffective) - expected) < 0.001, path)
+  }
+}
 // Reset invalidates both the scenario and the associated display generation.
 let reset
 await host.act(async () => { reset = host.page.resetLinked() })
@@ -162,9 +248,23 @@ assert.equal(saved.scenario, undefined)
 assert.equal(panel(host), null)
 assert.equal(panel(candidate), null)
 assert.equal(saved.interventions.generation, 1)
+assert.equal(saved.snapshot.scenarioRamp, undefined)
+for (const { page } of [host, candidate]) {
+  assert.equal(page.testEffective.anaestheticPhysiology.depthOfAnaesthesia, 3)
+  assert.equal(page.testEffective.heartRate, saved.snapshot.patient.heartRate)
+}
 await launch(host)
 await poll(3)
 assert.equal(saved.scenario.generation, 1)
+await host.advance(126)
+await candidate.advance(126)
+await poll(3)
+assert.equal(saved.snapshot.scenarioRamp, undefined)
+for (const { page } of [host, candidate]) {
+  assert.equal(page.testEffective.heartRate, 120)
+  assert.equal(page.testEffective.temperatureC, 35.8)
+  assert.equal(page.testEffective.anaestheticGases.fiSevoPercent, 2)
+}
 const oldScope = saved.scenario.scope
 const nextClaim = 'd'.repeat(64)
 assert.equal((await call('join', { claim: nextClaim, ticket })).status, 200)

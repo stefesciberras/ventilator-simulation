@@ -227,7 +227,10 @@ export class SessionV3Room {
         const scenario = publishScenario(room, input.scenario, now)
         // A reset is a generation boundary, even when the target itself is
         // unchanged. A new monitor must never recover a pre-reset ramp.
-        if (interventions?.reset) delete room.snapshot.ramp
+        if (interventions?.reset) {
+          delete room.snapshot.ramp
+          delete room.snapshot.scenarioRamp
+        }
         recordClock(room, input.clock, now)
         const nibp = exchangeNibp(room, input.nibp, now)
         const tof = input.tof ? exchangeTof(room, undefined, now, true) : undefined

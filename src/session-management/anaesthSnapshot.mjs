@@ -44,10 +44,43 @@ export function validVitals(value) {
   return matches(value, vitalShape) && vitalKeys.every(key => Object.hasOwn(value, key))
 }
 
+// Only numeric patient leaves can be interpolated. The target is already
+// validated in the snapshot; never accept arbitrary paths or a second target.
+function validScenarioRamp(ramp, patient) {
+  if (!ramp || typeof ramp !== 'object' || Object.keys(ramp).length !== 2 ||
+      !Number.isFinite(ramp.start) || ramp.start < 0 ||
+      !Array.isArray(ramp.tracks) || !ramp.tracks.length || ramp.tracks.length > 64) return false
+  const paths = new Set()
+  for (const track of ramp.tracks) {
+    if (!track || typeof track !== 'object' || Object.keys(track).length !== 3 ||
+        typeof track.path !== 'string' || paths.has(track.path) ||
+        !Number.isFinite(track.from) || !Number.isFinite(track.duration) ||
+        track.duration <= 0 || !Number.isFinite(ramp.start + track.duration)) return false
+    const parts = track.path.split('.')
+    if (parts.length > 2) return false
+    let shape = fields
+    let target = patient
+    for (const part of parts) {
+      if (!shape || typeof shape !== 'object' || Array.isArray(shape) || !Object.hasOwn(shape, part) ||
+          !target || !Object.hasOwn(target, part)) return false
+      shape = shape[part]
+      target = target[part]
+    }
+    if ((shape !== 'number' && track.path !== 'anaestheticPhysiology.depthOfAnaesthesia') ||
+        !Number.isFinite(target - track.from)) return false
+    paths.add(track.path)
+  }
+  return true
+}
+
 export function validSnapshot(value) {
-  if (value?.ramp !== undefined && (!validRamp(value.ramp, validVitals) ||
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { scenarioRamp, ...settings } = value
+  if (!matches(settings, { patient: fields, ramp: { from: vitalShape, start: 'number', duration: 'number' },
+    paused: [true, false], speed: [0.5, 1, 1.5, 2, 4], transition: [0, 5, 10, 30, 60] })) return false
+  if (scenarioRamp !== undefined && (value.ramp !== undefined || !validScenarioRamp(scenarioRamp, value.patient))) return false
+  if (value.ramp !== undefined && (!validRamp(value.ramp, validVitals) ||
       ![5, 10, 30, 60].includes(value.ramp.duration) || !value.transition)) return false
-  if (!value || !matches(value, { patient: fields, ramp: { from: vitalShape, start: 'number', duration: 'number' }, paused: [true, false], speed: [0.5, 1, 1.5, 2, 4], transition: [0, 5, 10, 30, 60] })) return false
   return ['paused', 'speed', 'transition', 'patient'].every(k => Object.hasOwn(value, k)) &&
     vitalKeys.every(k => Object.hasOwn(value.patient, k))
 }

@@ -118,6 +118,8 @@ const bundle = await build({
       const source = await (await import('node:fs/promises')).readFile(path, 'utf8')
       return { loader: 'tsx', contents: source.replace('  const liveSamples = useMemo', `
         window.patient = patientState
+        window.testElapsed = elapsed
+        window.testEffective = effectivePatientState
         window.resetLinked = () => connection.simulation.reset()
         window.changeDepth = depth => setPatientState(current => ({
           ...current, anaestheticPhysiology: { ...current.anaestheticPhysiology, depthOfAnaesthesia: depth },
@@ -263,7 +265,7 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   const temperature = () => Number(w.document.querySelector('.edumon-temperature-container strong')?.textContent)
   const pulse = () => Number(w.document.querySelector('.edumon-value-ecg .edumon-value-main').textContent)
   return {
-    input, change, wait, advance, values, pulse, temperature, reading, systolic, captions, couple,
+    input, change, setField, wait, advance, values, pulse, temperature, reading, systolic, captions, couple,
     page: w, act, click: selector => act(async () => w.document.querySelector(selector).click()),
     savedCase: () => JSON.parse(w.localStorage.getItem('loppjusim.scenario-runtime:/edumon/' + module)),
     effective: () => w.effectivePatient,
