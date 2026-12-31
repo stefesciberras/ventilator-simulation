@@ -27,6 +27,7 @@ const bundle = await build({
   define: { 'import.meta.env': '{}' },
 })
 
+let launches = 0
 async function simulator(stored = {}, scenario, search = '') {
   const { window: w } = new JSDOM('<div id="root"></div>', { url: 'https://test.invalid/mv' + (scenario ? '?assignment=ABCD1234' : search), runScripts: 'outside-only', pretendToBeVisual: true })
   Object.assign(w.sessionStorage, stored.tab)
@@ -55,11 +56,21 @@ async function simulator(stored = {}, scenario, search = '') {
   supabase.auth.getSession = async () => ({ data: { session: { user, access_token: 'test' } }, error: null })
   supabase.auth.getUser = async () => ({ data: { user }, error: null })
   supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } })
-  supabase.rpc = async name => ({ error: null, data: name === 'start_self_directed_run' ? [{
-    run_id: 'run-1', assignment_id: 'assignment-1', title: 'Case', scenario,
-  }] : [] })
+  const reports = []
+  supabase.rpc = async (name, args) => {
+    if (name === 'update_self_directed_run') reports.push({ ...args })
+    return { error: null, data: name === 'start_self_directed_run' ? [{
+      run_id: 'run-' + ++launches, assignment_id: 'assignment-1', title: 'Case', scenario,
+    }] : [] }
+  }
   await act(async () => mount())
-  if (scenario) await act(async () => { await new Promise(resolve => setTimeout(resolve, 35)) })
+  // A restored stage must finish applying before the first progress report.
+  if (scenario) {
+    for (let i = 0; i < 50 && !reports.length; i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    }
+    assert.ok(reports.length, 'Expected a stage report after assignment recovery')
+  }
   const change = (label, value) => act(async () => {
     const field = [...w.document.querySelectorAll('label')].find(el => el.textContent.startsWith(label))?.querySelector('input, select')
     assert.ok(field, label)
@@ -75,7 +86,7 @@ async function simulator(stored = {}, scenario, search = '') {
     })
   }
   const click = selector => act(async () => w.document.querySelector(selector).click())
-  return { change, advance, click, initial: () => w.initialPatient,
+  return { change, advance, click, reports, search: () => w.location.search, initial: () => w.initialPatient,
     target: () => Number([...w.document.querySelectorAll('label')].find(el => el.textContent.startsWith('Compliance')).querySelector('input').value),
     paused: () => w.document.querySelector('.top-simulation-pause').classList.contains('paused'),
     speed: () => Number(w.document.querySelector('.simulation-speed-control select').value), pressure: () => w.document.querySelector('.pressure-limit-card input').value, patient: () => w.lastPatient, async close() {
@@ -160,22 +171,55 @@ const scenario = { ...base, kind: 'dynamic', schemaVersion: 8, stages: [
     transitionOverrides: { ventilator: { peep: { mode: 'linear', durationSeconds: 5 } } } },
 ] }
 const step = await simulator({}, scenario)
+assert.equal(launches, 1)
+assert.deepEqual(step.reports[0], { p_run_id: 'run-1', p_current_stage: 0, p_completed: false })
 await step.advance(38)
+assert.deepEqual(step.reports.at(-1), { p_run_id: 'run-1', p_current_stage: 1, p_completed: true })
 const prior = step.patient().compliance
 assert.ok(prior < base.patient.compliance && prior > 25, "Intermediate compliance: " + prior)
 const saved = await step.close()
 const recovered = await simulator(saved, scenario)
+assert.equal(launches, 2)
+assert.deepEqual(recovered.reports[0], { p_run_id: 'run-2', p_current_stage: 1, p_completed: true })
 await recovered.advance(1)
 assert.ok(Math.abs(recovered.patient().compliance - prior) < 1.5)
 await recovered.advance(28)
 assert.ok(recovered.patient().compliance > 25)
 const lastStage = await recovered.close()
 assert.equal(JSON.parse(lastStage.local['edusim.mv.ventilator-settings']).peep, 15)
-const checkpoint = state => JSON.parse(state.tab['loppjusim.scenario-runtime:/mv:assignment:ABCD1234'])
+const assignmentKey = 'loppjusim.scenario-runtime:/mv:assignment:ABCD1234'
+const checkpoint = state => JSON.parse(state.tab[assignmentKey])
 assert.ok(checkpoint(lastStage).simulationTime > checkpoint(saved).simulationTime)
 assert.equal(checkpoint(lastStage).snapshot.stageIndex, 1)
 const final = await simulator(lastStage, scenario)
+assert.equal(launches, 3)
+assert.deepEqual(final.reports[0], { p_run_id: 'run-3', p_current_stage: 1, p_completed: true })
 await final.advance(52)
 assert.equal(final.patient().compliance, 25)
-await final.close()
+await final.click('[aria-label="Exit scenario"]')
+assert.equal(final.search(), '')
+const exited = await final.close()
+assert.equal(exited.tab[assignmentKey], undefined)
+assert.equal(launches, 3)
 console.log('MV assignment: authored stage recovery passed.')
+// A terminal branch need not be the last stage. A disabled outgoing edge
+// must not keep an otherwise completed path open.
+const branched = {
+  ...scenario, schemaVersion: 9,
+  stages: [
+    { ...scenario.stages[0], id: 'start' },
+    { ...scenario.stages[1], id: 'end' },
+    { ...scenario.stages[0], id: 'unvisited' },
+  ],
+  branches: [
+    { id: 'finish', fromStageId: 'start', toStageId: 'end', trigger: { type: 'manual' }, priority: 1 },
+    { id: 'disabled', fromStageId: 'end', toStageId: 'unvisited', trigger: { type: 'manual' }, priority: 1, enabled: false },
+  ],
+}
+const branch = await simulator({}, branched)
+assert.deepEqual(branch.reports[0], { p_run_id: 'run-4', p_current_stage: 0, p_completed: false })
+await branch.click('.shared-scenario-trigger-row.manual')
+assert.deepEqual(branch.reports.at(-1), { p_run_id: 'run-4', p_current_stage: 1, p_completed: true })
+await branch.close()
+assert.equal(launches, 4)
+console.log('MV assignment: non-final stage with no enabled outgoing paths reports completion.')

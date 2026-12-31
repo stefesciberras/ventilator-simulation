@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { EdusimBackLink } from './EdusimBackLink'
 import { LoppjuSimPlatformMenu, type LoppjuSimRunMode } from './LoppjuSimPlatformMenu'
 import { resetSimulation } from '../core/simulationReset'
+import { scenarioStorageKey } from '../core/localRunScope'
 import { LOPPJUSIM_OPEN_SESSIONS_EVENT, LOPPJUSIM_RUN_SCENARIO_EVENT } from '../core/platformEvents'
 import { useScenarioRuntimeIndicator } from '../teaching/scenario/runtimeUiState'
 import { recordSessionLogEvent } from '../teaching/session/sessionLog'
@@ -189,7 +190,7 @@ export function SimulationTopBar({
     if (restarting || resetting || !scenarioIndicator || typeof window === 'undefined') return
     setRestarting(true)
     try {
-      const key = `loppjusim.scenario-runtime:${window.location.pathname}`
+      const key = scenarioStorageKey(window.location.pathname)
       const raw = window.localStorage.getItem(key)
       if (!raw) return
       const persisted = JSON.parse(raw) as PersistedScenarioRuntime

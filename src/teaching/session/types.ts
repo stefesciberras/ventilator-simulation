@@ -1,7 +1,8 @@
 import type { TeachingAnchor } from './useTeachingClock'
 import type { RealtimeChannel } from '@supabase/supabase-js'
+import type { LoppjuSimSessionRole } from '../../core/runtimeModes'
 
-export type SharedTeachingRole = 'standalone' | 'instructor' | 'candidate'
+export type SharedTeachingRole = LoppjuSimSessionRole
 export type SharedTeachingConnection = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error'
 export type SharedTeachingSessionStatus = 'active' | 'paused' | 'ended'
 

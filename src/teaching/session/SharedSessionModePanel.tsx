@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { routeToSelfDirectedAssignment } from '../../selfDirectedAssignments'
 import { loadPanelCollapsed, savePanelCollapsed } from '../../panelCollapse'
-import { PRODUCT_SESSION_RUNTIME_MODE_EVENT, PRODUCT_SESSION_RUNTIME_MODE_KEY, type ProductSessionRuntimeMode } from './useProductTeachingSession'
+import { productRuntimeMode, readPreferredRuntimeMode, savePreferredRuntimeMode, type ProductSessionRuntimeMode } from './productRuntimeMode'
 import { SharedCandidateInvitation } from './SharedCandidateInvitation'
 import { candidatePresence } from './candidatePresence'
 import { useRosterClock } from './useRosterClock'
@@ -209,27 +209,17 @@ export interface SharedInstructorDashboardConfig { runtimeBadge?: ReactNode; dom
 
 interface SharedBasicSessionPanelProps extends SharedSessionLauncherProps { role: SharedTeachingRole; session: SharedTeachingSessionRow | null; members?: SharedTeachingMemberRow[]; onLeaveSession: () => void | Promise<unknown>; onEndInstructorSession: () => void | Promise<unknown>; title?: string; instructorStart?: SharedInstructorStartConfig; instructorDashboard?: SharedInstructorDashboardConfig; footer?: ReactNode; productId?: string; productLabel?: string; productDescription?: string; renderCandidateTelemetry?: (member: SharedTeachingMemberRow) => ReactNode }
 
-function initialProductRuntimeMode(): ProductSessionRuntimeMode {
-  if (typeof window === 'undefined') return 'teaching'
-  return window.localStorage.getItem(PRODUCT_SESSION_RUNTIME_MODE_KEY) === 'simulation' ? 'simulation' : 'teaching'
-}
-
-function sessionProductRuntimeMode(session: SharedTeachingSessionRow | null, fallback: ProductSessionRuntimeMode): ProductSessionRuntimeMode {
-  const productState = (session as (SharedTeachingSessionRow & { product_state?: { runtimeMode?: ProductSessionRuntimeMode } }) | null)?.product_state
-  return productState?.runtimeMode === 'simulation' ? 'simulation' : productState?.runtimeMode === 'teaching' ? 'teaching' : fallback
-}
-
 export function SharedBasicSessionPanel({ role, session, members = [], connection, error, onLeaveSession, onEndInstructorSession, title = 'Session mode', instructorStart, instructorDashboard, footer, productId = 'edusim', productLabel = 'EDUSIM', productDescription = 'interactive clinical simulation', renderCandidateTelemetry, ...launcherProps }: SharedBasicSessionPanelProps) {
   const [wizard, setWizard] = useState(false)
   const [controlsExpanded, setControlsExpanded] = useState(false)
   const [scenarioSwitcherOpen, setScenarioSwitcherOpen] = useState(false)
   const collapseKey = instructorDashboard?.collapseStorageKey ?? `${productId}-instructor-dashboard`
   const [collapsed, setCollapsed] = useState(() => loadPanelCollapsed(collapseKey))
-  const [runtimeMode, setRuntimeMode] = useState<ProductSessionRuntimeMode>(() => initialProductRuntimeMode())
+  const [runtimeMode, setRuntimeMode] = useState(readPreferredRuntimeMode)
   const candidates = members.filter((m) => m.role === 'candidate')
   const now = useRosterClock(role === 'instructor')
   const online = candidates.filter(m => candidatePresence(m, now).online).length
-  const activeRuntimeMode = sessionProductRuntimeMode(session, runtimeMode)
+  const activeRuntimeMode = productRuntimeMode(session && 'product_state' in session ? session.product_state : null, runtimeMode)
   const joinUrl = useMemo(() => {
     if (!session?.session_key || typeof window === 'undefined') return ''
     const url = new URL(window.location.href)
@@ -244,10 +234,7 @@ export function SharedBasicSessionPanel({ role, session, members = [], connectio
   const canSwitchScenario = Boolean(instructorStart?.onLoadSaved && instructorStart.savedOptions?.length)
   const chooseRuntimeMode = (next: ProductSessionRuntimeMode) => {
     setRuntimeMode(next)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(PRODUCT_SESSION_RUNTIME_MODE_KEY, next)
-      window.dispatchEvent(new Event(PRODUCT_SESSION_RUNTIME_MODE_EVENT))
-    }
+    savePreferredRuntimeMode(next)
   }
 
   if (role === 'standalone') return <section className="session-panel standalone-session-panel"><div className="session-panel-heading"><div><span className="session-kicker">Teaching</span><h2>{title}</h2></div><span className="session-role-pill">Standalone</span></div>{isEdumon && <div className="session-start-wizard"><div className="session-start-source-tabs"><button type="button" className={runtimeMode === 'simulation' ? 'selected' : ''} onClick={() => chooseRuntimeMode('simulation')}>Simulation</button><button type="button" className={runtimeMode === 'teaching' ? 'selected' : ''} onClick={() => chooseRuntimeMode('teaching')}>Teaching</button></div><p className="session-start-note">{runtimeMode === 'simulation' ? 'One instructor and one candidate share Drugs & Events, Sevo and ventilator changes. Patient and physiology controls remain instructor-only.' : 'One instructor can teach one or more candidates whose permitted device/actions remain local to each candidate.'}</p></div>}{wizard && instructorStart ? <SharedInstructorStartWizard config={instructorStart} onClose={() => setWizard(false)} /> : <SharedSessionLauncher connection={connection} error={error} {...launcherProps} onStartInstructor={instructorStart ? () => setWizard(true) : launcherProps.onStartInstructor} />}{footer}</section>

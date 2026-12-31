@@ -1,6 +1,7 @@
 export const LOPPJUSIM_RUNTIME_MODES = ['standalone', 'simulation', 'teaching', 'self-directed'] as const
 
 export type LoppjuSimRuntimeMode = (typeof LOPPJUSIM_RUNTIME_MODES)[number]
+export type LiveRuntimeMode = Extract<LoppjuSimRuntimeMode, 'simulation' | 'teaching'>
 export type LoppjuSimSessionRole = 'standalone' | 'instructor' | 'candidate'
 export type LoppjuSimSessionKind = 'none' | 'live' | 'self-directed'
 export type LoppjuSimLogicalRuntime = 'local' | 'shared-authoritative' | 'per-candidate'
@@ -96,7 +97,7 @@ export const LOPPJUSIM_RUNTIME_MODE_CONTRACTS: Record<LoppjuSimRuntimeMode, Lopp
   },
 }
 
-export function isLiveInstructorSessionMode(mode: LoppjuSimRuntimeMode): mode is 'simulation' | 'teaching' {
+export function isLiveInstructorSessionMode(mode: unknown): mode is LiveRuntimeMode {
   return mode === 'simulation' || mode === 'teaching'
 }
 

@@ -1,4 +1,5 @@
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from './platformEvents'
+import { scenarioStorageKey } from './localRunScope'
 
 type SimulationResetHandler = () => void | Promise<void>
 
@@ -32,7 +33,7 @@ function clearProductPersistence(productLabel: string) {
       window.localStorage.removeItem('edumon.alarm-limits')
       window.localStorage.removeItem('edumon.patient-transition-seconds')
     }
-    window.localStorage.removeItem(`loppjusim.scenario-runtime:${window.location.pathname}`)
+    window.localStorage.removeItem(scenarioStorageKey(window.location.pathname))
   } catch {
     // Local persistence is best-effort; the in-memory handlers still reset the runtime.
   }

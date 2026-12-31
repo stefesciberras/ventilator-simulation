@@ -15,7 +15,7 @@ import {
   type InstructorPresetRow,
   type InstructorScenarioSnapshot,
 } from '../instructorAccount'
-import { startSelfDirectedRun, updateSelfDirectedRun, type SelfDirectedRunStart } from '../selfDirectedAssignments'
+import { useSharedSelfDirectedScenario } from '../teaching/scenario/useSharedSelfDirectedScenario'
 import { releaseSessionCaseMedia } from '../caseMedia'
 import { eduventTeachingHost, useTeachingPrompts } from '../teaching'
 import { useTeachingMediaPresentation } from '../teaching/TeachingMediaPresentation'
@@ -190,13 +190,10 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   const patientInstructorBaselineRef = useRef<PatientSettings | null>(null)
   const patientCandidateBaselineRef = useRef(new Map<string, PatientSettings>())
   const [activePreset, setActivePreset] = useState<InstructorPresetRow | null>(null)
-  const [selfDirectedRun, setSelfDirectedRun] = useState<SelfDirectedRunStart | null>(null)
-  const [selfDirectedError, setSelfDirectedError] = useState<string | null>(null)
   const [questionState, setQuestionState] = useState({ answered: false, correct: false })
   const [mediaState, setMediaState] = useState({ ended: false, acknowledged: false })
   const prompts = useTeachingPrompts(options.role, options.sessionId, eduventTeachingHost)
   const mediaPresentation = useTeachingMediaPresentation(options.role, options.sessionId)
-  selfDirectedRef.current = Boolean(selfDirectedRun)
 
   const adapter = useMemo<TeachingScenarioRuntimeAdapter<DynamicScenarioStage, DynamicScenarioTrigger, RuntimeContext>>(() => ({
     applyStage: async (stage, context) => {
@@ -293,6 +290,40 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   }), [options.onLoadScenario, options.scenarioActionEvent?.sequence, prompts.responses])
 
   const runtime = useTeachingScenarioRuntime<DynamicScenarioStage, DynamicScenarioTrigger, RuntimeContext>(adapter)
+  const currentStageId = runtime.stage?.id
+  const pathDriven = (activePreset?.scenario.schemaVersion ?? 0) >= 9
+  const finalStage = Boolean(runtime.scenario && runtime.stage && (pathDriven
+    ? !(runtime.scenario.branches ?? []).some(branch => branch.enabled !== false && branch.fromStageId === currentStageId)
+    : runtime.stageIndex >= runtime.scenario.stages.length - 1))
+  const selfDirected = useSharedSelfDirectedScenario<InstructorScenarioSnapshot>({
+    product: 'direct',
+    enabled: options.role === 'standalone' && runtime.persistenceReady,
+    stageIndex: runtime.stageIndex,
+    status: runtime.scenario && runtime.stage ? runtime.status : 'idle',
+    complete: finalStage,
+    onStart: async (run) => {
+      const preset: InstructorPresetRow = {
+        id: `self-directed:${run.runId}`,
+        instructor_id: '',
+        name: run.title,
+        scenario: run.scenario,
+        created_at: '',
+        updated_at: '',
+      }
+      options.sessionAlarms.enter(run.alarmScope, run.alarmDefaults)
+      selfDirectedRef.current = true
+      setActivePreset(preset)
+      if (runtime.status === 'idle') await runtime.start(definitionFor(preset), 0)
+      options.onDynamicScenarioStarted?.()
+    },
+    onError: options.onDynamicScenarioStarted,
+    onClear: () => {
+      if (selfDirectedRef.current) options.sessionAlarms.leave()
+      selfDirectedRef.current = false
+    },
+  })
+  const selfDirectedRun = selfDirected.run
+  selfDirectedRef.current = selfDirected.active
 
   useEffect(() => {
     if (activePreset || selfDirectedRun || runtime.status === 'idle' || !runtime.scenario) return
@@ -310,7 +341,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     if (!definition.stages.length) return
     setActivePreset(preset)
     if (selfDirectedRef.current) options.sessionAlarms.leave()
-    setSelfDirectedRun(null)
+    selfDirected.detach()
     selfDirectedRef.current = false
     setQuestionState({ answered: false, correct: false })
     if (options.role === 'standalone' && launchOptions?.createInstructorSession !== false) {
@@ -367,43 +398,6 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   }, [runtime.stageIndex, activePreset?.id, selfDirectedRun?.runId, options.role, options.sessionId])
 
   useEffect(() => {
-    if (options.role !== 'standalone' || selfDirectedRun || !runtime.persistenceReady) return
-    const code = new URL(window.location.href).searchParams.get('assignment')
-    if (!code) return
-    let cancelled = false
-    void startSelfDirectedRun(code).then(async (run) => {
-      if (cancelled) return
-      const preset: InstructorPresetRow = {
-        id: `self-directed:${run.runId}`,
-        instructor_id: '',
-        name: run.title,
-        scenario: run.scenario,
-        created_at: '',
-        updated_at: '',
-      }
-      options.sessionAlarms.enter(run.alarmScope, run.alarmDefaults)
-      selfDirectedRef.current = true
-      setSelfDirectedRun(run)
-      setActivePreset(preset)
-      if (runtime.status === 'idle') await runtime.start(definitionFor(preset), 0)
-      options.onDynamicScenarioStarted?.()
-    }).catch((cause) => {
-      if (cancelled) return
-      setSelfDirectedError(cause instanceof Error ? cause.message : 'Unable to start this self-directed scenario.')
-      options.onDynamicScenarioStarted?.()
-    })
-    return () => { cancelled = true }
-  }, [options.role, runtime.persistenceReady])
-
-  useEffect(() => {
-    if (!selfDirectedRun || runtime.status === 'idle' || !runtime.scenario || !runtime.stage) return
-    const pathDriven = (activePreset?.scenario.schemaVersion ?? 0) >= 9
-    const outgoing = (runtime.scenario.branches ?? []).filter((branch) => branch.enabled !== false && branch.fromStageId === runtime.stage?.id)
-    const completed = runtime.status === 'complete' || (pathDriven ? outgoing.length === 0 : runtime.stageIndex >= runtime.scenario.stages.length - 1)
-    void updateSelfDirectedRun(selfDirectedRun.runId, runtime.stageIndex, completed).catch(() => undefined)
-  }, [selfDirectedRun?.runId, runtime.stageIndex, runtime.status, runtime.scenario, runtime.stage?.id, activePreset?.scenario.schemaVersion])
-
-  useEffect(() => {
     if (!options.onScenarioDiagnosticChange) return
     if (!activePreset || !runtime.stage || runtime.status === 'idle') {
       options.onScenarioDiagnosticChange(null)
@@ -427,18 +421,9 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   const close = () => {
     runtime.stop()
     setActivePreset(null)
-    if (selfDirectedRef.current) options.sessionAlarms.leave()
-    setSelfDirectedRun(null)
-    selfDirectedRef.current = false
-    setSelfDirectedError(null)
-    const url = new URL(window.location.href)
-    if (url.searchParams.has('assignment')) {
-      url.searchParams.delete('assignment')
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`)
-    }
+    selfDirected.clear()
   }
 
-  const currentStageId = runtime.stage?.id
   const branchActions = useMemo<SharedScenarioBranchAction[]>(() => {
     if (!runtime.scenario || !currentStageId) return []
     return (runtime.scenario.branches ?? [])
@@ -453,9 +438,6 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
   }, [runtime.scenario, currentStageId, options.scenarioElapsedSeconds])
 
   const previousStage = runtime.scenario && runtime.stageIndex > 0 ? runtime.scenario.stages[runtime.stageIndex - 1] : null
-  const pathDriven = (activePreset?.scenario.schemaVersion ?? 0) >= 9
-  const outgoingPaths = runtime.scenario && currentStageId ? (runtime.scenario.branches ?? []).filter((branch) => branch.enabled !== false && branch.fromStageId === currentStageId) : []
-  const finalStage = Boolean(runtime.scenario && (pathDriven ? outgoingPaths.length === 0 : runtime.stageIndex >= runtime.scenario.stages.length - 1))
   const runtimePanel = activePreset && runtime.stage && runtime.status !== 'idle' ? <SharedScenarioRuntimePanel
     key={selfDirectedRun?.runId}
     assessmentRunId={selfDirectedRun?.runId}
@@ -485,6 +467,6 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     start,
     close,
     runtimeNode: options.runtimeHost && runtimePanel ? createPortal(runtimePanel, options.runtimeHost) : runtimePanel,
-    selfDirectedError,
+    selfDirectedError: selfDirected.error,
   }
 }

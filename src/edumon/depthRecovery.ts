@@ -1,4 +1,6 @@
 import { plainStandalone, readLocalCheckpoint } from '../core/useLocalCheckpoint'
+import { standaloneScope } from '../core/localRunScope'
+import type { SimulationProductId } from '../core/SimulationProductAdapter'
 import { localBisScope } from './bisRecovery'
 import type { EdumonSimulationSpeed } from './EdumonTopBar'
 import type { AnaestheticDepth, MonitorPatientState } from './types'
@@ -31,10 +33,10 @@ export function validDepth(saved: DepthCheckpoint, origin: number) {
 
 // Only an ordinary standalone reload can be seeded before the first patient
 // render. A possible stage must pass the scenario runtime's own checks first.
-export function initialDepth(product: string, origin: number) {
+export function initialDepth(product: SimulationProductId, origin: number) {
   if (!plainStandalone()) return
   try {
-    const key = depthKey(localBisScope(product + ':standalone', null))
+    const key = depthKey(localBisScope(standaloneScope(product), null))
     if (!key) return
     const saved = readLocalCheckpoint<DepthCheckpoint>(key)
     if (saved && validDepth(saved, origin)) return saved

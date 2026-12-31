@@ -1,6 +1,6 @@
 # loppjuSIM Configuration — Settings v0.5.0.2
 
-**Alarms** is the only registered configuration module. The [module version registry](../src/moduleVersions.ts) tracks Settings independently of the overall application release (v1.3.1.47), payload schema (1) and user revisions. Other module versions are deferred.
+**Alarms** is the only registered configuration module. The [module version registry](../src/moduleVersions.ts) tracks Settings independently of the [overall application release](../src/appVersion.ts), payload schema (1) and user revisions. Other module versions are deferred.
 
 ## Using the page
 

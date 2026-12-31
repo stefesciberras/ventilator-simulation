@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from './platformEvents'
+import { scenarioStorageKey } from './localRunScope'
 
 export function plainStandalone() {
   const params = new URLSearchParams(location.search)
   if (params.has('assignment') || params.has('scenario') || params.has('simulation') || params.has('session')) return false
-  try { return !localStorage.getItem('loppjusim.scenario-runtime:' + location.pathname) }
+  try { return !localStorage.getItem(scenarioStorageKey(location.pathname)) }
   catch { return false }
 }
 

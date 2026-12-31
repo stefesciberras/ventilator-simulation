@@ -7,6 +7,8 @@ import { useTeachingClock } from '../teaching/session/useTeachingClock'
 import { captureRamp, prepareTransition, recoverRamp, type PatientRamp } from '../core/transitionRecovery.mjs'
 import { initialLocalTransition, useLocalTransition } from '../core/useLocalTransition'
 import { useLocalCheckpoint } from '../core/useLocalCheckpoint'
+import { localRunScope } from '../core/localRunScope'
+import { isLiveInstructorSessionMode } from '../core/runtimeModes'
 import { captureLocalDrugs, restoreLocalDrugs } from '../edusim/actions/localDrugCheckpoint'
 import { createSessionClock } from '../core/sessionClock.mjs'
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
@@ -733,14 +735,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     })
   }, [v2PreviewEnabled, v2AlarmState?.limits])
 
-  // The room owns all linked clinical state. Local teaching runs are
-  // isolated by product, session and learner role, just like manual ramps.
-  const owner = link || v2PreviewEnabled ? null : teachingSession.role === 'standalone' ? productId + ':standalone'
-    : teachingSession.runtimeMode === 'teaching' && teachingSession.session
-      ? productId + ':' + teachingSession.session.id + ':' + teachingSession.role : null
   const params = new URLSearchParams(location.search)
-  const localScope = scenarioRuntime.status !== 'idle' || params.has('assignment') || params.has('scenario')
-    ? null : owner
+  const { owner, manual: localScope } = localRunScope(productId, teachingSession, params,
+    scenarioRuntime.status !== 'idle', Boolean(link) || v2PreviewEnabled)
   const stageKey = scenarioRuntime.scenario && scenarioRuntime.status !== 'idle'
     ? scenarioRuntime.scenario.id + ':' + scenarioRuntime.stageIndex : null
   // A local scenario must have passed the existing recovery/expiry checks
@@ -811,7 +808,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     if (!requested || !instructorAuthenticated || teachingSession.role !== 'standalone' || launchedScenarioRef.current === requested) return
     if (!savedScenarios.some((row) => row.id === requested)) return
     const requestedMode = params.get('mode')
-    const sessionMode: ProductSessionRuntimeMode | null = requestedMode === 'simulation' || requestedMode === 'teaching' ? requestedMode : null
+    const sessionMode = isLiveInstructorSessionMode(requestedMode) ? requestedMode : null
     launchedScenarioRef.current = requested
     if (sessionMode) teachingSession.setPreferredRuntimeMode(sessionMode)
     void loadSavedScenario(requested).then((loaded) => {

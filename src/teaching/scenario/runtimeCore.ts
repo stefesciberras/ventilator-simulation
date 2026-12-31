@@ -13,6 +13,7 @@ import type {
 } from './domain'
 import { setScenarioRuntimeTriggerInfo, type ScenarioRuntimeTriggerInfo } from './runtimeUiState'
 import { LOPPJUSIM_RUN_SCENARIO_EVENT } from '../../core/platformEvents'
+import { scenarioStorageKey } from '../../core/localRunScope'
 
 export type TeachingScenarioMediaContent = ScenarioMediaContent
 export type TeachingScenarioQuestionContent = ScenarioQuestionContent
@@ -63,7 +64,7 @@ const SCENARIO_RECOVERY_CHECKPOINT_MS = 5000
 const runtimePersistenceKey = () => {
   if (typeof window === 'undefined') return null
   const assignment = new URLSearchParams(window.location.search).get('assignment')
-  const path = `loppjusim.scenario-runtime:${window.location.pathname}`
+  const path = scenarioStorageKey(window.location.pathname)
   return assignment ? path + ':assignment:' + assignment : path
 }
 

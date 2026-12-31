@@ -4,6 +4,7 @@ import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../../core/platformEvents'
 import type { ActionRuntimeSnapshot } from '../../edusim/actions/ActionRuntime'
 import type { LocalRuntimeConnection } from '../../session/localRuntimeTransport'
 import { useSharedTeachingSession } from './useSharedTeachingSession'
+import { PRODUCT_SESSION_RUNTIME_MODE_EVENT, productRuntimeMode, readPreferredRuntimeMode, savePreferredRuntimeMode, type ProductSessionRuntimeMode } from './productRuntimeMode'
 import {
   applyProductSimulationPatch,
   createProductTeachingSessionRepository,
@@ -14,9 +15,7 @@ import {
 } from './productSession'
 import { configureSessionLogRuntime, consumeSessionLogModelState, diffSessionState, filterSessionStateChanges, recordSessionLogEvent, settingsWithoutAlarmLimits, settingChangesLabel } from './sessionLog'
 
-export type ProductSessionRuntimeMode = 'simulation' | 'teaching'
-export const PRODUCT_SESSION_RUNTIME_MODE_KEY = 'loppjusim.product-session-runtime-mode'
-export const PRODUCT_SESSION_RUNTIME_MODE_EVENT = 'loppjusim-product-runtime-mode-change'
+export { PRODUCT_SESSION_RUNTIME_MODE_KEY, PRODUCT_SESSION_RUNTIME_MODE_EVENT, type ProductSessionRuntimeMode } from './productRuntimeMode'
 
 type ReplicatedActionCommand = {
   commandId?: string
@@ -30,18 +29,6 @@ type ReplicatedActionCommand = {
 }
 
 type JsonObject = Record<string, unknown>
-
-function readPreferredRuntimeMode(): ProductSessionRuntimeMode {
-  if (typeof window === 'undefined') return 'teaching'
-  return window.localStorage.getItem(PRODUCT_SESSION_RUNTIME_MODE_KEY) === 'simulation' ? 'simulation' : 'teaching'
-}
-
-function stateRuntimeMode<TState>(state: TState | null | undefined): ProductSessionRuntimeMode | null {
-  if (!state || typeof state !== 'object') return null
-  return (state as Record<string, unknown>).runtimeMode === 'simulation' ? 'simulation'
-    : (state as Record<string, unknown>).runtimeMode === 'teaching' ? 'teaching'
-      : null
-}
 
 function withRuntimeMode<TState>(state: TState, runtimeMode: ProductSessionRuntimeMode): TState {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return state
@@ -213,7 +200,7 @@ export function useProductTeachingSession<TState>({
         // After instructor refresh, re-establish the local authority immediately.
         repository.connectLocalForRole(row, nextRole)
         onSessionAlarms?.(row.id, nextRole, row.product_state)
-        const rowRuntimeMode = stateRuntimeMode(row.product_state) ?? 'teaching'
+        const rowRuntimeMode = productRuntimeMode(row.product_state)
         if (rowRuntimeMode === 'simulation') {
           canonicalStateRef.current = row.product_state
           canonicalStateSignatureRef.current = stateSignature(row.product_state)
@@ -257,14 +244,11 @@ export function useProductTeachingSession<TState>({
     },
   })
 
-  const runtimeMode: ProductSessionRuntimeMode = core.role === 'standalone' ? preferredRuntimeMode : stateRuntimeMode(core.session?.product_state) ?? 'teaching'
+  const runtimeMode = core.role === 'standalone' ? preferredRuntimeMode : productRuntimeMode(core.session?.product_state)
 
   const setPreferredRuntimeMode = (next: ProductSessionRuntimeMode) => {
     setPreferredRuntimeModeState(next)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(PRODUCT_SESSION_RUNTIME_MODE_KEY, next)
-      window.dispatchEvent(new Event(PRODUCT_SESSION_RUNTIME_MODE_EVENT))
-    }
+    savePreferredRuntimeMode(next)
   }
 
   const flushSimulationPatchRef = useRef<() => Promise<void>>(async () => undefined)

@@ -18,6 +18,7 @@ import { clearScenarioLogs } from '../scenario-logger'
 import { PATIENT_PROFILES } from '../patientProfiles'
 import type { EduventScenarioRuntimeOptions } from '../eduvent/useEduventInstructorScenarioRuntime'
 import { registerSimulationResetHandler } from '../core/simulationReset'
+import { isLiveInstructorSessionMode } from '../core/runtimeModes'
 import '../account.css'
 
 export type DynamicScenarioDiagnosticContext = EduventDynamicScenarioDiagnosticContext
@@ -213,15 +214,15 @@ export function InstructorAccountControls({ role, sessionId, currentScenario, se
     if (!preset) return
 
     const requestedMode = url.searchParams.get('mode')
-    const launchMode = requestedMode === 'standalone' || requestedMode === 'simulation' || requestedMode === 'teaching' ? requestedMode : null
+    const launchMode = requestedMode === 'standalone' || isLiveInstructorSessionMode(requestedMode) ? requestedMode : null
     requestedScenarioHandledRef.current = requested
 
     const launch = async () => {
-      if (launchMode === 'simulation' || launchMode === 'teaching') savePreferredLocalSessionRuntimeMode(launchMode)
+      if (isLiveInstructorSessionMode(launchMode)) savePreferredLocalSessionRuntimeMode(launchMode)
 
       if (preset.scenario.kind === 'dynamic') {
         await scenarioRuntime.start(preset, { createInstructorSession: launchMode !== 'standalone' })
-      } else if (launchMode === 'simulation' || launchMode === 'teaching') {
+      } else if (isLiveInstructorSessionMode(launchMode)) {
         await onStartInstructorSession(preset.scenario)
         onStaticScenarioLoaded?.(preset.name)
       } else {

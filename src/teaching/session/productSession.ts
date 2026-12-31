@@ -3,6 +3,7 @@ import { toLegacyProductId, type SimulationProductId } from '../../core/Simulati
 import { filterCandidateSimulationPatch } from '../../core/simulationCandidatePatchPolicy'
 import { readParticipantAccessContextFromDocument } from '../../core/sessionAccessPolicy'
 import type { SimulationCommand } from '../../core/runtimeModes'
+import { productRuntimeMode } from './productRuntimeMode'
 import type { ActionRuntimeSnapshot } from '../../edusim/actions/ActionRuntime'
 import {
   getDefaultLocalRuntimeUrl,
@@ -10,7 +11,6 @@ import {
   publishLocalProductState,
   publishLocalSimulationCommand,
   type LocalRuntimeConnection,
-  type LocalSessionRuntimeMode,
 } from '../../session/localRuntimeTransport'
 import { ensureAnonymousSession, supabase } from '../../session/supabase'
 import type {
@@ -61,11 +61,6 @@ const localInstructorPatchHandlers = new Map<string, ProductLocalInstructorPatch
 function currentSimulationActorRole(): 'instructor' | 'candidate' {
   const { role } = readParticipantAccessContextFromDocument()
   return role === 'candidate' ? 'candidate' : 'instructor'
-}
-
-function productRuntimeMode(state: unknown): LocalSessionRuntimeMode {
-  if (state && typeof state === 'object' && (state as Record<string, unknown>).runtimeMode === 'simulation') return 'simulation'
-  return 'teaching'
 }
 
 function isPlainObject(value: unknown): value is JsonObject {

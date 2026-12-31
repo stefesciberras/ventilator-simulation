@@ -3,13 +3,20 @@ import { build } from 'esbuild'
 
 const { outputFiles } = await build({
   stdin: {
-    contents: "export * from './src/session-management/modes.ts'; export * from './src/session-management/assessment.ts'",
+    contents: `
+      export * from './src/session-management/modes.ts'
+      export * from './src/session-management/assessment.ts'
+      export * from './src/core/localRunScope.ts'
+      export * from './src/core/sessionAccessPolicy.ts'
+      export * from './src/teaching/session/productRuntimeMode.ts'
+    `,
     resolveDir: process.cwd(),
   },
   bundle: true, platform: 'node', format: 'esm', write: false,
 })
 const { modes, modeFromSearch, canPrepare, addParticipant, canSendIntervention, selectDisplay,
-  updateClassroomRoster, recordAnswer, scoreSummary } =
+  updateClassroomRoster, recordAnswer, scoreSummary, localRunScope, scenarioStorageKey,
+  productRuntimeMode, readPreferredRuntimeMode, savePreferredRuntimeMode, resolveParticipantAccessPolicy } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 assert.deepEqual(Object.values(modes).map(m => m.runtime), ['standalone', 'simulation', 'teaching', 'self-directed'])
 for (const mode of Object.keys(modes)) {
@@ -19,6 +26,63 @@ for (const mode of Object.keys(modes)) {
 }
 for (const search of ['', '?sessionMode=constructor', '?sessionMode=__proto__', '?mode=teaching', '?assignment=ABC12345']) {
   assert.equal(modeFromSearch(search), 'standalone')
+}
+
+// A preferred launch is not a negotiated session. A missing or malformed
+// row cannot select Simulation for the transport, even with a saved preference.
+assert.equal(readPreferredRuntimeMode(), 'teaching')
+const preferences = new Map()
+const events = []
+globalThis.window = {
+  localStorage: { getItem: key => preferences.get(key), setItem: (key, value) => preferences.set(key, value) },
+  dispatchEvent: event => events.push(event.type),
+}
+savePreferredRuntimeMode('simulation')
+assert.equal(readPreferredRuntimeMode(), 'simulation')
+assert.deepEqual(events, ['loppjusim-product-runtime-mode-change'])
+assert.equal(preferences.get('loppjusim.product-session-runtime-mode'), 'simulation')
+delete globalThis.window
+for (const state of [null, {}, 'simulation', { runtimeMode: 'self-directed' }, { runtimeMode: 'standalone' }]) {
+  assert.equal(productRuntimeMode(state), 'teaching')
+  assert.equal(productRuntimeMode(state, 'simulation'), 'simulation')
+}
+assert.equal(productRuntimeMode({ runtimeMode: 'teaching' }, 'simulation'), 'teaching')
+assert.equal(productRuntimeMode({ runtimeMode: 'simulation' }), 'simulation')
+assert.equal(scenarioStorageKey('/edumon/icu'), 'loppjusim.scenario-runtime:/edumon/icu')
+
+// Exercise the real shared policy, not a second copy of each simulator's
+// conditions. These are ownership checks, not a live Classroom session.
+const none = { owner: null, manual: null }
+for (const product of ['mv', 'anaesth', 'icu']) {
+  const scope = (role, runtimeMode, id, search = '', active = false, external = false) =>
+    localRunScope(product, { role, runtimeMode, session: id ? { id } : null },
+      new URLSearchParams(search), active, external)
+  const standalone = product + ':standalone'
+  for (const preferred of ['standalone', 'simulation', 'teaching']) {
+    assert.deepEqual(scope('standalone', preferred), { owner: standalone, manual: standalone })
+    assert.deepEqual(scope('standalone', preferred, null, '', false, true), none)
+  }
+  for (const role of ['instructor', 'candidate']) {
+    assert.deepEqual(scope(role, modes.simulation.runtime, 'room'), none)
+    assert.deepEqual(scope(role, modes.classroom.runtime), none)
+    assert.deepEqual(scope(role, modes.remote.runtime, 'room'), none)
+    for (const id of ['one', 'two']) {
+      const owner = product + ':' + id + ':' + role
+      assert.deepEqual(scope(role, modes.classroom.runtime, id), { owner, manual: owner })
+      assert.deepEqual(scope(role, modes.classroom.runtime, id, '', true), { owner, manual: null })
+    }
+  }
+  for (const search of ['?scenario=case', '?assignment=ABCD1234', '?assignment=']) {
+    assert.deepEqual(scope('standalone', 'standalone', null, search), { owner: standalone, manual: null })
+  }
+  assert.deepEqual(scope('standalone', 'standalone', null, '', true), { owner: standalone, manual: null })
+}
+for (const mode of ['simulation', 'classroom', 'remote']) {
+  const candidate = resolveParticipantAccessPolicy(modes[mode].runtime, 'candidate')
+  assert.equal(candidate.patientControls, false)
+  assert.equal(candidate.sessionControls, false)
+  assert.equal(candidate.teachingControls, false)
+  assert.equal(candidate.localWaveformFreeze, true)
 }
 const host = { id: 'alice', role: 'instructor' }
 const learner = { id: 'bob', role: 'candidate' }
