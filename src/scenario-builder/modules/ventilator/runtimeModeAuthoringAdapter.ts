@@ -18,8 +18,8 @@ export function createRuntimeAwareVentilatorAuthoringAdapter(
   const base = createVentilatorAuthoringAdapter(seed)
   return {
     ...base,
-    toDocument: (name, scenario) => ({
-      ...base.toDocument(name, scenario),
+    toDocument: (name, scenario, options) => ({
+      ...base.toDocument(name, scenario, options),
       supportedModes: (scenario as RuntimeAwareVentilatorScenario).supportedModes,
     }),
     fromDocument: (document) => ({

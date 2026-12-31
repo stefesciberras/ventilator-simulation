@@ -6,7 +6,7 @@ const { outputFiles } = await build({
     export * from './src/teaching/scenario/execution'
     export * from './src/teaching/scenario/executionDocument'
     export * from './src/scenario-builder/modules/ventilator/defaultScenario'
-    export * from './src/scenario-builder/modules/ventilator/authoringAdapter'
+    export * from './src/scenario-builder/modules/ventilator/runtimeModeAuthoringAdapter'
     export * from './src/scenario-builder/modules/edumon/authoringAdapter'
     export * from './src/eduvent/scenarioCodec'
     export * from './src/edumon/scenarioTypes'
@@ -19,7 +19,7 @@ const { outputFiles } = await build({
   } }],
 })
 const { createScenarioExecution, executionDocument, prepareScenario, scenarioCapabilities, createDefaultVentilatorScenario,
-  createVentilatorAuthoringAdapter, createEdumonAuthoringAdapter, EDUVENT_SCENARIO_CODEC, createStaticEdumonScenario } =
+  createRuntimeAwareVentilatorAuthoringAdapter, createEdumonAuthoringAdapter, EDUVENT_SCENARIO_CODEC, createStaticEdumonScenario } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
 const teacher = 'teacher', learner = 'learner'
@@ -58,7 +58,7 @@ const choice = pathId => ({ kind: 'choose', pathId })
 
 // Exercise real Studio adapters and the MV persistence codec, not mock conversions.
 const seed = createDefaultVentilatorScenario()
-const adapters = [createVentilatorAuthoringAdapter(seed), createEdumonAuthoringAdapter('anaesth', 'Anaesth'),
+const adapters = [createRuntimeAwareVentilatorAuthoringAdapter(seed), createEdumonAuthoringAdapter('anaesth', 'Anaesth'),
   createEdumonAuthoringAdapter('icu', 'ITU')]
 const capsFor = adapter => scenarioCapabilities(adapter, adapter.product === 'anaesth' ? ['bleeding'] : [], [])
 for (const adapter of adapters) {
@@ -81,10 +81,13 @@ for (const adapter of adapters) {
     stage('a', snapshot, { appliedVariableIds: [variable], transition: linear, transitionOverrides: { [variable]: linear } }),
     stage('b', snapshot, { kind: 'question', question }),
   ], [path('clinical', 'a', 'b', [observed, time], 5, 'all')])
+  source.supportedModes = ['standalone', 'simulation']
   const stored = adapter.fromDocument(source)
   assert.equal(stored.schemaVersion, mv ? 9 : 3)
   const persisted = JSON.parse(JSON.stringify(mv ? EDUVENT_SCENARIO_CODEC.encode(stored) : stored))
   const converted = executionDocument(adapter, 'Case', mv ? EDUVENT_SCENARIO_CODEC.decode(persisted) : persisted)
+  assert.deepEqual(converted.supportedModes, source.supportedModes)
+  assert.throws(() => prepareScenario(converted, caps, 'self-directed'), /mode/)
   const normal = prepareScenario(converted, caps, 'standalone')
   assert.deepEqual(normal.stages[0].appliedVariableIds, [variable])
   assert.deepEqual(normal.stages[0].transitionOverrides, { [variable]: linear })
