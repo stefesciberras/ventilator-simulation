@@ -37,6 +37,14 @@ interface SharedScenarioRuntimePanelProps {
   completionMessage?: string
   selfDirected?: boolean
   assessmentRunId?: string
+  standalone?: {
+    visit: number
+    answerId?: string
+    score?: { correct: number; answered: number }
+    mediaAcknowledged: boolean
+    answer: (optionId: string) => Promise<boolean>
+    media: (event: 'ended' | 'acknowledged') => Promise<boolean>
+  }
   onQuestionResult?: (answered: boolean, correct: boolean) => void
   onMediaEvent?: (event: 'ended' | 'acknowledged') => void
   onClose?: () => void
@@ -81,6 +89,7 @@ export function SharedScenarioRuntimePanel({
   completionMessage = 'You have reached the end of this scenario.',
   selfDirected = false,
   assessmentRunId,
+  standalone,
   onQuestionResult,
   onMediaEvent,
   onClose,
@@ -88,7 +97,7 @@ export function SharedScenarioRuntimePanel({
   const [answerId, setAnswerId] = useState<string | null>(null)
   const [submitted, setSubmitted] = useState(false)
   const [assessment, setAssessment] = useState<Assessment>(() => new Map())
-  const score = scoreSummary(assessment)
+  const score = standalone?.score ?? scoreSummary(assessment)
   const [resolvedMediaUrl, setResolvedMediaUrl] = useState<string | null>(null)
   const [mediaAcknowledged, setMediaAcknowledged] = useState(false)
   const [hidden, setHidden] = useState(false)
@@ -114,13 +123,13 @@ export function SharedScenarioRuntimePanel({
   }
 
   useEffect(() => {
-    setAnswerId(null)
-    setSubmitted(false)
-    setMediaAcknowledged(false)
+    setAnswerId(standalone?.answerId ?? null)
+    setSubmitted(Boolean(standalone?.answerId))
+    setMediaAcknowledged(standalone?.mediaAcknowledged ?? false)
     setHidden(false)
     cancelTriggerHold()
     onQuestionResult?.(false, false)
-  }, [stageNumber])
+  }, [stageNumber, standalone?.visit, standalone?.answerId, standalone?.mediaAcknowledged])
 
   useEffect(() => () => {
     if (triggerHoldRef.current) clearTimeout(triggerHoldRef.current)
@@ -182,6 +191,10 @@ export function SharedScenarioRuntimePanel({
 
   const submit = () => {
     if (!question || !answerId || submitted) return
+    if (standalone) {
+      void standalone.answer(answerId)
+      return
+    }
     const correct = question.kind === 'poll' || question.correctOptionId == null || question.correctOptionId === answerId
     if (assessmentRunId) setAssessment(previous => recordAnswer(previous, stageNumber, question, correct))
     setSubmitted(true)
@@ -192,6 +205,7 @@ export function SharedScenarioRuntimePanel({
     const fromStageName = stageName
     const fromStageNumber = stageNumber
     await action()
+    if (standalone) return
     if (!knownTargetLabel) await afterNextPaint()
     const toStageName = knownTargetLabel
       ?? stageNameFromIndicator()
@@ -228,14 +242,14 @@ export function SharedScenarioRuntimePanel({
     {instructionText && <p className="shared-scenario-runtime-instructions">{instructionText}</p>}
     {media && <div className="shared-scenario-runtime-media">
       <strong>{media.title || 'Scenario media'}</strong>
-      {resolvedMediaUrl ? (media.mediaKind === 'video' ? <video controls playsInline src={resolvedMediaUrl} onEnded={() => onMediaEvent?.('ended')} /> : <img src={resolvedMediaUrl} alt={media.title || 'Scenario media'} />) : <small>{media.mediaId ? 'Loading scenario media…' : `Teaching media reference: ${media.storagePath || 'not selected'}`}</small>}
-      {!mediaAcknowledged && <button type="button" className="scenario-builder-primary" onClick={() => { setMediaAcknowledged(true); onMediaEvent?.('acknowledged') }}>Acknowledge media</button>}
+      {resolvedMediaUrl ? (media.mediaKind === 'video' ? <video controls playsInline src={resolvedMediaUrl} onEnded={() => standalone ? void standalone.media('ended') : onMediaEvent?.('ended')} /> : <img src={resolvedMediaUrl} alt={media.title || 'Scenario media'} />) : <small>{media.mediaId ? 'Loading scenario media…' : `Teaching media reference: ${media.storagePath || 'not selected'}`}</small>}
+      {!mediaAcknowledged && <button type="button" className="scenario-builder-primary" onClick={() => { if (standalone) void standalone.media('acknowledged'); else { setMediaAcknowledged(true); onMediaEvent?.('acknowledged') } }}>Acknowledge media</button>}
       {mediaAcknowledged && <small>Media acknowledged.</small>}
     </div>}
-    {assessmentRunId && score.answered > 0 && <output className="scenario-mcq-score">
+    {(standalone || assessmentRunId) && score.answered > 0 && <output className="scenario-mcq-score">
       MCQ score · {score.correct} correct of {score.answered} answered
     </output>}
-    {question && (!complete || assessmentRunId) && <div className="shared-scenario-runtime-question">
+    {question && (!complete || assessmentRunId || standalone) && <div className="shared-scenario-runtime-question">
       {question.title && <strong>{question.title}</strong>}<p>{question.body}</p>
       <div>{question.options.map((option) => <label key={option.id}><input type="radio" name={`scenario-runtime-question-${stageNumber}`} checked={answerId === option.id} disabled={submitted} onChange={() => setAnswerId(option.id)} /><span>{option.text}</span></label>)}</div>
       {!submitted ? <button type="button" disabled={!answerId} onClick={submit}>Submit answer</button> : <div className="shared-scenario-runtime-answer">Answer submitted.{question.explanation ? ` ${question.explanation}` : ''}</div>}

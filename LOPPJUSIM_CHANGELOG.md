@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.53 — Step 4C: supervised Standalone scenarios (31 December 2026)
+
+- Connect [the shared scenario runner](src/teaching/scenario/README.md#step-4c--supervised-standalone) to signed-in local cases in MV, Anaesth and ITU. Preserve the existing product adapters, engines, layouts, alarms and linked teaching paths.
+- Resolve automatic progression, instructor choices, explicit actions and overrides separately. Recover visits, media, first MCQ answers, score, clock, transitions and display choices. Restore active drug and event instances without reactivation.
+- Journal committed stages once and stop an uncertain transition rather than replaying it. Add mounted regression cases for refresh, pause, ownership, interruption, action history, branching and scoring.
+
 ## 1.3.1.52 — Step 4B: common scenario execution contract (31 December 2026)
 
 - Add a [shared scenario contract](src/teaching/scenario/README.md#step-4b--execution-contract-not-yet-connected-to-the-apps) for run identity, authority, ordered commands, stage visits and recovery. Separate observed actions, instructor overrides and explicit execution requests. Keep the existing branch resolver and first-answer scoring.

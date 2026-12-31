@@ -1550,6 +1550,8 @@ export default function App() {
               onLoadScenario={loadInstructorScenario}
               simulationPaused={simulationPaused}
               onSimulationPausedChange={setSimulationPaused}
+              speed={simulationSpeed}
+              setSpeed={speed => { if (isSimulationSpeed(speed)) setSimulationSpeed(speed) }}
               physiologyMeasurements={physiologyMeasurements}
               scenarioElapsedSeconds={scenarioElapsedTime}
               sessionMembers={teachingSession.members}

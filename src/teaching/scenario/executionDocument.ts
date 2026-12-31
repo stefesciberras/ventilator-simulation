@@ -11,6 +11,7 @@ export interface ScenarioCapabilities {
   product: ScenarioProductId
   variables: readonly string[]
   metrics: readonly string[]
+  monitoring?: readonly string[]
   actions: readonly string[]
   learnerChoices: readonly string[]
 }
@@ -63,7 +64,7 @@ export function prepareScenario(input: ExecutionDocument, caps: ScenarioCapabili
   for (const stage of document.stages) {
     if (!validId(stage.id) || stages.has(stage.id)) throw new Error('Invalid scenario stage ID.')
     stages.add(stage.id)
-    if (stage.appliedVariableIds?.some(id => !caps.variables.includes(id)) ||
+    if (stage.appliedVariableIds?.some(id => !caps.variables.includes(id) && !caps.monitoring?.includes(id)) ||
         Object.keys(stage.transitionOverrides ?? {}).some(id => !caps.variables.includes(id))) {
       throw new Error('Unsupported scenario variable.')
     }

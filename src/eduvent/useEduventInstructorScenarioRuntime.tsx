@@ -15,6 +15,8 @@ import {
   type InstructorPresetRow,
   type InstructorScenarioSnapshot,
 } from '../instructorAccount'
+import { executionDocument, scenarioCapabilities } from '../teaching/scenario/executionDocument'
+import { createRuntimeAwareVentilatorAuthoringAdapter } from '../scenario-builder/modules/ventilator/runtimeModeAuthoringAdapter'
 import { useSharedSelfDirectedScenario } from '../teaching/scenario/useSharedSelfDirectedScenario'
 import { releaseSessionCaseMedia } from '../caseMedia'
 import { eduventTeachingHost, useTeachingPrompts } from '../teaching'
@@ -42,6 +44,8 @@ export interface EduventDynamicScenarioDiagnosticContext {
 
 interface RuntimeContext {
   current: InstructorScenarioSnapshot
+  paused?: boolean
+  speed?: number
   transitionState?: MvTransitionState
   measurements: PhysiologicalMeasurements
   members: SessionMemberRow[]
@@ -107,6 +111,9 @@ function definitionFor(preset: InstructorPresetRow): TeachingScenarioDefinition<
     id: preset.id,
     name: preset.name,
     description: preset.scenario.description,
+    revision: preset.updated_at,
+    schemaVersion: preset.scenario.schemaVersion,
+    supportedModes: (preset.scenario as InstructorScenarioSnapshot & { supportedModes?: TeachingScenarioDefinition<DynamicScenarioStage, DynamicScenarioTrigger>['supportedModes'] }).supportedModes,
     stages: stages.map((stage, index) => ({
       id: stage.id ?? `${preset.id}:stage:${index}`,
       name: stage.name || `Stage ${index + 1}`,
@@ -115,7 +122,7 @@ function definitionFor(preset: InstructorPresetRow): TeachingScenarioDefinition<
       notes: stage.comment,
       content: contentFor(stage),
     })),
-    branches: (preset.scenario.branches ?? []).map((branch) => ({ ...branch })),
+    branches: (preset.scenario.branches ?? []).map((branch, index) => ({ ...branch, id: branch.id ?? `${preset.id}:branch:${index}` })),
   }
 }
 
@@ -149,7 +156,7 @@ function presetForRestoredDefinition(
     name: definition.name,
     scenario: {
       ...firstStageSnapshot,
-      schemaVersion: inferredSchemaVersion,
+      schemaVersion: definition.schemaVersion ?? inferredSchemaVersion,
       kind: 'dynamic',
       description: definition.description ?? firstStageSnapshot.description,
       stages: definition.stages.map((stage) => stage.snapshot),
@@ -162,6 +169,12 @@ function presetForRestoredDefinition(
 
 export interface EduventScenarioRuntimeOptions {
   role: SessionRole
+  instructorId: string | null
+  checking: boolean
+  paused: boolean
+  setPaused: (value: boolean) => void
+  speed?: number
+  setSpeed?: (value: number) => void
   sessionId: string | null
   currentScenario: InstructorScenarioSnapshot
   sessionAlarms: ReturnType<typeof import('../configuration/useSessionAlarms').useSessionAlarms<'mv'>>
@@ -205,12 +218,17 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
         : saved && previous?.transitionState?.manual
           ? { manual: previous.transitionState.manual, time: saved.simulationTime } : undefined
       const authored = recovery?.stage ? context.scenario.stages[context.stageIndex].snapshot : stage
+      if (saved && previous?.paused !== undefined) options.setPaused(previous.paused)
+      if (saved && previous?.speed !== undefined) options.setSpeed?.(previous.speed)
       const next = applyDynamicStage(recovery?.stage && previous ? previous.current : currentRef.current, authored)
       options.onLoadScenario(next, {
         pauseSimulation: false,
-        resetScenarioClock: context.stageIndex === 0,
+        resetScenarioClock: context.stageIndex === 0 && !saved,
         stageTransition: context.stageIndex > 0 && !recovery?.manual ? authored : undefined,
-        recovery,
+        recovery: recovery ?? (saved && previous?.paused !== undefined ? { time: saved.simulationTime } : undefined),
+      })
+      if (context.checkpoint) context.checkpoint({
+        current: next, paused: options.paused, speed: options.speed, transitionState: options.readTransition(),
       })
       ventInstructorBaselineRef.current = { ...next.ventilator }
       patientInstructorBaselineRef.current = { ...next.patient }
@@ -289,7 +307,21 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     },
   }), [options.onLoadScenario, options.scenarioActionEvent?.sequence, prompts.responses])
 
-  const runtime = useTeachingScenarioRuntime<DynamicScenarioStage, DynamicScenarioTrigger, RuntimeContext>(adapter)
+  const standalone = options.role === 'standalone' && !options.sessionId && !new URLSearchParams(location.search).has('assignment') &&
+    !new URLSearchParams(location.search).has('session')
+  const runtime = useTeachingScenarioRuntime<DynamicScenarioStage, DynamicScenarioTrigger, RuntimeContext>(adapter, true, standalone ? {
+    product: 'mv', instructorId: options.instructorId, checking: options.checking,
+    prepare: definition => {
+      const preset = presetForRestoredDefinition(definition)
+      if (!preset) throw new Error('Invalid MV scenario.')
+      const studio = createRuntimeAwareVentilatorAuthoringAdapter(preset.scenario)
+      // Use the active preset's schema, not the static snapshot's version.
+      const source = { ...preset.scenario, supportedModes: definition.supportedModes,
+        schemaVersion: definition.schemaVersion ?? (definition.stages.some(s => s.triggers.length) ? 8 : 9) }
+      const document = executionDocument(studio, definition.name, source)
+      return { document, capabilities: scenarioCapabilities(studio, [], []) }
+    },
+  } : undefined)
   const currentStageId = runtime.stage?.id
   const pathDriven = (activePreset?.scenario.schemaVersion ?? 0) >= 9
   const finalStage = Boolean(runtime.scenario && runtime.stage && (pathDriven
@@ -313,7 +345,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
       options.sessionAlarms.enter(run.alarmScope, run.alarmDefaults)
       selfDirectedRef.current = true
       setActivePreset(preset)
-      if (runtime.status === 'idle') await runtime.start(definitionFor(preset), 0)
+      if (runtime.status === 'idle') await runtime.start(definitionFor(preset), 0, false)
       options.onDynamicScenarioStarted?.()
     },
     onError: options.onDynamicScenarioStarted,
@@ -338,7 +370,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
 
   const start = async (preset: InstructorPresetRow, launchOptions?: { createInstructorSession?: boolean }) => {
     const definition = definitionFor(preset)
-    if (!definition.stages.length) return
+    if (!definition.stages.length || !options.instructorId || preset.instructor_id !== options.instructorId) return
     setActivePreset(preset)
     if (selfDirectedRef.current) options.sessionAlarms.leave()
     selfDirected.detach()
@@ -347,14 +379,19 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     if (options.role === 'standalone' && launchOptions?.createInstructorSession !== false) {
       await options.onStartInstructorSession(applyDynamicStage(options.currentScenario, definition.stages[0].snapshot))
     }
-    await runtime.start(definition, options.role === 'standalone' ? 0 : options.scenarioElapsedSeconds)
+    const local = options.role === 'standalone' && launchOptions?.createInstructorSession === false
+    if (!await runtime.start(definition, options.role === 'standalone' ? 0 : options.scenarioElapsedSeconds, local)) {
+      setActivePreset(null)
+      return
+    }
     options.onDynamicScenarioStarted?.()
   }
 
   useEffect(() => {
-    if (runtime.status !== 'running') return
+    if (runtime.status !== 'running' && !runtime.standalone) return
     void runtime.evaluate({
       current: options.currentScenario,
+      paused: runtime.standalone ? options.paused : undefined, speed: runtime.standalone ? options.speed : undefined,
       transitionState: options.readTransition(),
       measurements: options.physiologyMeasurements,
       members: options.sessionMembers,
@@ -365,7 +402,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
       mediaEnded: mediaState.ended,
       mediaAcknowledged: mediaState.acknowledged,
     }, options.scenarioElapsedSeconds)
-  }, [runtime.status, runtime.stageIndex, options.currentScenario, options.physiologyMeasurements, options.sessionMembers, options.scenarioElapsedSeconds, options.scenarioActionEvent, questionState, mediaState])
+  }, [runtime.status, runtime.stageIndex, runtime.standalone?.visit, options.paused, options.speed, options.currentScenario, options.physiologyMeasurements, options.sessionMembers, options.scenarioElapsedSeconds, options.scenarioActionEvent, questionState, mediaState])
 
   useEffect(() => {
     const stage = runtime.stage?.snapshot
@@ -433,13 +470,17 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
         id: branch.id ?? `${currentStageId}:branch:${index}`,
         label: branch.label?.trim() || 'Choose path',
         targetLabel: runtime.scenario?.stages.find((stage) => stage.id === branch.toStageId)?.name,
-        onSelect: async () => { await runtime.goToStage(branch.toStageId, options.scenarioElapsedSeconds) },
+        onSelect: async () => {
+          if (runtime.standalone && branch.id) await runtime.standalone.choose(branch.id)
+          else await runtime.goToStage(branch.toStageId, options.scenarioElapsedSeconds)
+        },
       }))
-  }, [runtime.scenario, currentStageId, options.scenarioElapsedSeconds])
+  }, [runtime.scenario, runtime.standalone, currentStageId, options.scenarioElapsedSeconds])
 
   const previousStage = runtime.scenario && runtime.stageIndex > 0 ? runtime.scenario.stages[runtime.stageIndex - 1] : null
   const runtimePanel = activePreset && runtime.stage && runtime.status !== 'idle' ? <SharedScenarioRuntimePanel
-    key={selfDirectedRun?.runId}
+    key={selfDirectedRun?.runId ?? runtime.standalone?.runId}
+    standalone={runtime.standalone}
     assessmentRunId={selfDirectedRun?.runId}
     scenarioName={activePreset.name}
     stageName={runtime.stage.name}
@@ -448,9 +489,9 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     notes={runtime.stage.notes}
     content={runtime.stage.content}
     selfDirected={Boolean(selfDirectedRun)}
-    complete={Boolean(selfDirectedRun) && finalStage}
+    complete={runtime.standalone ? runtime.status === 'complete' : Boolean(selfDirectedRun) && finalStage}
     completionMessage="You have reached an endpoint in this scenario."
-    manualAdvanceAvailable={!pathDriven && !finalStage && runtime.stage.triggers.some((trigger) => trigger.type === 'manual')}
+    manualAdvanceAvailable={(runtime.standalone ? !finalStage : !pathDriven && !finalStage) && runtime.stage.triggers.some((trigger) => trigger.type === 'manual')}
     onAdvance={async () => { await runtime.advance(options.scenarioElapsedSeconds) }}
     previousAvailable={Boolean(previousStage) && options.role === 'instructor'}
     onPrevious={previousStage ? async () => { await runtime.goToStage(previousStage.id, options.scenarioElapsedSeconds) } : undefined}
@@ -466,7 +507,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     runtime,
     start,
     close,
-    runtimeNode: options.runtimeHost && runtimePanel ? createPortal(runtimePanel, options.runtimeHost) : runtimePanel,
+    runtimeNode: runtime.error ? <div role="alert">{runtime.error}</div> : options.runtimeHost && runtimePanel ? createPortal(runtimePanel, options.runtimeHost) : runtimePanel,
     selfDirectedError: selfDirected.error,
   }
 }

@@ -38,7 +38,7 @@ const bundle = await build({
       reset: () => resetSimulation(location.pathname.endsWith('/icu') ? 'LoppjuSIM-ICU' : 'LoppjuSIM-Anaesth'),
       atropine: () => activateAction(FALLBACK_ANA_ACTIONS.find(action => action.id === 'atropine')),
       // Stub only the account and scenario service, not the launcher or runtime.
-      scenario: assignment => {
+      scenario: (assignment, custom) => {
         const patient = { ...DEFAULT_MONITOR_STATE, heartRate: 120, systolicPressure: 140,
           diastolicPressure: 80, spo2: 92, peripheralPerfusion: 0.6, temperatureC: 35.8 }
         const scenario = createStaticEdumonScenario('case-1', 'Case', {
@@ -56,6 +56,13 @@ const bundle = await build({
           transition: { mode: 'immediate' }, transitionOverrides: undefined,
           snapshot: { ...stage.snapshot, patient: { ...patient, heartRate: 90, temperatureC: 36.6 } },
         })
+        if (!assignment && location.pathname.endsWith('/icu')) {
+          for (const item of scenario.definition.stages) {
+            delete item.snapshot.monitoring
+            item.appliedVariableIds = item.appliedVariableIds.filter(id => id !== 'monitorTemperature')
+          }
+        }
+        if (custom) custom(scenario)
         const user = { id: window.learner ?? 'test', is_anonymous: assignment, email: assignment ? undefined : 'test@example.invalid' }
         supabase.auth.getSession = async () => ({ data: { session: { user, access_token: 'test' } }, error: null })
         supabase.auth.getUser = async () => ({ data: { user }, error: null })
@@ -70,7 +77,7 @@ const bundle = await build({
           supabase.from = table => {
             if (table !== 'instructor_presets') return from(table)
             const query = { select: () => query, eq: () => query, order: async () => ({
-              error: null, data: [{ id: 'case-1', name: 'Case', scenario }],
+              error: null, data: [{ id: 'case-1', name: 'Case', scenario, instructor_id: user.id, updated_at: 'revision-1' }],
             }) }
             return query
           }
@@ -213,7 +220,9 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   if (module === 'icu') w.fixture.ituLibrary()
   if (role === 'instructor') auth()
   if (remote?.exchange) w.fixture.catalogue()
-  if (search) w.fixture.scenario(search.startsWith('?assignment='))
+  const savedCase = local['loppjusim.scenario-runtime:/edumon/' + module]
+  if (search || (savedCase && !role && !remote?.signedOut)) w.fixture.scenario(search.startsWith('?assignment='), remote?.scenario)
+  if (remote?.standaloneTest) w.fixture.catalogue()
   const shown = []
   const observer = new w.MutationObserver(() => {
     const value = w.document.querySelector('.edumon-value-bis .edumon-value-main')?.textContent
@@ -221,10 +230,10 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   })
   observer.observe(w.document.body, { childList: true, subtree: true, characterData: true })
   const wait = ms => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
-  act(() => { mount() })
+  await act(async () => { mount() })
   await wait(35)
   if (remote?.exchange) await wait(10)
-  if (search) await wait(0)
+  if (search || savedCase) await wait(0)
   // The same layout must be mounted for every role and scenario entry point.
   const layout = w.document.querySelector('.edumon-monitor-body.monitor-rows')
   assert.ok(layout?.querySelector(':scope > .waveforms') && layout.querySelector(':scope > .metrics-panel'),
@@ -253,6 +262,8 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   const pulse = () => Number(w.document.querySelector('.edumon-value-ecg .edumon-value-main').textContent)
   return {
     input, change, wait, advance, values, pulse, temperature, reading, systolic, captions, couple,
+    page: w, act, click: selector => act(async () => w.document.querySelector(selector).click()),
+    savedCase: () => JSON.parse(w.localStorage.getItem('loppjusim.scenario-runtime:/edumon/' + module)),
     effective: () => w.effectivePatient,
     patient: () => w.patient, firstDepth: w.firstDepth, firstHR: w.firstHR,
     changeDepth: value => act(async () => w.changeDepth(value)),

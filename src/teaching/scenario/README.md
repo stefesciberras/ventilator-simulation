@@ -2,7 +2,41 @@
 
 Shared scenario runtime, product registry, and product-aware saved-scenario persistence for EDUVENT and EDUMON.
 
-## Step 4B — execution contract (not yet connected to the apps)
+## Step 4C — supervised Standalone
+
+MV, Anaesth and ITU use the same local command boundary in [standalone.ts](standalone.ts)
+and [runtimeCore.ts](runtimeCore.ts). Start a saved scenario as its signed-in instructor
+in Standalone. The product adapter supplies the Studio document, supported controls and
+native trigger predicates. The runner resolves all observations in a frame together.
+A manual path is a choice. Holding a clinical trigger requests the authored action once;
+holding a non-clinical condition is an override, not a dose or an answer. The existing
+time-trigger pause and simulation pause remain separate. No new simulator controls.
+
+- **Recovery:** the existing v2 record retains the pinned definition, revision, run identity,
+  ordered command IDs, current visit, first answers and product checkpoint. The tab marker
+  and signed-in instructor must match. A restart is a new run. Existing age limits apply.
+  Old records retain the compatibility path. The current case is not replaced by an edited
+  library copy on reload.
+- **Interruption:** write a pending marker before applying an entry. Save the resulting stage
+  and product state before removing it. If the receipt is already committed, restore it;
+  otherwise stop and ask the instructor to check the patient and Session Log. Never replay
+  a possibly applied intervention. This is local recovery, not a cross-tab lock or a
+  transaction spanning the browser and the logger.
+- **Product state:** MV retains the existing transition/clock path. EDUMON imports drug
+  instances and separately validates active events against the product catalogue. Display
+  masks apply on entry only; the instructor's subsequent display choices survive refresh.
+  Historical actions are not reissued. A missing or invalid event definition rejects recovery.
+- **Journal:** record a single stage entry or completion per command ID in the existing Session
+  Log. Clinical actions retain their normal action records. The panel derives the MCQ score
+  from accepted first answers, not the number of visits. Polls do not count.
+- **Scope:** this does not change linked Simulation, Classroom or Remote execution. Their
+  existing paths are retained. The next step is 4D, authoritative V3 execution in Anaesth.
+
+Run `node scripts/standalone-scenario-regression.mjs`, `node scripts/mv-transition-recovery-regression.mjs`
+and `node scripts/scenario-execution-contract-regression.mjs` for focused checks.
+Use `npm run verify` and `npm run test:geometry` for the full build gate.
+
+## Step 4B — execution contract
 
 The existing React runner and the new contract both call [the same resolver](resolveTransition.ts).
 Branches precede linear stage triggers. Lower numeric priority wins, with ties in document order.
@@ -55,8 +89,5 @@ Restoring the checkpoint emits no entry or clinical action. This is a new schema
 of existing live recovery data. IDs are retained for the run; storage limits remain an integration
 decision. The contract handles one in-memory writer, not concurrent ownership or durable delivery.
 
-**Next:** 4C connects Standalone to the product runtime, existing logger and live recovery.
-The integration must coordinate checkpoint and effect acknowledgement, including failures between
-the two, before claiming exactly-once delivery. 4D adds the authoritative V3 boundary. Classroom
-and Remote policy tests do not imply live availability. Run
-`node scripts/scenario-execution-contract-regression.mjs` for the focused contract fixtures.
+The integration must coordinate checkpoint and effect acknowledgement before claiming
+exactly-once delivery. Classroom and Remote policy tests do not imply live availability.
