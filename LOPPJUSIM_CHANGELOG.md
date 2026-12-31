@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.52 — Step 4B: common scenario execution contract (31 December 2026)
+
+- Add a [shared scenario contract](src/teaching/scenario/README.md#step-4b--execution-contract-not-yet-connected-to-the-apps) for run identity, authority, ordered commands, stage visits and recovery. Separate observed actions, instructor overrides and explicit execution requests. Keep the existing branch resolver and first-answer scoring.
+- Validate MV, Anaesth and ITU documents without adding editor-only continuation paths. Test current and legacy formats, actor filters, priority, ANY/ALL, loops, terminal questions, duplicate commands and per-learner isolation.
+- Contract and fixtures only. No live scenario wiring, changes to existing permissions, clinical engines, alarms, layout, transport or deployed services.
+
 ## 1.3.1.51 — Step 3E: Simulation regression verification (31 December 2026)
 
 - Fix the mobile suspension regression from [Build #1269](https://github.com/stefesciberras/ventilator-simulation/actions/runs/52931564041). The test now waits for the held follow response rather than counting event-loop turns. It drains the pending request before checking timer cleanup and preserves the original failure.

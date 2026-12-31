@@ -21,6 +21,7 @@
     "session-regressions-nov2.mjs",
     "session-recovery-replacement-regression.mjs",
     "scenario-recovery-window-regression.mjs",
+    "scenario-execution-contract-regression.mjs",
     "simulation-authority-regressions-nov3.mjs",
     "ana-session-recovery-reset-details-regression.mjs",
     "candidate-presentation-regression.mjs",

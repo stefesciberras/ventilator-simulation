@@ -13,7 +13,10 @@ import type {
 } from './domain'
 import { setScenarioRuntimeTriggerInfo, type ScenarioRuntimeTriggerInfo } from './runtimeUiState'
 import { LOPPJUSIM_RUN_SCENARIO_EVENT } from '../../core/platformEvents'
+import { resolveTeachingScenarioTransition } from './resolveTransition'
 import { scenarioStorageKey } from '../../core/localRunScope'
+
+export { resolveTeachingScenarioTransition, type TeachingScenarioTransitionResolution } from './resolveTransition'
 
 export type TeachingScenarioMediaContent = ScenarioMediaContent
 export type TeachingScenarioQuestionContent = ScenarioQuestionContent
@@ -51,11 +54,6 @@ export interface TeachingScenarioRunEventDetail<TSnapshot, TTrigger> {
   definition: TeachingScenarioDefinition<TSnapshot, TTrigger>
   simulationTime?: number
 }
-
-export type TeachingScenarioTransitionResolution =
-  | { kind: 'branch'; toStageId: string }
-  | { kind: 'advance' }
-  | null
 
 export const SCENARIO_RECOVERY_AUTO_RESUME_MS = 5 * 60 * 1000
 export const SCENARIO_RECOVERY_EXPIRY_MS = 60 * 60 * 1000
@@ -167,28 +165,6 @@ function describeTrigger(
 function recoveryAgeLabel(ageMs: number) {
   const minutes = Math.max(1, Math.round(ageMs / 60000))
   return minutes === 1 ? '1 minute' : `${minutes} minutes`
-}
-
-/** Branches take priority over linear advancement; product adapters own trigger semantics. */
-export function resolveTeachingScenarioTransition<TTrigger>({
-  stageTriggers,
-  branches = [],
-  triggerMatches,
-}: {
-  stageTriggers: readonly TTrigger[]
-  branches?: readonly TeachingScenarioBranch<TTrigger>[]
-  triggerMatches: (trigger: TTrigger) => boolean
-}): TeachingScenarioTransitionResolution {
-  const matchedBranch = [...branches]
-    .filter((branch) => branch.enabled !== false)
-    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
-    .find((branch) => {
-      const triggers = branch.triggers?.length ? branch.triggers : branch.trigger != null ? [branch.trigger] : []
-      if (!triggers.length) return false
-      return branch.triggerMode === 'all' ? triggers.every(triggerMatches) : triggers.some(triggerMatches)
-    })
-  if (matchedBranch) return { kind: 'branch', toStageId: matchedBranch.toStageId }
-  return stageTriggers.some(triggerMatches) ? { kind: 'advance' } : null
 }
 
 /** Product-neutral scenario sequencer with short-term crash/refresh recovery. */

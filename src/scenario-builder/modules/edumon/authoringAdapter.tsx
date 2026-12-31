@@ -232,7 +232,7 @@ export function createEdumonAuthoringAdapter(product: EdumonScenarioProduct, pro
     },
     actionParameters: actionVariables.map((variable) => ({ id: variable.id, label: `${variable.label} changed`, group: variable.group })),
     renderSnapshotEditor: (snapshot, onChange, options): ReactNode => <SnapshotEditor product={product} snapshot={snapshot} onChange={onChange} appliedVariableIds={options?.appliedVariableIds} onAppliedVariableIdsChange={options?.onAppliedVariableIdsChange} />,
-    toDocument: (name, scenario) => ({
+    toDocument: (name, scenario, options) => ({
       schemaVersion: 1,
       product,
       name,
@@ -247,14 +247,15 @@ export function createEdumonAuthoringAdapter(product: EdumonScenarioProduct, pro
         appliedVariableIds: normalizeLegacyAppliedVariableIds(stage.appliedVariableIds) ?? [...appliedIds],
         transition: stage.transition ?? { mode: 'immediate' as const },
         transitionOverrides: stage.transitionOverrides ?? {},
-        triggers: [],
+        // Execution uses authored stage triggers, not the editor's visual Continue paths.
+        triggers: options?.execution ? stage.triggers.map(toSharedTrigger) : [],
         media: stage.content?.kind === 'media' ? stage.content.media : undefined,
         question: stage.content?.kind === 'question' ? stage.content.question : undefined,
       })),
       branches: [
         ...(scenario.definition.branches ?? []).map((branch, index) => ({
           id: branch.id ?? `branch-${index}`,
-          fromStageId: branch.fromStageId ?? scenario.definition.stages[0]?.id ?? '',
+          fromStageId: branch.fromStageId ?? (options?.execution ? '' : scenario.definition.stages[0]?.id ?? ''),
           toStageId: branch.toStageId,
           trigger: toSharedTrigger(branch.trigger),
           triggers: (branch.triggers?.length ? branch.triggers : [branch.trigger]).map(toSharedTrigger),
@@ -263,7 +264,7 @@ export function createEdumonAuthoringAdapter(product: EdumonScenarioProduct, pro
           label: branch.label,
           enabled: branch.enabled,
         })),
-        ...scenario.definition.stages.slice(0, -1).map((stage, index) => {
+        ...(options?.execution ? [] : scenario.definition.stages.slice(0, -1)).map((stage, index) => {
           const triggers = stage.triggers.length ? stage.triggers.map(toSharedTrigger) : [{ id: crypto.randomUUID(), type: 'manual' as const }]
           return { id: `continue-${stage.id}`, fromStageId: stage.id, toStageId: scenario.definition.stages[index + 1].id, trigger: triggers[0], triggers, triggerMode: 'any' as const, priority: 1000 + index, label: 'Continue', enabled: true }
         }),
