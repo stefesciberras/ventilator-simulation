@@ -1,5 +1,7 @@
 # Anaesth Simulation synchronisation matrix
 
+**v1.3.1.50 · 31 December 2026** — [Candidate display commands](SESSION_ARCHITECTURE_V3.md#13150--one-way-candidate-display-commands) add an instructor-only Show/Hide action for each of the four extra monitors in linked Anaesth Simulation. The existing local buttons remain independent. No candidate visibility is sent back.
+
 **Step 8G · 30 December 2026 · v1.3.1.46** — [Active transition recovery](SESSION_ARCHITECTURE_V3.md#13146--step-8g-recover-a-transition-before-the-first-samples). Targets and ramp origins travel together; measured values are computed locally.
 
 | Product | Standalone | Simulation | Classroom | Remote |
@@ -132,7 +134,7 @@ Source keys in the tables refer to these entry points:
 | QR, link selection, copy link | Lobby / Entry | Room.ticket and Lobby copy state | Yes | No | Working | I→C invitation | Lifecycle | Reuse until expiry, replacement or end; copy feedback stays local |
 | Open link / scan / direct entry | Lobby / Entry | Room.candidate, tab sessionStorage | No | Yes | Working, no name | C→Room | Lifecycle | Keep claim only after join; legacy six-character name prompt is unrelated |
 | Open connected monitor / return to Lobby | Lobby / App | Entry.monitorLink | Yes | Yes | Working | Local navigation | Lifecycle | Reuse same role and connection context, not a new clinical run |
-| Retry, presence, refresh, rejoin | Lobby / Link | Room leases and reconnectClaim | Yes | Yes | Settings only | Both | Lifecycle | Latest claim wins; reattach fences old writer; no automatic intervention replay |
+| Retry, presence, refresh, rejoin | Lobby / Link | Room leases and reconnectClaim | Yes | Yes | Settings and scoped display commands | Both | Lifecycle | Latest claim wins; reattach fences old writer; no automatic intervention replay |
 | Leave session | CandidateLobby | Room.candidate | No | Yes | Working | C→Room | Lifecycle | Clear claim and pending requests, not invitation or accepted patient state |
 | Replace invitation / cancel | InstructorLobby | Room.revision / confirmation | Yes | No | Working | I→Room | Lifecycle | Revoke old ticket and claims; preserve session and settings; cancel local |
 | End session / cancel | InstructorLobby | Room / confirmation | Yes | No | Working | I→Room | Lifecycle | Delete room and invalidate all traffic; no deferred retries |
@@ -253,9 +255,9 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 | Apnoea (apnoea) | Actions.trigger | Runtime.activeToggleActions | Yes | Yes\* | I→C; Both† if granted | I→C; Both† if granted | Start / stop | Restore running state, onset, intensity and release tail; never replay a toggle |
 | Curare Cleft (diaphragm-return) | Actions.trigger | Runtime.activeEffects | Yes | Yes\* | I→C; Both† if granted | I→C; Both† if granted | Momentary | Retain distinct dose/event IDs and live effects; skip expired history |
 | Bronchospasm (bronchospasm) | Actions.trigger | Runtime.activeToggleActions | Yes | Yes\* | I→C; Both† if granted | I→C; Both† if granted | Start / stop + severity | Restore running state, onset, intensity and release tail; never replay a toggle |
-| Inv BP (monitor-inv-bp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh |
-| BIS (monitor-bis) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh |
-| Temp (monitor-temp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh |
+| Inv BP (monitor-inv-bp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh; see separate Candidate display commands |
+| BIS (monitor-bis) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh; see separate Candidate display commands |
+| Temp (monitor-temp) | Actions.trigger | Runtime + Displays | Yes | Yes\* | Local | Local | Display toggle | Both roles restore their own selection on same-tab refresh; see separate Candidate display commands |
 
 | Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
 |---|---|---|---|---|---|---|---|---|
@@ -271,9 +273,10 @@ The table enumerates the 32 built-in fallback definitions, not an assertion abou
 
 | Control | Component | State owner | I | C | Current | Target | Class | Recovery / dependency |
 |---|---|---|---|---|---|---|---|---|
+| Candidate display: Inv BP, BIS, EtCO₂, Temp | Actions → Monitoring | V3 room command; candidate visibility | Yes | No | I→C | I→C | Show / Hide | One application per revision. Local overrides survive refresh until a new command. Reset and replacement discard old commands. |
 | Show invasive BP checkbox | Panel / patient-control-cleanup.css | showInvasiveBloodPressure and DOM attribute | No | No | Hidden | Local | Legacy preference | Hidden by CSS in main.tsx; keep hidden, preserve its existing alarm gate |
 | Inv BP / BIS / Temp instructor-only copies | Actions.renderInstructorOnlyMonitors | Displays.INSTRUCTOR_ONLY_MONITORS | Teaching only | No | Legacy only | Local | Preference | Keep instructor-only overrides independent from shared switches; no new panel |
-| EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Both roles restore their own local switch on refresh. The separate scenario setting is unchanged. |
+| EtCO₂ / capnography button | Displays.syncCapnographyButton | Local display set / DOM bridge | Yes | Yes\* | Local | Local control; I→C for scenario | Display toggle | Both roles restore their own local switch on refresh. The separate scenario setting is unchanged. See also Candidate display commands. |
 | BIS value / trend | EdumonBisTrend | Single workspace owner | Read | Read | Instructor seed plus local sample | Same | Runtime | Index, displayed sample, time, phase and jitter recover. Latest valid sample wins. Visibility and history remain local; no new publication. |
 | Temperature, capnography and ART | EdumonTemperatureSurface / EdumonCapnographySurface | Local measurement and display hooks | Read | Read | Local | Local derived | Runtime | Both roles restore local visibility on refresh. |
 | TOF stimulation / measure | Gas.startTofMeasurement | tofMeasuring, tofTimerRef, tofReading | Yes | Yes | C→I only | C→I only | Measurement | Instructor measurements stay local. Candidate press highlights the instructor tile; the result updates it once. Restore completed readings only, scoped to the current simulation and reset |

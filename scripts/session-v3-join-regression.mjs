@@ -251,6 +251,23 @@ try {
   assert.equal((await request('publish', post, 200)).sequence, 1)
   assert.deepEqual(await follow(0), { online: true, sequence: 1, snapshot: settings })
   assert.deepEqual(await follow(1), { online: true, sequence: 1 })
+  // The writer, not the invitation or a role supplied by the browser,
+  // authorises these commands. Unknown keys cannot change clinical settings.
+  const display = (await request('publish', { ...post, candidateDisplay: true }, 200)).candidateDisplay
+  const displayRequest = { scope: display.scope, generation: 0, revision: 1, changes: { 'monitor-inv-bp': true } }
+  await request('follow', { ...member, sequence: 1, candidateDisplay: displayRequest }, 400)
+  await request('publish', { ...post, writer: winner.claim, candidateDisplay: displayRequest }, 410)
+  for (const changes of [{}, { 'monitor-bis': 1 }, { 'monitor-temp': 'true' }, { 'monitor-inv-bp': true, paused: true },
+    { 'monitor-unknown': true }, { heartRate: 60 }, { 'monitor-capnography': null }, ['monitor-bis']])
+    await request('publish', { ...post, candidateDisplay: { ...displayRequest, changes } }, 400)
+  for (const invalid of [{ ...displayRequest, generation: -1 }, { ...displayRequest, revision: 0 },
+    { ...displayRequest, scope: 'bad' }, { ...displayRequest, role: 'instructor' }])
+    await request('publish', { ...post, candidateDisplay: invalid }, 400)
+  const acceptedDisplay = await request('publish', { ...post, candidateDisplay: displayRequest }, 200)
+  assert.equal(acceptedDisplay.sequence, 1)
+  assert.deepEqual(acceptedDisplay.candidateDisplay.commands, { 'monitor-inv-bp': { revision: 1, enabled: true } })
+  assert.deepEqual((await follow(1)).candidateDisplay, acceptedDisplay.candidateDisplay)
+  assert.deepEqual((await request('publish', { ...post, candidateDisplay: displayRequest }, 200)).candidateDisplay, acceptedDisplay.candidateDisplay)
   // Exercise the real gateway and room. Only publish can commit a limit change.
   const values = { ...edumonAlarmLimits.defaults, heartRateLow: 45, heartRateHigh: 130, mapLow: 55, mapHigh: 105, spo2Low: 92, spo2High: 100 }
   const limits = { revision: 0, values }
@@ -362,6 +379,10 @@ try {
   await request('join', reopened, 200)
   await follow(0, 410)
   const reconnected = await request('follow', { room, claim: reopened.claim, sequence: 0 }, 200)
+  assert.equal(reconnected.candidateDisplay, undefined)
+  const staleDisplay = await request('publish', { room, session, writer: recovered.writer, sequence: recovered.sequence, candidateDisplay: displayRequest }, 200)
+  assert.notEqual(staleDisplay.candidateDisplay.scope, display.scope)
+  assert.equal(staleDisplay.candidateDisplay.revision, 0)
   assert.deepEqual(reconnected.snapshot, paused)
   assert.equal((await request('observe', check, 200)).expires, created.expires)
   const replacement = await host('replace', { session, revision })
@@ -473,11 +494,20 @@ try {
   assert.deepEqual(reattached.snapshot.ramp, ramp)
   const restoredHost = { ...instructor, writer: reattached.writer, sequence: reattached.sequence }
   const attachedReply = await request('publish', restoredHost, 200)
+  const target = (await request('publish', { ...restoredHost, candidateDisplay: true }, 200)).candidateDisplay
+  const beforeReset = { scope: target.scope, generation: target.generation, revision: 1, changes: { 'monitor-bis': true } }
+  await request('publish', { ...restoredHost, candidateDisplay: beforeReset }, 200)
+  assert.equal((await request('follow', candidate, 200)).candidateDisplay.commands['monitor-bis'].enabled, true)
   const transitionReset = crypto.randomUUID()
   const restarted = await request('publish', { ...restoredHost,
+    candidateDisplay: beforeReset,
     interventions: { ...instructor.interventions, scope: attachedReply.interventions.scope, reset: transitionReset },
   }, 200)
   assert.equal(restarted.interventions.reset, transitionReset)
+  assert.equal(restarted.candidateDisplay.generation, 1)
+  assert.equal(restarted.candidateDisplay.revision, 0)
+  assert.equal((await request('follow', candidate, 200)).candidateDisplay, undefined)
+  assert.equal((await request('publish', { ...restoredHost, candidateDisplay: beforeReset }, 200)).candidateDisplay.revision, 0)
   assert.equal((await host('attach', { session: opened.session })).snapshot.ramp, undefined)
   await host('end', { session: opened.session })
   console.log('Anaesth V3 gateway: live clock, pause, recovery and writer authority with full monitor data passed.')
@@ -1076,6 +1106,86 @@ assert.equal(timers.size, 0)
 console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')
 
 await call('end', { session: activeRoom.session })
+// Use the real poll loops and tab-local monitor store. Only the candidate
+// applies commands, and a new command for one display cannot replay another.
+{
+  const room = await (await call('start', {})).json()
+  const claim = key()
+  await call('join', { claim, ticket: room.ticket })
+  const host = { role: 'instructor', session: room.session, room: room.room }
+  const guest = { role: 'candidate', claim, room: room.room }
+  let instructor = monitor(host, snapshot)
+  let follower = monitor(guest, snapshot)
+  let local = candidateMonitor(room.room, 0)
+  let detach = local.attach(defs)
+  const apply = () => local.applyDisplay(follower.status.candidateDisplay)
+  const all = [...displayIds, capnography]
+  await cycle()
+  await cycle()
+  assert.equal(instructor.status.candidateDisplay.revision, 0)
+  follower.setCandidateDisplay('monitor-bis', true)
+  await cycle()
+  assert.equal(stored.candidateDisplay.revision, 0)
+  const revision = stored.sequence
+  for (const id of all) instructor.setCandidateDisplay(id, true)
+  lose = 'publish'
+  await cycle()
+  assert.equal(stored.candidateDisplay.revision, 1)
+  assert.equal(stored.sequence, revision)
+  assert.deepEqual(stored.snapshot, snapshot)
+  assert.equal(stored.interventions, undefined)
+  expectDisplays([])
+  candidateMonitor(room.room, 0, 'instructor').applyDisplay(follower.status.candidateDisplay)
+  expectDisplays([])
+  apply()
+  expectDisplays(all)
+  const log = getActionRuntimeLog()
+  await cycle()
+  assert.equal(instructor.status.candidateDisplay.revision, 1)
+  apply()
+  assert.deepEqual(getActionRuntimeLog(), log)
+  activateAction(defs.find(d => d.id === 'monitor-inv-bp'))
+  setInstructorMonitorDisplay(capnography, false)
+  expectDisplays(['monitor-bis', 'monitor-temp'])
+  instructor.setCandidateDisplay('monitor-bis', false)
+  await cycle()
+  apply()
+  expectDisplays(['monitor-temp'])
+  detach()
+  clearDisplays()
+  follower.disconnect()
+  follower = monitor(guest, snapshot)
+  local = candidateMonitor(room.room, 0)
+  detach = local.attach(defs)
+  await cycle()
+  apply()
+  expectDisplays(['monitor-temp'])
+  // A repeated Show is a new intent even if the last command was also Show.
+  instructor.setCandidateDisplay('monitor-inv-bp', true)
+  instructor.setCandidateDisplay(capnography, true)
+  await cycle()
+  apply()
+  expectDisplays(['monitor-inv-bp', 'monitor-temp', capnography])
+  instructor.disconnect()
+  instructor = monitor(host, snapshot)
+  await cycle()
+  await cycle()
+  assert.equal(instructor.status.candidateDisplay.revision, 3)
+  instructor.setCandidateDisplay('monitor-temp', false)
+  instructor.setCandidateDisplay('monitor-inv-bp', false)
+  instructor.setCandidateDisplay(capnography, false)
+  await cycle()
+  await tick() // After reattachment the candidate polls before the instructor.
+  assert.equal(follower.status.candidateDisplay.revision, 4)
+  apply()
+  expectDisplays([])
+  detach()
+  instructor.disconnect()
+  follower.disconnect()
+  assert.equal(timers.size, 0)
+  await call('end', { session: room.session })
+}
+console.log('V3 candidate displays: one-way commands, lost reply, local overrides, repeat requests and refresh passed.')
 // A frozen tab may resume with a fulfilled request and a delayed timer. Neither
 // is evidence that the instructor is still present or the old settings are current.
 {

@@ -5,6 +5,7 @@ import type { SimulationActions } from '../session-management/useAnaesthConnecti
 import type { TeachingRole } from '../teaching/types'
 import { listEdusimActions, type EdusimActionDefinition, type EdusimActionEnvironment } from './actionLibrary'
 import { listCandidateActionPermissions, setCandidateActionPermission } from './sessionActionPermissions'
+import { ANAESTH_SCENARIO_MONITORING_CONTROLS } from './scenarioMonitoring'
 import {
   EDUMON_MONITOR_DISPLAY_ACTION_IDS,
   clearInstructorMonitorDisplays,
@@ -419,7 +420,7 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
 
   const hasDrugs = drugs.length > 0
   const hasEvents = clinicalEvents.length > 0
-  const hasMonitoring = monitoring.length > 0 || role === 'standalone' || role === 'instructor'
+  const hasMonitoring = monitoring.length > 0 || role === 'standalone' || role === 'instructor' || simulation?.role === 'instructor'
 
   return (
     <div className="edumon-actions-panel" aria-label="Clinical actions">
@@ -443,6 +444,27 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
         <div className="edumon-drug-classes">
           {renderMonitoringControls()}
           {renderInstructorOnlyMonitors()}
+          {simulation?.role === 'instructor' && <section className="edumon-drug-class" aria-label="Candidate display">
+            <h4>Candidate display</h4>
+            <small role="status">{!simulation.candidateDisplay ? 'Waiting for candidate monitor' :
+              Object.keys(simulation.candidateDisplay.commands).length ? 'Last command sent' : 'Ready'}</small>
+            <div className="edumon-candidate-displays">
+              {ANAESTH_SCENARIO_MONITORING_CONTROLS.map(({ actionId, actionName }) => (
+                <div key={actionId} role="group" aria-label={actionName}>
+                  <span>{actionName}</span>
+                  {[true, false].map(enabled => {
+                    const label = enabled ? 'Show' : 'Hide'
+                    const last = simulation.candidateDisplay?.commands[actionId]?.enabled === enabled
+                    return <button key={label} type="button" className={'edumon-action-button' + (last ? ' active' : '')}
+                      disabled={!simulation.candidateDisplay} aria-label={label + ' ' + actionName + ' on candidate display'}
+                      onClick={() => simulation.candidateDisplay?.set(actionId, enabled)}>
+                      {label}
+                    </button>
+                  })}
+                </div>
+              ))}
+            </div>
+          </section>}
         </div>
       </EdumonActionSection>}
     </div>

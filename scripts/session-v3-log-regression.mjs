@@ -11,7 +11,7 @@ const bundle = await build({
     import {createRoot} from 'react-dom/client'
     import {act} from 'react'
     import {EdumonApp} from './src/edumon/EdumonApp'
-    import {FALLBACK_ANA_ACTIONS} from './src/edumon/EdumonActionsPanel'
+    import {EdumonActionsPanel, FALLBACK_ANA_ACTIONS} from './src/edumon/EdumonActionsPanel'
     import {pinAnaesthCatalogue, createAnaesthActions} from './src/session-management/anaesthActions'
     import {createInterventionChannel} from './src/session-management/interventionChannel'
     import {monitorLink} from './src/session-management/simulationRoom'
@@ -24,6 +24,7 @@ const bundle = await build({
     import * as log from './src/teaching/session/sessionLog'
     const root = createRoot(document.querySelector('#root'))
     window.fixture = {
+      renderActions: simulation => root.render(<EdumonActionsPanel simulation={simulation}/>),
       act, log, mount: () => root.render(<EdumonApp/>), unmount: () => root.unmount(),
       limits: () => simulationAlarmLog(monitorLink()), recordStandaloneLimit,
       alarmChannel: () => createAlarmLimitsChannel(true, edumonAlarmLimits.defaults, () => {}, simulationAlarmLog(monitorLink())),
@@ -107,6 +108,28 @@ const limits = edumonAlarmLimits.definitions.map(({ lowKey, step }, i) => ({
 }))
 assert.equal(limits.length, 8)
 const host = await monitor('instructor')
+// Exercise the real Actions UI without a network or simulator session.
+const panel = await monitor('instructor')
+const controls = () => panel.document.querySelector('[aria-label="Candidate display"]')
+const renderActions = simulation => panel.act(async () => panel.renderActions(simulation))
+await renderActions({ role: 'instructor' })
+await panel.act(async () => panel.document.querySelector('[aria-label="Expand Monitoring"]').click())
+assert.equal(controls().querySelectorAll('button:disabled').length, 8)
+const sent = []
+const candidateDisplay = { commands: {}, set: (...args) => sent.push(args) }
+await renderActions({ role: 'instructor', candidateDisplay })
+for (const [label, id] of [['Inv BP', 'monitor-inv-bp'], ['BIS', 'monitor-bis'], ['EtCO₂', 'monitor-capnography'], ['Temp', 'monitor-temp']]) {
+  const buttons = controls().querySelectorAll('[aria-label="' + label + '"] button')
+  assert.deepEqual(Array.from(buttons, button => button.textContent), ['Show', 'Hide'])
+  for (const button of buttons) button.click()
+  assert.deepEqual(sent.splice(0), [[id, true], [id, false]])
+}
+await renderActions({ role: 'candidate' })
+assert.equal(controls(), null)
+await renderActions(undefined)
+assert.equal(controls(), null)
+await panel.close()
+console.log('V3 Actions: candidate display commands, connection gating and instructor-only controls passed.')
 assert.equal(host.log.getLocalSessionLogRun('anaesth'), room + '.instructor')
 const { runtime, channel } = await host.act(async () => host.actions())
 const scope = { session: room, epoch: 1, generation: 0, device: 'host' }
