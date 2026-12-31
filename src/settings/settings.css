@@ -5,9 +5,9 @@
   padding: clamp(14px, 4vw, 48px);
   line-height: 1.45;
 }
-.settings-shell { max-width: 1160px; margin: auto; }
+.settings-shell { max-width: 1280px; margin: auto; }
 .settings-header, .settings-toolbar, .settings-status, .settings-actions,
-.settings-products, .settings-revision, .settings-shell nav {
+.settings-products, .settings-revision {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -19,6 +19,34 @@
 .settings-shell h1 { font-size: clamp(28px, 4vw, 44px); letter-spacing: -.035em; margin: 0; }
 .settings-shell h1 small { font-size: 15px; font-weight: 500; letter-spacing: 0; color: #a8c0ce; }
 .settings-shell h2 { font-size: 21px; margin: 24px 0 12px; }
+.settings-layout {
+  display: grid;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 40px);
+  align-items: start;
+  margin-top: 24px;
+}
+.settings-sidebar {
+  position: sticky;
+  top: 16px;
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  padding: 8px;
+  background: #101b21;
+  border: 1px solid #2f424c;
+  border-radius: 14px;
+}
+.settings-sidebar nav { display: grid; gap: 4px; }
+.settings-sidebar button { width: 100%; text-align: left; }
+.settings-sidebar nav button { background: transparent; border-color: transparent; }
+.settings-sidebar nav button[aria-current] {
+  color: #a7eaff;
+  background: #1b3946;
+  border-color: #3e6e81;
+  font-weight: 650;
+}
+.settings-menu { display: none; }
+.settings-content > h2 { margin-top: 0; scroll-margin-top: 16px; }
 .settings-shell button, .settings-shell select, .settings-shell input {
   min-height: 44px;
   font: inherit;
@@ -87,11 +115,27 @@
 .settings-limit-row .settings-error { grid-column: 1 / -1; color: #ffc3b1; }
 .settings-grid :disabled { opacity: 1; color: #c5d6df; background: #17252d; }
 .settings-history { margin-top: 16px; }
-.settings-history summary { cursor: pointer; font-weight: 650; padding: 8px 0; }
+.settings-history h3 { font-size: 18px; margin: 0 0 12px; }
 .settings-revision { display: flex; }
 .settings-revision > span { flex: 1 1 160px; }
-@media (max-width: 820px) {
+@media (max-width: 1080px) {
   .settings-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .settings-sidebar { position: static; max-height: none; overflow: visible; padding: 0; border: 0; background: none; }
+  .settings-menu { display: flex; align-items: center; justify-content: space-between; }
+  .settings-menu::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .settings-menu[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+  .settings-sidebar nav { padding: 8px; margin-top: 6px; border-radius: 12px; background: #101b21; }
+  .settings-menu[aria-expanded="false"] + nav { display: none; }
   .settings-actions .settings-primary { margin-left: 0; }
   .settings-actions button { flex: 1 1 140px; }
 }

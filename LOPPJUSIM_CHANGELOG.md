@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.47 — Settings v0.5.0.2 (31 December 2026)
+
+- Give Configuration a persistent desktop sidebar and a collapsible mobile section list. Alarms opens first. General, Display, Network, Teaching and Simulation are placeholders only.
+- Move alarm revisions to History. Keep the same scope, permissions, simulator selection and unsaved edits while navigating. Viewing a revision is read-only; rollback still requires a clean editor and no saved draft.
+- Cover navigation, draft preservation, read-only access and rollback in the Settings regression. No new schema, migration or simulator changes. See [Configuration](docs/CONFIGURATION.md).
+
 ## 1.3.1.46 — Step 8G: active transition recovery (30 December 2026)
 
 - Seed the first monitor or integrator window from the saved point in a running transition, not the startup default or selected endpoint. Use the same preparation for local and accepted room state.
