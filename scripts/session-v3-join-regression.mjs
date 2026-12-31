@@ -221,6 +221,9 @@ try {
   })))
   assert.deepEqual(active.map(response => response.status).sort(), [200, 410])
   const winner = attempts[active.findIndex(response => response.status === 200)]
+  await request('join', attempts.find(attempt => attempt !== winner), 410)
+  await request('heartbeat', { room, claim: winner.claim, resume: 'yes' }, 400)
+  await request('heartbeat', { room, claim: winner.claim, resume: true }, 200)
   const member = { room, claim: winner.claim }
   const joined = await request('join', winner, 200)
   assert.deepEqual(joined, { joined: true, name: 'Candidate' })
@@ -508,13 +511,40 @@ assert.equal(stored.candidate, null)
 assert.equal((await call('follow', { claim, sequence: 0 })).status, 200)
 assert.equal(stored.candidate.change, undefined)
 stored.candidate.until = Date.now() - 1
-await call('join', { claim: key(), ticket: opened.ticket })
+const replacementClaim = key()
+await call('join', { claim: replacementClaim, ticket: opened.ticket })
 assert.equal((await call('follow', { claim, sequence: 0 })).status, 410)
+assert.equal((await call('join', { claim, ticket: opened.ticket })).status, 410, 'a late retry must not replace the new candidate')
+assert.equal((await call('heartbeat', { claim: replacementClaim })).status, 200)
+stored.candidate.until = Date.now() - 1
+assert.equal((await call('heartbeat', { claim, resume: true })).status, 410)
+assert.equal((await call('heartbeat', { claim: replacementClaim, resume: true })).status, 200, 'a suspended lobby should resume its own lease')
+stored.candidate.until = Date.now() - 1
+assert.equal((await call('leave', { claim: replacementClaim })).status, 200)
+assert.equal((await call('follow', { claim: replacementClaim, sequence: 0 })).status, 410)
+assert.equal((await call('heartbeat', { claim: replacementClaim, resume: true })).status, 410)
+assert.equal((await call('join', { claim, ticket: opened.ticket })).status, 410)
 stored.expires = Date.now() - 1
 await local.alarm()
 assert.equal(stored, null)
 assert.equal((await call('join', { claim, ticket: opened.ticket })).status, 410)
 console.log('V3 instructor verification, single candidate, replacement, expiry and disconnect checks passed.')
+
+// Never evict a displaced digest to make room for a retry. Only a new
+// invitation resets this bound, and it also invalidates the previous ticket.
+{
+  const room = await (await call('start', {})).json()
+  const current = { claim: key(), ticket: room.ticket }
+  await call('join', current)
+  stored.displacedClaims = Array.from({ length: 256 }, key)
+  assert.equal((await call('join', { claim: key(), ticket: room.ticket })).status, 429)
+  assert.equal((await call('join', current)).status, 200)
+  const replaced = await (await call('replace', { session: room.session, revision: room.revision })).json()
+  assert.equal(stored.displacedClaims, undefined)
+  assert.equal((await call('join', current)).status, 410)
+  assert.equal((await call('join', { claim: key(), ticket: replaced.ticket })).status, 200)
+  await call('end', { session: room.session })
+}
 
 // Exercise the browser's real invitation and request helpers with a tab-local store.
 const client = await build({
@@ -1046,6 +1076,80 @@ assert.equal(timers.size, 0)
 console.log('Anaesth two-way settings, instructor priority, retry, pause, recovery and fencing checks passed.')
 
 await call('end', { session: activeRoom.session })
+// A frozen tab may resume with a fulfilled request and a delayed timer. Neither
+// is evidence that the instructor is still present or the old settings are current.
+{
+  const room = await (await call('start', {})).json()
+  const claim = key()
+  await call('join', { claim, ticket: room.ticket })
+  const { writer } = await (await call('attach', { session: room.session })).json()
+  await call('publish', { session: room.session, writer, sequence: 1, snapshot: { ...snapshot, paused: false } })
+  const fetch = globalThis.fetch
+  const now = Date.now
+  let time = now()
+  Date.now = () => time
+  globalThis.window = new EventTarget()
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
+  const follows = []
+  let release
+  globalThis.fetch = async (url, opts) => {
+    follows.push(JSON.parse(opts.body))
+    const response = await fetch(url, opts)
+    if (follows.length === 2) await new Promise(resolve => { release = resolve })
+    return response
+  }
+  const screen = monitor({ role: 'candidate', room: room.room, claim }, snapshot)
+  try {
+    await tick()
+    assert.equal(screen.status.ready, true)
+    window.dispatchEvent(new Event('pageshow'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert.equal(screen.status.ready, true)
+    const pending = tick()
+    for (let i = 0; !release && i < 50; i++) await new Promise(resolve => setImmediate(resolve))
+    assert.ok(release, 'second follow must be in flight')
+    time += 46000
+    window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+    window.dispatchEvent(new Event('online'))
+    release()
+    await pending
+    assert.equal(screen.status.ready, false, 'a pre-suspension response cannot mark the candidate connected')
+    assert.equal(screen.settings.paused, true)
+    assert.equal(timers.size, 1)
+    const restored = await (await call('attach', { session: room.session })).json()
+    await call('publish', { session: room.session, writer: restored.writer, sequence: restored.sequence })
+    await tick()
+    assert.equal(follows[2].sequence, 0)
+    assert.equal(follows[2].claim, claim)
+    assert.equal(screen.status.ready, true)
+    assert.equal(screen.settings.paused, false)
+    screen.requestSetting({ setting: 'peep', value: 5 })
+    time += 9000
+    await tick()
+    assert.equal(follows[3].sequence, 0)
+    assert.equal(follows[3].change, undefined)
+    document.visibilityState = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert.equal(screen.status.ready, false)
+    await tick()
+    assert.equal(follows[4].sequence, 0)
+    await call('end', { session: room.session })
+    window.dispatchEvent(new Event('online'))
+    await tick()
+    assert.equal(screen.status.ended, true)
+    window.dispatchEvent(new Event('online'))
+    assert.equal(timers.size, 0)
+  } finally {
+    screen.disconnect()
+    window.dispatchEvent(new Event('online'))
+    assert.equal(timers.size, 0)
+    delete globalThis.window
+    delete globalThis.document
+    Date.now = now
+    globalThis.fetch = fetch
+  }
+}
+console.log('V3 suspension: stale reply, wake, missed lease, authoritative resync and terminal cleanup passed.')
 // Run the actual client loops with different tab preferences and a live room.
 {
   const started = await (await call('start', {})).json()

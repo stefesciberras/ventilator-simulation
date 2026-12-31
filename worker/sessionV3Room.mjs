@@ -1,4 +1,5 @@
 import { validMonitorPin } from '../src/configuration/monitorPin.mjs'
+import { MONITOR_LEASE_MS as instructorLease } from '../src/core/sessionV3Lease.mjs'
 import { readClock, recordClock, validClockRequest } from './sessionV3Clock.mjs'
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
@@ -8,7 +9,9 @@ import { validSnapshot, validSetting, settingValue } from '../src/session-manage
 const key = /^[a-f0-9]{64}$/
 const roomLifetime = 2 * 60 * 60 * 1000
 const lease = 45000
-const instructorLease = 8000
+// Bound replay protection per invitation without ever forgetting a displaced
+// claim while its ticket can still be presented.
+const maxDisplacedClaims = 256
 const reply = (value, status = 200) => Response.json(value, {
   status, headers: { 'cache-control': 'no-store' },
 })
@@ -88,12 +91,21 @@ export class SessionV3Room {
         }
         if (!room.ticket || await digest(input.ticket) !== room.ticket) return gone()
         const claim = await digest(input.claim)
-        // The link is reusable, but only the latest opening can follow the room.
-        // Retrying the same claim must not discard a pending ventilator change.
+        // A fresh opening gets a new claim. A delayed retry of an older opening
+        // must not take the slot back, even after the newer candidate leaves.
+        if (room.displacedClaims?.includes(claim)) return gone()
         if (room.candidate?.claim !== claim) {
+          const previous = room.candidate?.claim ?? room.reconnectClaim ?? room.leftClaim
+          if (previous && previous !== claim) {
+            room.displacedClaims ??= []
+            if (room.displacedClaims.length >= maxDisplacedClaims)
+              return reply({ error: 'Ask your instructor to replace the invitation.' }, 429)
+            room.displacedClaims.push(previous)
+          }
           fenceInterventions(room, 'candidate')
           room.candidate = { name: 'Candidate', claim, until: now + lease }
           delete room.reconnectClaim
+          delete room.leftClaim
         } else room.candidate.until = now + lease
         await this.storage.put('room', room)
         return reply({ joined: true, name: room.candidate.name })
@@ -101,11 +113,12 @@ export class SessionV3Room {
       if (action === 'heartbeat' || action === 'leave' || action === 'follow') {
         if (typeof input.claim !== 'string' || !key.test(input.claim)) return gone()
         const claim = await digest(input.claim)
-        if (!room.candidate && action === 'follow' && room.reconnectClaim === claim) {
-          room.candidate = { name: 'Candidate', claim, until: now + lease }
+        if (!room.candidate && room.reconnectClaim === claim) {
+          if (action === 'heartbeat' && input.resume !== true) return gone()
+          // A suspended tab may explicitly leave without first coming online.
+          if (action !== 'leave') room.candidate = { name: 'Candidate', claim, until: now + lease }
           delete room.reconnectClaim
-        }
-        if (room.candidate?.claim !== claim) return gone()
+        } else if (room.candidate?.claim !== claim) return gone()
         let interventions, nibp, tof, alarmLimits
         if (action === 'follow') {
           if (room.candidate.monitorUntil <= now || room.controller?.until <= now) {
@@ -135,6 +148,7 @@ export class SessionV3Room {
         }
         if (action === 'leave') {
           fenceInterventions(room, 'candidate')
+          room.leftClaim = claim
           room.candidate = null
         } else room.candidate.until = now + lease
         await this.storage.put('room', room)
@@ -233,6 +247,8 @@ export class SessionV3Room {
     room.revision++
     room.ticket = await digest(ticket)
     delete room.reconnectClaim
+    delete room.leftClaim
+    delete room.displacedClaims
     fenceInterventions(room, 'candidate')
     room.candidate = null
     await this.storage.put('room', room)

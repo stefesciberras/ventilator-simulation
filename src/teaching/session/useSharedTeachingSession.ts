@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
+import { startSessionPresence } from '../../core/sessionLifecycle'
 import { confirmedMembers } from './candidatePresence'
 import { setInstructorSessionRecovery } from './sessionRecoveryUiState'
 import type {
@@ -76,7 +77,7 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
   const sessionChannelRef = useRef<RealtimeChannel | null>(null)
   const memberChannelRef = useRef<RealtimeChannel | null>(null)
   const instructorHeartbeatRef = useRef<number | null>(null)
-  const candidateHeartbeatRef = useRef<number | null>(null)
+  const candidateHeartbeatRef = useRef<(() => void) | null>(null)
   const telemetryRef = useRef(getMemberTelemetry)
   const hostRef = useRef(host)
 
@@ -131,7 +132,7 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
   const terminateLocally = async (message: string | null, clearCandidate = false) => {
     const previousRole = roleRef.current
     if (instructorHeartbeatRef.current != null) window.clearInterval(instructorHeartbeatRef.current)
-    if (candidateHeartbeatRef.current != null) window.clearInterval(candidateHeartbeatRef.current)
+    candidateHeartbeatRef.current?.()
     instructorHeartbeatRef.current = null
     candidateHeartbeatRef.current = null
     await clearChannels()
@@ -197,15 +198,13 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
   }
 
   const attachCandidateHeartbeat = (sessionId: string) => {
-    if (candidateHeartbeatRef.current != null) window.clearInterval(candidateHeartbeatRef.current)
-    const heartbeat = () => {
-      void repository.touchMember(sessionId, telemetryRef.current()).catch((cause) => {
+    candidateHeartbeatRef.current?.()
+    candidateHeartbeatRef.current = startSessionPresence(candidateHeartbeatMs,
+      () => repository.touchMember(sessionId, telemetryRef.current()),
+      cause => {
         const message = cause instanceof Error ? cause.message : ''
         if (/expired|ended/i.test(message)) void terminateLocally('The session ended or its recovery window elapsed.', true)
       })
-    }
-    heartbeat()
-    candidateHeartbeatRef.current = window.setInterval(heartbeat, candidateHeartbeatMs)
   }
 
   const resumeInstructor = async (sessionId?: string) => {
@@ -480,7 +479,7 @@ export function useSharedTeachingSession<TSession extends SharedTeachingSessionR
 
   useEffect(() => () => {
     if (instructorHeartbeatRef.current != null) window.clearInterval(instructorHeartbeatRef.current)
-    if (candidateHeartbeatRef.current != null) window.clearInterval(candidateHeartbeatRef.current)
+    candidateHeartbeatRef.current?.()
     void repository.closeChannel(sessionChannelRef.current)
     void repository.closeChannel(memberChannelRef.current)
     setInstructorSessionRecovery(null)
