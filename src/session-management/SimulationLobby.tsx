@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { startSessionPresence } from '../core/sessionLifecycle'
 import { organisationAlarms } from '../configuration/organisationAlarms'
 import { QRCodeSVG } from 'qrcode.react'
 import { openMonitor, inviteUrl, joinInvitation, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
@@ -12,27 +13,8 @@ function usePresence(active: boolean, update: (signal: AbortSignal) => Promise<v
   latest.current = { update, onError }
   useEffect(() => {
     if (!active) return
-    let disposed = false
-    let timer: ReturnType<typeof setTimeout>
-    let controller: AbortController
-    const poll = async () => {
-      controller = new AbortController()
-      const timeout = setTimeout(() => controller.abort(), 9000)
-      try {
-        await latest.current.update(controller.signal)
-      } catch (cause) {
-        if (!disposed) latest.current.onError(cause)
-      } finally {
-        clearTimeout(timeout)
-        if (!disposed) timer = setTimeout(poll, 5000)
-      }
-    }
-    void poll()
-    return () => {
-      disposed = true
-      clearTimeout(timer)
-      controller.abort()
-    }
+    return startSessionPresence(5000, signal => latest.current.update(signal),
+      cause => latest.current.onError(cause), 9000)
   }, [active])
 }
 
@@ -152,7 +134,7 @@ export function CandidateLobby() {
   }
 
   usePresence(Boolean(candidate && !candidate.ticket && !busy), async signal => {
-    await roomRequest<Joined>('heartbeat', { room: candidate?.room, claim: candidate?.claim }, false, signal)
+    await roomRequest<Joined>('heartbeat', { room: candidate?.room, claim: candidate?.claim, resume: true }, false, signal)
     if (signal.aborted) return
     setConnected(true)
     setOffline(false)

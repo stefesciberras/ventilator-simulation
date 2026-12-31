@@ -72,6 +72,8 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'JSON required')
   const input = await readBody(request, action).catch(() => null)
   if (!input) return fail(400, 'Invalid request')
+  if (input.resume !== undefined && (action !== 'heartbeat' || typeof input.resume !== 'boolean'))
+    return fail(400, 'Invalid resume request')
   if (input.alarmDefaults !== undefined && action !== 'start') return fail(400, 'Invalid alarm defaults')
   // Only an instructor checkpoint needs the larger body allowance.
   if (action === 'publish' && input.interventions?.v !== 2 &&
@@ -102,7 +104,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     const fields = {
       alarmDefaults: input.alarmDefaults,
       session: input.session, revision: input.revision, ticket: input.ticket,
-      claim: input.claim, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
+      claim: input.claim, resume: input.resume, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
       clock: input.clock, clockRevision: input.clockRevision,
       change: input.change, base: input.base, interventions: input.interventions, nibp: input.nibp, tof: input.tof, alarmLimits: input.alarmLimits,
     }

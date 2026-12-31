@@ -61,7 +61,9 @@ const repository = {
   async closeChannel() {},
   subscribeSession() { return {} },
 }
-globalThis.window = { setInterval: () => 1, localStorage: { getItem: () => null, setItem() {} } }
+globalThis.window = Object.assign(new EventTarget(), {
+  setInterval: () => 1, clearInterval() {}, localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+})
 function Harness() {
   controller = useSharedTeachingSession({ storageNamespace: 'test', repository, getMemberTelemetry: () => ({}) })
   return null
@@ -72,6 +74,21 @@ const results = await Promise.all([joining, controller.joinCandidate('ABC123', '
 assert.deepEqual(results, [row, row, session])
 assert.equal(joins, 1)
 assert.equal(heartbeats, 2) // initial touch and immediate heartbeat
+let release
+repository.touchMember = async () => {
+  heartbeats++
+  if (heartbeats === 3) await new Promise(resolve => { release = resolve })
+}
+window.dispatchEvent(new Event('online'))
+window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+assert.equal(heartbeats, 3, 'wake must touch the current membership only once while a request is pending')
+release()
+await new Promise(resolve => setImmediate(resolve))
+assert.equal(heartbeats, 4)
+assert.equal(joins, 1)
+await controller.leaveSession()
+window.dispatchEvent(new Event('online'))
+assert.equal(heartbeats, 4, 'leave must remove wake listeners')
 assert.equal(signIns, 2)
 assert.equal(await ensureAnonymousSession(), session)
 assert.equal(signIns, 2)

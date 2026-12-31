@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.49 — Step 3A: Simulation candidate lifecycle (31 December 2026)
+
+- Prevent a displaced claim from reclaiming a single-candidate room via a delayed invitation retry. Allow the last candidate to resume from the lobby or leave after the presence lease expires. Keep the original room deadline.
+- Recheck the instructor snapshot after suspension, reject stale replies and coalesce wake events without registering again. Share browser lifecycle and presence handling with the existing teaching hook.
+- Cover duplicate registration, replay, refresh, mobile suspension, reconnect, leave, replacement and room end. See [the lifecycle contract](SESSION_ARCHITECTURE_V3.md#13149--step-3a-simulation-candidate-lifecycle) for the bounded replay history and product boundaries. Settings remains v0.5.0.2.
+
 ## 1.3.1.48 — Step 2: shared run and assignment logic (31 December 2026)
 
 - Use the same live mode reader and local checkpoint ownership rules across MV, Anaesth and ITU. Preserve the existing storage keys and distinguish a launch preference from a connected session.

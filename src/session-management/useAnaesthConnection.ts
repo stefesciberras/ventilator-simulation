@@ -1,4 +1,6 @@
 import { anaesthClockChannel, type AnaesthClock } from './anaesthClock'
+import { onSessionWake } from '../core/sessionLifecycle'
+import { MONITOR_LEASE_MS } from '../core/sessionV3Lease.mjs'
 import type { ClockAnchor } from '../core/sessionClock.mjs'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type AnaesthSnapshot, type SimulationSetting, validSnapshot, validSetting, settingValue, withFiSevo } from './anaesthSnapshot.mjs'
@@ -190,14 +192,21 @@ export function connectAnaesth(link: SimulationLink, current: () => {
     notice = ''
     if (!instructor) current().pause()
   }
+  let activeRequest: AbortController | undefined
+  let restart = false
+  let lastFollow = 0
+  // Match the room's monitor lease, including time spent with timers frozen.
+  const stale = () => Date.now() - lastFollow >= MONITOR_LEASE_MS
   const request = async <T,>(action: string, body: object, auth = false) => {
     const active = new AbortController()
+    activeRequest = active
     const abort = () => active.abort()
     const timeout = setTimeout(abort, 3500)
     signal.addEventListener('abort', abort, { once: true })
     try {
       return await roomRequest<T>(action, body, auth, active.signal)
     } finally {
+      activeRequest = undefined
       clearTimeout(timeout)
       signal.removeEventListener('abort', abort)
     }
@@ -205,7 +214,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
 
   let polling = false
   async function poll() {
-    if (signal.aborted) return
+    if (signal.aborted || polling) return
+    restart = false
     polling = true
     let delay = 700
     try {
@@ -259,6 +269,11 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (sentInterventions) interventions?.receive(reply.interventions)
         update(reply.candidate ? 'Connected: ' + reply.candidate : 'Waiting for candidate monitor', true)
       } else {
+        if (running && stale()) {
+          stop()
+          update('Reconnecting… Paused')
+        }
+        lastFollow = Date.now()
         if (!proposal && received) {
           for (const change of queued.values()) {
             queued.delete(change.setting)
@@ -275,7 +290,13 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
           alarmLimits: limits?.request(),
         })
-        if (signal.aborted) return
+        if (signal.aborted || restart) return
+        if (stale()) {
+          stop()
+          update('Reconnecting… Paused')
+          delay = 0
+          return
+        }
         if (!result.online) {
           stop()
           update('Waiting for instructor · Paused')
@@ -336,7 +357,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
       }
     } catch (cause) {
-      if (signal.aborted) return
+      if (signal.aborted || restart) return
       stop()
       if (cause instanceof RoomError && [401, 409, 410].includes(cause.status)) {
         update(cause.status === 410 ? 'Session ended or replaced. Return to the lobby.' : cause.message, false, true)
@@ -348,14 +369,28 @@ export function connectAnaesth(link: SimulationLink, current: () => {
       }
     } finally {
       polling = false
-      if (!signal.aborted) timer = setTimeout(poll, delay === 700 && (interventions?.busy || nibp.busy) ? 150 : delay)
+      if (!signal.aborted) timer = setTimeout(poll, restart ? 0 : delay === 700 && (interventions?.busy || nibp.busy) ? 150 : delay)
     }
   }
-  // Send the activation and the result promptly, without overlapping polls.
-  const wakeTof = () => {
+  // Send a wake, TOF activation or result promptly, without overlapping polls.
+  const wakeCandidate = () => {
     if (instructor || polling || signal.aborted) return
     clearTimeout(timer)
     timer = setTimeout(poll, 0)
+  }
+  if (!instructor) {
+    const unsubscribe = onSessionWake(reconnect => {
+      if (signal.aborted || restart || (!reconnect && !stale())) return
+      stop()
+      update('Reconnecting… Paused')
+      if (polling) {
+        // A fulfilled fetch may already be queued for delivery. Ignore it
+        // even if abort arrives too late to cancel the network operation.
+        restart = true
+        activeRequest?.abort()
+      } else wakeCandidate()
+    })
+    signal.addEventListener('abort', unsubscribe, { once: true })
   }
   // A Strict Mode mount/unmount must not claim the instructor channel twice.
   timer = setTimeout(poll, 0)
@@ -373,12 +408,12 @@ export function connectAnaesth(link: SimulationLink, current: () => {
       if (signal.aborted) return
       const finish = tof.start()
       if (!finish) return
-      wakeTof()
+      wakeCandidate()
       return (reading: { count: number; ratio: number }) => {
         if (signal.aborted) return
         finish(reading)
         onStatus({ ...lastStatus, tof: tof.state })
-        wakeTof()
+        wakeCandidate()
       }
     },
     completeAlarmLimit(adjustment: LimitAdjustment) {
