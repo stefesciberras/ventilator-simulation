@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.51 — Step 3E: Simulation regression verification (31 December 2026)
+
+- Fix the mobile suspension regression from [Build #1269](https://github.com/stefesciberras/ventilator-simulation/actions/runs/52931564041). The test now waits for the held follow response rather than counting event-loop turns. It drains the pending request before checking timer cleanup and preserves the original failure.
+- Exercise the real Anaesth restricted-event permission path across separate instructor and candidate runtimes. Verify denied access, forgery rejection, grant, lost reply, same-claim reconnect, start/stop, instructor reattachment, revocation and denial after reconnect.
+- Test and documentation changes only, apart from the version labels. No changes to session behaviour, engines, layout, alarms, permissions or scenario execution.
+
 ## 1.3.1.50 — Simulation candidate display commands (31 December 2026)
 
 - In linked Anaesth Simulation, instructors can show or hide Inv BP, BIS, EtCO₂ and Temp on the candidate monitor from Actions → Monitoring → Candidate display. These are live commands, separate from the instructor's own display and from scripted scenarios.

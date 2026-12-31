@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { randomBytes, generateKeyPairSync, sign } from 'node:crypto'
 import { createAlarmLimitSet, edumonAlarmLimits } from '../src/edumon/alarmLimits.mjs'
 import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../src/session-management/anaesthSnapshot.mjs'
-import { testInterventions, testInterventionClients, testInterventionStorage } from './session-v3-intervention-regression.mjs'
+import { testInterventions, testInterventionClients, testInterventionStorage, testRestrictedEventRecovery } from './session-v3-intervention-regression.mjs'
 import { createSessionClock } from '../src/core/sessionClock.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
@@ -1201,11 +1201,18 @@ console.log('V3 candidate displays: one-way commands, lost reply, local override
   globalThis.window = new EventTarget()
   globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'hidden' })
   const follows = []
-  let release
+  // Wait for the actual response, not a fixed number of event-loop turns.
+  // The room's asynchronous claim check may finish after those turns.
+  const held = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  let pending, deadline
   globalThis.fetch = async (url, opts) => {
     follows.push(JSON.parse(opts.body))
     const response = await fetch(url, opts)
-    if (follows.length === 2) await new Promise(resolve => { release = resolve })
+    if (follows.length === 2) {
+      held.resolve()
+      await resume.promise
+    }
     return response
   }
   const screen = monitor({ role: 'candidate', room: room.room, claim }, snapshot)
@@ -1215,13 +1222,19 @@ console.log('V3 candidate displays: one-way commands, lost reply, local override
     window.dispatchEvent(new Event('pageshow'))
     document.dispatchEvent(new Event('visibilitychange'))
     assert.equal(screen.status.ready, true)
-    const pending = tick()
-    for (let i = 0; !release && i < 50; i++) await new Promise(resolve => setImmediate(resolve))
-    assert.ok(release, 'second follow must be in flight')
+    pending = tick()
+    await Promise.race([
+      held.promise,
+      pending.then(() => assert.fail('second follow completed without holding its response')),
+      new Promise((_, reject) => {
+        deadline = setTimeout(() => reject(new Error('Timed out waiting for the second follow response')), 5000)
+      }),
+    ])
+    clearTimeout(deadline)
     time += 46000
     window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
     window.dispatchEvent(new Event('online'))
-    release()
+    resume.resolve()
     await pending
     assert.equal(screen.status.ready, false, 'a pre-suspension response cannot mark the candidate connected')
     assert.equal(screen.settings.paused, true)
@@ -1250,14 +1263,17 @@ console.log('V3 candidate displays: one-way commands, lost reply, local override
     window.dispatchEvent(new Event('online'))
     assert.equal(timers.size, 0)
   } finally {
+    clearTimeout(deadline)
+    resume.resolve()
+    await pending?.catch(() => {}) // Drain a late reply without masking the original failure.
     screen.disconnect()
     window.dispatchEvent(new Event('online'))
-    assert.equal(timers.size, 0)
     delete globalThis.window
     delete globalThis.document
     Date.now = now
     globalThis.fetch = fetch
   }
+  assert.equal(timers.size, 0)
 }
 console.log('V3 suspension: stale reply, wake, missed lease, authoritative resync and terminal cleanup passed.')
 // Run the actual client loops with different tab preferences and a live room.
@@ -1653,6 +1669,8 @@ for (const remaining of [60000, 3000]) {
 }
 console.log('V3 NIBP: role permissions, speed, pause, STAT, retry, cycling and recovery passed.')
 await testInterventionClients({ browser, monitor, tick, call, snapshot, key, loseReply: action => { lose = action } })
+await testRestrictedEventRecovery({ monitor, cycle, call, snapshot, key, defs, loseReply: action => { lose = action } })
+assert.equal(timers.size, 0)
 await testInterventionStorage(snapshot)
 
 // Real poll loops, including a lost follower response and a fresh instructor

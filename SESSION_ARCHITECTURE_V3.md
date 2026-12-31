@@ -1,5 +1,11 @@
 # loppjuSIM session management V3
 
+## 1.3.1.51 — Step 3E: Simulation verification
+
+The [suspension check](scripts/session-v3-join-regression.mjs) holds the second follow response after the room has handled it and before the browser consumes it. Build #1269 reported one timer during cleanup. The old 50-turn wait could finish before the asynchronous response arrived. The request's abort timer was then still pending and the cleanup assertion hid the earlier failure. The test now waits for the response signal with a five-second test-only deadline, releases and drains the request on exit, and still checks that stale responses cannot restore a live connection or leave timers behind.
+
+The [restricted-event check](scripts/session-v3-intervention-regression.mjs) runs independent Anaesth action runtimes against the same V3 room. The candidate cannot grant itself access. A restricted Bleeding command is declined until the instructor grants it. A lost follow reply and fresh candidate connection preserve the grant; start and stop each commit once. After instructor reattachment, revocation survives a fresh candidate connection and the next press is declined without advancing the clinical journal. These are checks of existing behaviour, not new permissions.
+
 ## 1.3.1.50 — One-way candidate display commands
 
 The four local visibility switches from Step 8E remain independent. In linked Anaesth Simulation, the instructor can also issue a **Show** or **Hide** command under Actions → Monitoring → Candidate display. A command changes only the candidate's selected display. It does not change the instructor's monitor, grant an action, or change measurements or alarm rules. This is a live control, not a scripted stage.
