@@ -1,0 +1,110 @@
+import type { ScenarioDefinition, ScenarioStageContext, ScenarioRuntimeAdapter } from './domain'
+import { createScenarioExecution, type ScenarioCheckpoint, type ScenarioIntent, type ScenarioScope } from './execution'
+import type { ExecutionDocument, ExecutionTrigger, ScenarioCapabilities } from './executionDocument'
+import { recordSessionLogEvent, fetchStandaloneSessionLogEntries } from '../session/sessionLog'
+import type { ScenarioProductId } from './products'
+
+export interface StandaloneBinding<S, T> {
+  product: ScenarioProductId
+  instructorId: string | null
+  checking: boolean
+  resolveLaunch?: (definition: ScenarioDefinition<S, T>) => ScenarioDefinition<S, T> | undefined
+  prepare: (definition: ScenarioDefinition<S, T>) => { document: ExecutionDocument; capabilities: ScenarioCapabilities }
+}
+
+export interface StandaloneRecord {
+  scope: ScenarioScope
+  checkpoint: ScenarioCheckpoint
+  receipt?: { id: string; from: string | null; to: string | null; intent: string; visit: number; time: number }
+}
+
+export type StandaloneIntent = ScenarioIntent
+
+export function standaloneRun<S, T>(binding: StandaloneBinding<S, T>, definition: ScenarioDefinition<S, T>, saved?: StandaloneRecord) {
+  const { instructorId, product } = binding
+  if (!instructorId) throw new Error('Sign in to run this scenario.')
+  const { document, capabilities } = binding.prepare(definition)
+  // The execution contract drops disabled branches; keep the native mapping
+  // aligned with the authored document, not the filtered execution copy.
+  const scope: ScenarioScope = {
+    mode: 'standalone', product, instructorId, learnerId: null, generation: 0,
+    definitionId: definition.id, revision: definition.revision ?? definition.id,
+    sessionId: 'local', runId: saved?.scope.runId ?? crypto.randomUUID(),
+  }
+  const execution = createScenarioExecution(scope, document, capabilities, saved?.checkpoint)
+  const record = (): StandaloneRecord => ({ scope, checkpoint: execution.checkpoint() })
+  const visit = () => execution.checkpoint().visit
+  const commit = (intent: StandaloneIntent, automatic?: (t: ExecutionTrigger) => boolean) => {
+    const current = execution.checkpoint()
+    const sequence = current.commandIds.length + 1
+    return execution.commit(instructorId, {
+      ...intent, key: execution.key, sequence, visit: current.visit, id: scope.runId + ':' + sequence,
+    }, automatic)
+  }
+  // Match native triggers by their position, not generated Studio trigger IDs.
+  // The product owns clock, metric, parameter and device semantics.
+  function evaluate<C>(adapter: ScenarioRuntimeAdapter<S, T, C>, context: C, stage: ScenarioStageContext<S, T>, paused: boolean) {
+    const pairs = new Map<string, T>()
+    const triggers: ExecutionTrigger[] = []
+    const link = (shared: ExecutionTrigger[], native: T[]) => {
+      if (shared.length !== native.length) throw new Error('Scenario trigger mismatch.')
+      triggers.push(...shared)
+      shared.forEach((trigger, index) => pairs.set(trigger.id, native[index]))
+    }
+    link(document.stages[stage.stageIndex].triggers, stage.stage.triggers)
+    document.branches.forEach((path, index) => {
+      if (path.enabled === false || (path.fromStageId && path.fromStageId !== stage.stage.id)) return
+      const branch = definition.branches?.[index]
+      if (!branch || branch.toStageId !== path.toStageId) throw new Error('Scenario branch mismatch.')
+      link(path.triggers?.length ? path.triggers : [path.trigger], branch.triggers?.length ? branch.triggers : [branch.trigger])
+    })
+    const matches = (trigger: ExecutionTrigger) => {
+      const native = pairs.get(trigger.id)
+      return native != null && !(paused && trigger.type === 'time') && adapter.triggerMatches(native, context, stage)
+    }
+    const observed = execution.checkpoint().facts
+    const events: Extract<StandaloneIntent, { kind: 'observe' }>['event'][] = []
+    for (const t of triggers) {
+      if ((t.type !== 'action' && t.type !== 'edusim-action') || t.actor === 'candidate' || !matches(t)) continue
+      if (observed.some(f => t.type === 'action' ? f.kind === 'parameter' && f.parameter === t.parameter
+        : f.kind === 'action' && f.actionId === t.actionId)) continue
+      events.push(t.type === 'action' ? { kind: 'parameter', parameter: t.parameter }
+        : { kind: 'action', actionId: t.actionId })
+    }
+    // Resolve the whole frame together so observation order cannot beat path priority.
+    return commit(events.length === 1 ? { kind: 'observe', event: events[0] }
+      : { kind: 'evaluate', observations: events }, matches)
+  }
+  return { scope, record, visit, commit, evaluate, score: execution.score }
+}
+
+export type StandaloneRun<S, T> = ReturnType<typeof standaloneRun<S, T>>
+
+// A transition is uncertain between the durable intent and the committed
+// snapshot. Never reissue a clinical action to resolve that uncertainty.
+export function markPending(key: string, scope: ScenarioScope, id: string) {
+  sessionStorage.setItem(key + ':pending', JSON.stringify({ runId: scope.runId, id }))
+}
+
+export function clearPending(key: string) {
+  sessionStorage.removeItem(key + ':pending')
+}
+
+export function interrupted(key: string, record?: StandaloneRecord) {
+  const pending = sessionStorage.getItem(key + ':pending')
+  if (!pending) return false
+  const marker = JSON.parse(pending)
+  return !record || record.scope.runId !== marker.runId || !record.checkpoint.commandIds.includes(marker.id)
+}
+
+export function logStage(record: StandaloneRecord, name: string) {
+  const receipt = record.receipt
+  if (!receipt || fetchStandaloneSessionLogEntries(record.scope.product).some(row => row.details.scenarioCommandId === receipt.id)) return
+  const { from, to, intent, visit, time, id } = receipt
+  void recordSessionLogEvent({
+    category: 'scenario', eventType: 'scenario.' + (record.checkpoint.complete ? 'completed' : 'stage_committed'),
+    label: name + ' · ' + (from ? from + ' → ' : '') + to,
+    simulationTimeSeconds: time,
+    details: { scenarioId: record.scope.definitionId, scenarioCommandId: id, from, to, intent, visit },
+  }).catch(() => undefined)
+}

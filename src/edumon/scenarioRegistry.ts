@@ -163,6 +163,8 @@ export function buildEdumonScenarioStageTarget(
   current: EdumonScenarioSnapshot,
   desired: EdumonScenarioSnapshot,
   appliedVariableIds?: readonly string[],
+  applyMonitoring = true,
+  localDisplay = false,
 ): EdumonScenarioStageTarget {
   const module = getEdumonScenarioModule(product)
   const applied = appliedVariableIds ? new Set(appliedVariableIds) : null
@@ -194,7 +196,7 @@ export function buildEdumonScenarioStageTarget(
       if (applied && !applied.has(control.id)) continue
       const enabled = desired.monitoring?.[control.key]
       if (enabled == null) continue
-      applyEdumonScenarioMonitoringControl(control, enabled)
+      if (applyMonitoring) applyEdumonScenarioMonitoringControl(control, enabled, localDisplay)
       target.monitoring = { ...(target.monitoring ?? {}), [control.key]: enabled }
     }
 

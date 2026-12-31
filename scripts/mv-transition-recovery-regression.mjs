@@ -28,7 +28,7 @@ const bundle = await build({
 })
 
 let launches = 0
-async function simulator(stored = {}, scenario, search = '') {
+async function simulator(stored = {}, scenario, search = '', localCase) {
   const { window: w } = new JSDOM('<div id="root"></div>', { url: 'https://test.invalid/mv' + (scenario ? '?assignment=ABCD1234' : search), runScripts: 'outside-only', pretendToBeVisual: true })
   Object.assign(w.sessionStorage, stored.tab)
   Object.assign(w.localStorage, stored.local)
@@ -52,7 +52,17 @@ async function simulator(stored = {}, scenario, search = '') {
   w.IS_REACT_ACT_ENVIRONMENT = true
   w.eval(bundle.outputFiles[0].text)
   const { act, mount, unmount, supabase } = w.fixture
-  const user = { id: 'test', is_anonymous: true }
+  const user = { id: 'test', is_anonymous: !localCase, email: localCase ? 'test@example.invalid' : undefined }
+  if (localCase) {
+    const from = supabase.from.bind(supabase)
+    supabase.from = table => {
+      if (table !== 'instructor_presets') return from(table)
+      const query = { select: () => query, eq: () => query, order: async () => ({
+        error: null, data: [{ id: 'mv-case', name: 'Case', instructor_id: user.id, updated_at: 'revision-1', scenario: localCase }],
+      }) }
+      return query
+    }
+  }
   supabase.auth.getSession = async () => ({ data: { session: { user, access_token: 'test' } }, error: null })
   supabase.auth.getUser = async () => ({ data: { user }, error: null })
   supabase.auth.onAuthStateChange = () => ({ data: { subscription: { unsubscribe() {} } } })
@@ -64,6 +74,12 @@ async function simulator(stored = {}, scenario, search = '') {
     }] : [] }
   }
   await act(async () => mount())
+  if (localCase) {
+    for (let i = 0; i < 50 && !w.localStorage.getItem('loppjusim.scenario-runtime:/mv'); i++) {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)) })
+    }
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+  }
   // A restored stage must finish applying before the first progress report.
   if (scenario) {
     for (let i = 0; i < 50 && !reports.length; i++) {
@@ -86,7 +102,8 @@ async function simulator(stored = {}, scenario, search = '') {
     })
   }
   const click = selector => act(async () => w.document.querySelector(selector).click())
-  return { change, advance, click, reports, search: () => w.location.search, initial: () => w.initialPatient,
+  return { change, advance, click, reports,
+    scenario: () => JSON.parse(w.localStorage.getItem('loppjusim.scenario-runtime:/mv'))?.standalone, search: () => w.location.search, initial: () => w.initialPatient,
     target: () => Number([...w.document.querySelectorAll('label')].find(el => el.textContent.startsWith('Compliance')).querySelector('input').value),
     paused: () => w.document.querySelector('.top-simulation-pause').classList.contains('paused'),
     speed: () => Number(w.document.querySelector('.simulation-speed-control select').value), pressure: () => w.document.querySelector('.pressure-limit-card input').value, patient: () => w.lastPatient, async close() {
@@ -170,6 +187,22 @@ const scenario = { ...base, kind: 'dynamic', schemaVersion: 8, stages: [
     ventilator: { ...base.ventilator, peep: 15 } }, transition: { mode: 'linear', durationSeconds: 10 },
     transitionOverrides: { ventilator: { peep: { mode: 'linear', durationSeconds: 5 } } } },
 ] }
+const supervised = await simulator({}, undefined, '?scenario=mv-case&mode=standalone', scenario)
+assert.equal(supervised.scenario()?.checkpoint.visit, 1)
+await supervised.advance(38)
+assert.equal(supervised.scenario()?.checkpoint.visit, 2)
+const intermediate = supervised.patient().compliance
+assert.ok(intermediate < base.patient.compliance && intermediate > 25)
+await supervised.click('.top-simulation-pause')
+const reload = await simulator(await supervised.close(), undefined, '', scenario)
+assert.equal(reload.scenario()?.checkpoint.visit, 2)
+assert.equal(reload.paused(), true)
+await reload.click(".top-simulation-pause")
+await reload.advance(1)
+assert.ok(Math.abs(reload.patient().compliance - intermediate) < 1.5)
+assert.equal(reload.reports.length, 0)
+await reload.close()
+console.log('MV: supervised timer, interrupted ramp and paused refresh passed.')
 const step = await simulator({}, scenario)
 assert.equal(launches, 1)
 assert.deepEqual(step.reports[0], { p_run_id: 'run-1', p_current_stage: 0, p_completed: false })

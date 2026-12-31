@@ -20,15 +20,16 @@ export interface ScenarioScope {
 
 type Role = 'instructor' | 'candidate'
 type Observation = { kind: 'parameter'; parameter: string } | { kind: 'action'; actionId: string }
-type Intent =
-  | { kind: 'start' | 'evaluate' | 'finish' | 'media-ended' | 'media-acknowledged' }
+export type ScenarioIntent =
+  | { kind: 'start' | 'finish' | 'media-ended' | 'media-acknowledged' }
+  | { kind: 'evaluate'; observations?: Observation[] }
   | { kind: 'observe'; event: Observation }
   | { kind: 'answer'; optionId: string }
   | { kind: 'choose'; pathId: string }
   | { kind: 'override'; stageId: string }
-  | { kind: 'force'; pathId: string; actionId: string }
+  | { kind: 'force'; pathId: string | null; actionId: string }
 
-export type ScenarioCommand = Intent & { key: string; sequence: number; visit: number; id: string }
+export type ScenarioCommand = ScenarioIntent & { key: string; sequence: number; visit: number; id: string }
 type Answer = { stageId: string; optionId: string }
 type Fact = Observation & { actor: Role }
 
@@ -157,10 +158,13 @@ export function createScenarioExecution(
           target = command.stageId
           break
         case 'force': {
+          if (command.pathId === null && mode !== 'standalone') return null
           const path = paths.find(b => b.id === command.pathId)
-          if (!instructor || !path || !path.triggers?.some(t => t.type === 'edusim-action' && t.actionId === command.actionId)) return null
+          const triggers = command.pathId === null ? stage.triggers : path?.triggers
+          const destination = command.pathId === null ? document.stages[index + 1]?.id : path?.toStageId
+          if (!instructor || !destination || !triggers?.some(t => t.type === 'edusim-action' && t.actionId === command.actionId)) return null
           executeActionId = command.actionId
-          target = path.toStageId
+          target = destination
           break
         }
         case 'choose': {
@@ -171,7 +175,7 @@ export function createScenarioExecution(
           break
         }
         case 'finish':
-          if (!writer || index !== document.stages.length - 1 || paths.length ||
+          if (!writer || (mode !== 'standalone' && index !== document.stages.length - 1) || paths.length ||
               stage.triggers.some(t => t.type !== 'manual') || (stage.kind === 'media' && !next.media.length)) return null
           next.complete = true
           break
@@ -199,6 +203,14 @@ export function createScenarioExecution(
           break
         case 'evaluate':
           if (!writer) return null
+          if (command.observations?.length) {
+            if (mode !== 'standalone') return null
+            for (const event of command.observations) {
+              if (!supportedObservation(event, caps)) return null
+              const fact: Fact = { ...event, actor: role }
+              if (!next.facts.some(f => sameFact(f, fact))) next.facts.push(fact)
+            }
+          }
           evaluate = true
           break
         default: return null
@@ -218,9 +230,9 @@ export function createScenarioExecution(
         })
         if (resolution?.kind === 'branch') target = resolution.toStageId
         if (resolution?.kind === 'advance') target = document.stages[index + 1]?.id
-        if (!target && index === document.stages.length - 1 && !paths.length &&
+        if (!target && (index === document.stages.length - 1 || (mode === 'standalone' && !stage.triggers.length)) && !paths.length &&
             (resolution?.kind === 'advance' || command.kind === 'answer')) next.complete = true
-        if (!target && !next.complete && command.kind === 'evaluate') return null
+        if (!target && !next.complete && command.kind === 'evaluate' && !command.observations?.length) return null
       }
     }
     // A product matcher must not overwrite a newer decision if it re-enters commit.

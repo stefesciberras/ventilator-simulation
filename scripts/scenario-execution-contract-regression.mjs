@@ -178,8 +178,20 @@ for (const mode of ['standalone', 'simulation', 'teaching', 'self-directed']) {
 }
 console.log('Four teaching modes: authority, authored choices, terminal MCQs and recovery passed')
 
+const frame = { kind: 'evaluate', observations: [
+  { kind: 'parameter', parameter: 'heartRate' }, { kind: 'action', actionId: 'bleeding' },
+] }
+const competing = doc('anaesth', [stage('a', {}), stage('b', {}), stage('c', {})], [
+  path('lower', 'a', 'b', [change], 10),
+  path('higher', 'a', 'c', [{ ...action, actor: 'instructor' }, change], 1, 'all'),
+])
+const local = createScenarioExecution(scope('standalone'), competing, capsFor(adapters[1]))
+send(local, teacher, start)
+assert.equal(send(local, teacher, frame).entry.id, 'c')
+assert.equal(local.checkpoint().visit, 2)
 const sim = open()
 send(sim, teacher, start)
+deny(sim, teacher, frame)
 deny(sim, learner, { ...force, role: 'instructor' })
 deny(sim, teacher, { ...force, actionId: 'unknown' })
 deny(sim, teacher, { ...force, pathId: 'disabled' })

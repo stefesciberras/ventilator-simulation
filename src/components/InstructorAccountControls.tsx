@@ -32,6 +32,8 @@ interface InstructorAccountControlsProps {
   onLoadScenario: EduventScenarioRuntimeOptions['onLoadScenario']
   simulationPaused: boolean
   onSimulationPausedChange: (paused: boolean) => void
+  speed: number
+  setSpeed: (speed: number) => void
   physiologyMeasurements: PhysiologicalMeasurements
   scenarioElapsedSeconds: number
   sessionMembers: SessionMemberRow[]
@@ -108,7 +110,7 @@ const MV_RESET_SCENARIO: Omit<InstructorScenarioSnapshot, 'alarmLimits'> = {
   mediaIds: [],
 }
 
-export function InstructorAccountControls({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, simulationPaused, onSimulationPausedChange, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onAccountConnectionChange, onDynamicScenarioStarted, onStaticScenarioLoaded, onScenarioDiagnosticChange, scenarioActionEvent = null }: InstructorAccountControlsProps) {
+export function InstructorAccountControls({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, simulationPaused, onSimulationPausedChange, speed, setSpeed, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onAccountConnectionChange, onDynamicScenarioStarted, onStaticScenarioLoaded, onScenarioDiagnosticChange, scenarioActionEvent = null }: InstructorAccountControlsProps) {
   const accountChangeLocked = role !== 'standalone'
   const accountAuth = useInstructorAccountAuth({ locked: accountChangeLocked })
   const account = accountAuth.account
@@ -183,7 +185,7 @@ export function InstructorAccountControls({ role, sessionId, currentScenario, se
     }).catch(() => undefined)
   }, [role, simulationPaused])
 
-  const scenarioRuntime = useEduventInstructorScenarioRuntime({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onDynamicScenarioStarted, onScenarioDiagnosticChange, scenarioActionEvent })
+  const scenarioRuntime = useEduventInstructorScenarioRuntime({ role, sessionId, instructorId: account?.id ?? null, checking: accountAuth.checking, paused: simulationPaused, setPaused: onSimulationPausedChange, speed, setSpeed, currentScenario, sessionAlarms, readTransition, onLoadScenario, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onDynamicScenarioStarted, onScenarioDiagnosticChange, scenarioActionEvent })
 
   useEffect(() => registerSimulationResetHandler(() => {
     if (role === 'candidate') return

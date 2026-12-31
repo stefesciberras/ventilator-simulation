@@ -63,6 +63,9 @@ export interface ScenarioDefinition<TSnapshot, TTrigger> {
   id: string
   name: string
   description?: string
+  revision?: string
+  schemaVersion?: number
+  supportedModes?: import('../../core/runtimeModes').LoppjuSimRuntimeMode[]
   stages: Array<ScenarioStage<TSnapshot, TTrigger>>
   branches?: Array<ScenarioBranch<TTrigger>>
 }
@@ -74,6 +77,11 @@ export interface ScenarioStageContext<TSnapshot, TTrigger> {
   stageStartedSimulationTime: number
   /** Only present during short-term recovery, never a new stage command. */
   recovery?: { state: unknown; simulationTime: number }
+  /** Synchronous target and ramp data, before React publishes the next render. */
+  checkpoint?: (state: unknown) => void
+  /** A delayed library lookup must not execute after reset or account change. */
+  stillCurrent?: () => boolean
+  commandId?: string
 }
 
 export interface ScenarioRuntimeAdapter<TSnapshot, TTrigger, TContext> {

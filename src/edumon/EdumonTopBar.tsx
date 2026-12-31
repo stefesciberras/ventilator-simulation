@@ -122,7 +122,7 @@ export function EdumonTopBar({ module, simulationPaused, simulationSpeed, elapse
 
   const runScenario = (item: InstructorScenarioLibraryItem<EdumonStoredScenario>) => {
     window.dispatchEvent(new CustomEvent(LOPPJUSIM_RUN_SCENARIO_EVENT, {
-      detail: { definition: item.scenario.definition, simulationTime: elapsedSeconds },
+      detail: { definition: { ...item.scenario.definition, supportedModes: item.scenario.supportedModes, revision: item.updated_at }, simulationTime: elapsedSeconds },
     }))
   }
 

@@ -12,8 +12,9 @@ import type {
   ScenarioTransition,
 } from './domain'
 import { setScenarioRuntimeTriggerInfo, type ScenarioRuntimeTriggerInfo } from './runtimeUiState'
-import { LOPPJUSIM_RUN_SCENARIO_EVENT } from '../../core/platformEvents'
+import { LOPPJUSIM_RUN_SCENARIO_EVENT, LOPPJUSIM_SIMULATION_RESET_EVENT } from '../../core/platformEvents'
 import { resolveTeachingScenarioTransition } from './resolveTransition'
+import { standaloneRun, markPending, clearPending, interrupted, logStage, type StandaloneBinding, type StandaloneRun, type StandaloneRecord, type StandaloneIntent } from './standalone'
 import { scenarioStorageKey } from '../../core/localRunScope'
 
 export { resolveTeachingScenarioTransition, type TeachingScenarioTransitionResolution } from './resolveTransition'
@@ -48,6 +49,7 @@ interface PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> {
   savedAt: number
   simulationTime: number
   recoveryState?: unknown
+  standalone?: StandaloneRecord
 }
 
 export interface TeachingScenarioRunEventDetail<TSnapshot, TTrigger> {
@@ -171,6 +173,7 @@ function recoveryAgeLabel(ageMs: number) {
 export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   adapter: TeachingScenarioRuntimeAdapter<TSnapshot, TTrigger, TContext>,
   restoreOnMount = true,
+  binding?: StandaloneBinding<TSnapshot, TTrigger>,
 ) {
   const [scenario, setScenario] = useState<TeachingScenarioDefinition<TSnapshot, TTrigger> | null>(null)
   const [stageIndex, setStageIndex] = useState(0)
@@ -180,6 +183,14 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   const [timeTriggerPaused, setTimeTriggerPaused] = useState(false)
   const [timeTriggerPauseStartedSimulationTime, setTimeTriggerPauseStartedSimulationTime] = useState<number | null>(null)
   const transitionBusyRef = useRef(false)
+  const run = useRef<StandaloneRun<TSnapshot, TTrigger> | null>(null)
+  const [record, setRecord] = useState<StandaloneRecord | null>(null)
+  const active = useRef<StandaloneRecord | null>(null)
+  const bindingRef = useRef(binding)
+  bindingRef.current = binding
+  const sequence = useRef(0)
+  const [error, setError] = useState<string | null>(null)
+  const immediateState = useRef<unknown>(undefined)
   const restoreAttemptedRef = useRef(false)
   const latestSimulationTimeRef = useRef(0)
   const latestContextRef = useRef<TContext | null>(null)
@@ -200,6 +211,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     definition: TeachingScenarioDefinition<TSnapshot, TTrigger>,
     index: number,
     simulationTime: number,
+    checkpoint?: (state: unknown) => void,
   ) => {
     const nextStage = definition.stages[index]
     if (!nextStage) return false
@@ -208,6 +220,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       stage: nextStage,
       stageIndex: index,
       stageStartedSimulationTime: simulationTime,
+      checkpoint,
     }
     await adapter.applyStage(nextStage.snapshot, stageContext)
     latestContextRef.current = null
@@ -223,24 +236,13 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     return true
   }, [adapter, markScenarioActivity])
 
-  const start = useCallback(async (definition: TeachingScenarioDefinition<TSnapshot, TTrigger>, simulationTime: number) => {
-    if (!definition.stages.length) throw new Error('Scenario has no stages.')
-    return applyStageAt(definition, 0, simulationTime)
-  }, [applyStageAt])
-
-  useEffect(() => {
-    const runScenario = (event: Event) => {
-      const detail = (event as CustomEvent<TeachingScenarioRunEventDetail<TSnapshot, TTrigger>>).detail
-      if (!detail?.definition?.stages?.length) return
-      const requestedTime = Number(detail.simulationTime)
-      const simulationTime = Number.isFinite(requestedTime) ? requestedTime : latestSimulationTimeRef.current
-      void start(detail.definition, simulationTime)
-    }
-    window.addEventListener(LOPPJUSIM_RUN_SCENARIO_EVENT, runScenario)
-    return () => window.removeEventListener(LOPPJUSIM_RUN_SCENARIO_EVENT, runScenario)
-  }, [start])
-
   const stop = useCallback(() => {
+    sequence.current++
+    run.current = null
+    active.current = null
+    immediateState.current = undefined
+    setRecord(null)
+    setError(null)
     setScenario(null)
     setStageIndex(0)
     setStageStartedSimulationTime(0)
@@ -254,13 +256,141 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     setScenarioRuntimeTriggerInfo([])
     const key = runtimePersistenceKey()
     if (key) {
-      try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
+      try { runtimeStorage().removeItem(key); clearPending(key); sessionStorage.removeItem(key + ':owner') } catch { /* optional persistence */ }
     }
   }, [])
+
+  useEffect(() => {
+    if (!binding) return
+    const reset = () => { if (transitionBusyRef.current) stop() }
+    window.addEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, reset)
+    return () => window.removeEventListener(LOPPJUSIM_SIMULATION_RESET_EVENT, reset)
+  }, [binding, stop])
+
+  // The pending marker is written before any side effect. Only the
+  // committed snapshot clears it. A later render cannot overwrite that
+  // snapshot with a closure from the preceding visit.
+  const transact = useCallback(async (
+    definition: TeachingScenarioDefinition<TSnapshot, TTrigger>,
+    owner: StandaloneRun<TSnapshot, TTrigger>,
+    intent: StandaloneIntent, time: number, context?: TContext, forced?: TTrigger,
+  ) => {
+    const key = runtimePersistenceKey()
+    if (!key || transitionBusyRef.current || bindingRef.current?.checking || bindingRef.current?.instructorId !== owner.scope.instructorId ||
+        (intent.kind !== 'start' && (owner !== run.current || owner.scope.runId !== record?.scope.runId || owner.visit() !== record?.checkpoint.visit))) return false
+    const generation = ++sequence.current
+    const valid = () => generation === sequence.current && bindingRef.current?.product === owner.scope.product &&
+      bindingRef.current?.instructorId === owner.scope.instructorId
+    transitionBusyRef.current = true
+    let pending = false
+    try {
+      const current = definition.stages[stageIndex]
+      const stageContext = { scenario: definition, stage: current, stageIndex, stageStartedSimulationTime }
+      const result = intent.kind === 'evaluate' && context != null
+        ? owner.evaluate(adapter, context, stageContext, timeTriggerPaused)
+        : owner.commit(intent)
+      if (!result) return false
+      const next = owner.record()
+      const index = result.entry ? definition.stages.findIndex(item => item.id === result.to) : stageIndex
+      if (index < 0 || !definition.stages[index]) throw new Error('Invalid stage destination.')
+      if (result.entry || result.complete) {
+        next.receipt = { id: result.id, from: result.from, to: result.to, visit: result.visit, time, intent: result.intent }
+      }
+      if (!next.receipt) next.receipt = record?.receipt
+      if (result.entry) {
+        markPending(key, owner.scope, result.id)
+        pending = true
+        if (result.executeActionId) {
+          if (!adapter.forceTrigger || !forced || context == null) throw new Error('Action not available.')
+          await adapter.forceTrigger(forced, context, { ...stageContext, stillCurrent: valid, commandId: result.id })
+          if (!valid()) return false
+        }
+        let captured: unknown
+        await applyStageAt(definition, index, time, value => { captured = value })
+        if (!valid()) return false
+        if (!captured) throw new Error('Missing product checkpoint.')
+        immediateState.current = captured
+      } else {
+        markScenarioActivity()
+        if (result.complete) setStatus('complete')
+      }
+      const snapshot: TeachingScenarioRuntimeSnapshot = {
+        scenarioId: definition.id, stageIndex: index, status: result.complete ? 'complete' : 'running',
+        stageStartedSimulationTime: result.entry ? time : stageStartedSimulationTime,
+        timeTriggerPaused: !result.entry && timeTriggerPaused,
+        timeTriggerPauseStartedSimulationTime: result.entry ? null : timeTriggerPauseStartedSimulationTime,
+      }
+      const saved: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> = {
+        version: 2, scenario: definition, snapshot, standalone: next, savedAt: Date.now(),
+        lastActivityAt: lastActivityAtRef.current, simulationTime: time,
+        recoveryState: immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current,
+      }
+      sessionStorage.setItem(key + ':owner', owner.scope.runId)
+      runtimeStorage().setItem(key, JSON.stringify(saved))
+      if (pending) clearPending(key)
+      run.current = owner
+      active.current = next
+      setRecord(next)
+      setError(null)
+      if (result.entry || result.complete) logStage(next, definition.name)
+      return true
+    } catch (cause) {
+      // Do not continue from a partially applied stage, or retry a dose.
+      if (valid()) {
+        run.current = null
+        active.current = null
+        setRecord(null)
+        setStatus('idle')
+        setError(pending ? 'Scenario interrupted. Check the patient and Session Log before starting again.' :
+          cause instanceof Error ? cause.message : 'Unable to save scenario.')
+      }
+      return false
+    } finally {
+      if (generation === sequence.current) transitionBusyRef.current = false
+    }
+  }, [adapter, applyStageAt, markScenarioActivity, record, stageIndex, stageStartedSimulationTime, timeTriggerPaused, timeTriggerPauseStartedSimulationTime])
+
+  const start = useCallback(async (definition: TeachingScenarioDefinition<TSnapshot, TTrigger>, simulationTime: number, local = true) => {
+    if (!definition.stages.length) throw new Error('Scenario has no stages.')
+    if (binding && local) {
+      if (!binding.instructorId || binding.checking) return false
+      try {
+        return await transact(definition, standaloneRun(binding, definition), { kind: 'start' }, simulationTime)
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Unable to start scenario.')
+        return false
+      }
+    }
+    run.current = null
+    active.current = null
+    setRecord(null)
+    return applyStageAt(definition, 0, simulationTime)
+  }, [applyStageAt, binding, transact])
+
+  useEffect(() => {
+    const runScenario = (event: Event) => {
+      const detail = (event as CustomEvent<TeachingScenarioRunEventDetail<TSnapshot, TTrigger>>).detail
+      if (!detail?.definition?.stages?.length) return
+      const requestedTime = Number(detail.simulationTime)
+      const simulationTime = Number.isFinite(requestedTime) ? requestedTime : latestSimulationTimeRef.current
+      const resolve = bindingRef.current?.resolveLaunch
+      const definition = resolve ? resolve(detail.definition) : detail.definition
+      if (definition) void start(definition, simulationTime)
+    }
+    window.addEventListener(LOPPJUSIM_RUN_SCENARIO_EVENT, runScenario)
+    return () => window.removeEventListener(LOPPJUSIM_RUN_SCENARIO_EVENT, runScenario)
+  }, [start])
+
+  const submit = useCallback((intent: StandaloneIntent) => {
+    if (!scenario || !run.current || status !== 'running') return Promise.resolve(false)
+    return transact(scenario, run.current, intent, latestSimulationTimeRef.current)
+  }, [scenario, status, transact])
 
   const advance = useCallback(async (simulationTime: number) => {
     if (!scenario || status !== 'running' || transitionBusyRef.current) return false
     const nextIndex = stageIndex + 1
+    if (run.current) return transact(scenario, run.current, scenario.stages[nextIndex]
+      ? { kind: 'override', stageId: scenario.stages[nextIndex].id } : { kind: 'finish' }, simulationTime)
     if (nextIndex >= scenario.stages.length) {
       markScenarioActivity()
       setStatus('complete')
@@ -272,25 +402,36 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     } finally {
       transitionBusyRef.current = false
     }
-  }, [applyStageAt, markScenarioActivity, scenario, stageIndex, status])
+  }, [applyStageAt, markScenarioActivity, scenario, stageIndex, status, transact])
 
   const goToStage = useCallback(async (stageId: string, simulationTime: number) => {
     if (!scenario || status !== 'running' || transitionBusyRef.current) return false
     const index = scenario.stages.findIndex((candidate) => candidate.id === stageId)
     if (index < 0) return false
+    if (run.current) return transact(scenario, run.current, { kind: 'override', stageId }, simulationTime)
     transitionBusyRef.current = true
     try {
       return await applyStageAt(scenario, index, simulationTime)
     } finally {
       transitionBusyRef.current = false
     }
-  }, [applyStageAt, scenario, status])
+  }, [applyStageAt, scenario, status, transact])
 
-  const forceTriggerTransition = useCallback(async (trigger: TTrigger, targetStageId?: string) => {
+  const forceTriggerTransition = useCallback(async (trigger: TTrigger, targetStageId?: string, pathId?: string) => {
     if (!scenario || !stage || status !== 'running' || transitionBusyRef.current) return false
     const context = latestContextRef.current
     if (adapter.forceTrigger && context == null) return false
     const simulationTime = latestSimulationTimeRef.current
+    const destination = targetStageId ? scenario.stages.find(item => item.id === targetStageId) : scenario.stages[stageIndex + 1]
+    if (targetStageId && !destination) return false
+    if (run.current) {
+      const item = trigger as { type?: string; actionId?: string }
+      if (item.type === 'edusim-action' && item.actionId) {
+        if (!destination) return false
+        return transact(scenario, run.current, { kind: 'force', actionId: item.actionId, pathId: pathId ?? null }, simulationTime, context ?? undefined, trigger)
+      }
+      return transact(scenario, run.current, destination ? { kind: 'override', stageId: destination.id } : { kind: 'finish' }, simulationTime)
+    }
     const currentStageContext: TeachingScenarioStageContext<TSnapshot, TTrigger> = {
       scenario,
       stage,
@@ -315,7 +456,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     } finally {
       transitionBusyRef.current = false
     }
-  }, [adapter, applyStageAt, markScenarioActivity, scenario, stage, stageIndex, stageStartedSimulationTime, status])
+  }, [adapter, applyStageAt, markScenarioActivity, scenario, stage, stageIndex, stageStartedSimulationTime, status, transact])
 
   const toggleTimeTriggerPause = useCallback(() => {
     const now = latestSimulationTimeRef.current
@@ -371,7 +512,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
             `branch:${branch.id ?? branchIndex}:${triggerIndex}`,
             targetLabel,
             timing,
-            isTimeTrigger(trigger) ? undefined : async () => { await forceTriggerTransition(trigger, branch.toStageId) },
+            isTimeTrigger(trigger) ? undefined : async () => { await forceTriggerTransition(trigger, branch.toStageId, branch.id ?? `branch-${scenario.branches?.indexOf(branch)}`) },
           )
           if (described) info.push(described)
         })
@@ -390,6 +531,11 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       stageIndex,
       stageStartedSimulationTime,
     }
+    if (run.current) {
+      if (active.current !== record) return false
+      immediateState.current = undefined
+      return transact(scenario, run.current, { kind: 'evaluate' }, simulationTime, context)
+    }
     const triggerMatches = (trigger: TTrigger) => {
       if (timeTriggerPaused && isTimeTrigger(trigger)) return false
       return adapter.triggerMatches(trigger, context, stageContext)
@@ -399,7 +545,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     if (!resolution) return false
     if (resolution.kind === 'branch') return goToStage(resolution.toStageId, simulationTime)
     return advance(simulationTime)
-  }, [adapter, advance, goToStage, publishTriggerInfo, scenario, stage, stageIndex, stageStartedSimulationTime, status, timeTriggerPaused])
+  }, [adapter, advance, goToStage, publishTriggerInfo, scenario, stage, stageIndex, stageStartedSimulationTime, status, timeTriggerPaused, record, transact])
 
   const restore = useCallback(async (
     definition: TeachingScenarioDefinition<TSnapshot, TTrigger>,
@@ -430,7 +576,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
 
   const persistRecovery = useCallback((definition: TeachingScenarioDefinition<TSnapshot, TTrigger>, snapshot: TeachingScenarioRuntimeSnapshot) => {
     const key = runtimePersistenceKey()
-    if (!key || !lastActivityAtRef.current) return
+    if (!key || !lastActivityAtRef.current || transitionBusyRef.current || record !== active.current) return
     try {
       const persisted: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> = {
         version: 2,
@@ -439,13 +585,14 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         lastActivityAt: lastActivityAtRef.current,
         savedAt: Date.now(),
         simulationTime: latestSimulationTimeRef.current,
-        recoveryState: adapter.captureRecoveryState?.() ?? latestContextRef.current ?? undefined,
+        recoveryState: immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current ?? undefined,
+        standalone: record ?? undefined,
       }
       runtimeStorage().setItem(key, JSON.stringify(persisted))
     } catch {
       // Short-term recovery is best-effort; the live simulation must continue.
     }
-  }, [adapter])
+  }, [adapter, record])
 
   const restorePersistedRecovery = useCallback(async (persisted: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger>) => {
     const definition = persisted.scenario
@@ -453,6 +600,18 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     if (snapshot.scenarioId !== definition.id || !definition.stages.length) throw new Error('Scenario recovery record is invalid.')
     const safeIndex = Math.max(0, Math.min(definition.stages.length - 1, snapshot.stageIndex))
     const recoveredStage = definition.stages[safeIndex]
+    const saved = persisted.standalone
+    if (saved) {
+      const currentBinding = bindingRef.current
+      if (!currentBinding || !persisted.recoveryState || saved.checkpoint.stageId !== recoveredStage.id ||
+          saved.checkpoint.complete !== (snapshot.status === 'complete') || snapshot.stageIndex !== safeIndex ||
+          !Number.isFinite(persisted.simulationTime) || !Number.isFinite(snapshot.stageStartedSimulationTime)) {
+        throw new Error('Invalid standalone scenario checkpoint.')
+      }
+      run.current = standaloneRun(currentBinding, definition, saved)
+      active.current = saved
+      immediateState.current = persisted.recoveryState
+    }
     let stageForRecovery = recoveredStage
     let snapshotForRecovery = recoveredStage.snapshot
     const stageContextBase: TeachingScenarioStageContext<TSnapshot, TTrigger> = {
@@ -507,6 +666,10 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     setTimeTriggerPaused(Boolean(snapshot.timeTriggerPaused))
     setTimeTriggerPauseStartedSimulationTime(snapshot.timeTriggerPauseStartedSimulationTime ?? null)
     setStatus(snapshot.status)
+    if (saved) {
+      setRecord(saved)
+      logStage(saved, definition.name)
+    }
     return true
   }, [adapter])
 
@@ -516,7 +679,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   }, [publishTriggerInfo])
 
   useEffect(() => {
-    if (!restoreOnMount || restoreAttemptedRef.current) return
+    if (!restoreOnMount || restoreAttemptedRef.current || binding?.checking) return
     restoreAttemptedRef.current = true
     const key = runtimePersistenceKey()
     if (!key) { setPersistenceReady(true); return }
@@ -530,8 +693,32 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     }
 
     const discard = () => {
-      try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
+      try { runtimeStorage().removeItem(key); clearPending(key); sessionStorage.removeItem(key + ':owner') } catch { /* optional persistence */ }
       setPersistenceReady(true)
+    }
+
+    if (!binding && persisted?.standalone) {
+      setPersistenceReady(true)
+      return
+    }
+    if (binding) {
+      try {
+        if (interrupted(key, persisted?.standalone)) {
+          setError('Scenario interrupted. Check the patient and Session Log before starting again.')
+          discard()
+          return
+        }
+        if (persisted && (!binding.instructorId || (persisted.standalone &&
+            (binding.instructorId !== persisted.standalone.scope.instructorId ||
+              sessionStorage.getItem(key + ':owner') !== persisted.standalone.scope.runId)))) {
+          setPersistenceReady(true)
+          return
+        }
+        clearPending(key)
+      } catch {
+        discard()
+        return
+      }
     }
 
     // Legacy records had no activity timestamp and must not resurrect indefinitely.
@@ -563,21 +750,29 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     // checkpoint writer; a re-render must not cancel that completion.
     void restorePersistedRecovery(persisted)
       .catch(() => {
-        try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
+        run.current = null
+        active.current = null
+        setError('Scenario recovery was rejected. Start a new case to continue.')
+        discard()
       })
       .finally(() => setPersistenceReady(true))
-  }, [restoreOnMount, restorePersistedRecovery])
+  }, [restoreOnMount, restorePersistedRecovery, binding?.checking, binding?.instructorId])
+
+  useEffect(() => {
+    if (active.current && binding?.instructorId !== active.current.scope.instructorId) stop()
+  }, [binding?.instructorId, stop])
 
   useEffect(() => {
     if (!persistenceReady) return
     const key = runtimePersistenceKey()
     if (!key) return
     if (!scenario || !runtimeSnapshot) {
+      if (binding || active.current) return
       try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
       return
     }
     persistRecovery(scenario, runtimeSnapshot)
-  }, [persistenceReady, persistRecovery, runtimeSnapshot, scenario])
+  }, [persistenceReady, persistRecovery, runtimeSnapshot, scenario, binding])
 
   useEffect(() => {
     if (!persistenceReady || !scenario || !runtimeSnapshot) return
@@ -599,6 +794,16 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     stageStartedSimulationTime,
     status,
     runtimeSnapshot,
+    error,
+    standalone: record ? {
+      runId: record.scope.runId, visit: record.checkpoint.visit,
+      answerId: record.checkpoint.answers.find(a => a.stageId === stage?.id)?.optionId,
+      mediaAcknowledged: record.checkpoint.media.includes('media-acknowledged'),
+      score: run.current?.score(),
+      answer: (optionId: string) => submit({ kind: 'answer', optionId }),
+      media: (event: 'ended' | 'acknowledged') => submit({ kind: event === 'ended' ? 'media-ended' : 'media-acknowledged' }),
+      choose: (pathId: string) => submit({ kind: 'choose', pathId }),
+    } : undefined,
     persistenceReady,
     timeTriggerPaused,
     start,

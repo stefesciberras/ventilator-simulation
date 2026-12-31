@@ -1,4 +1,4 @@
-import { activateAction } from '../edusim/actions/ActionRuntime'
+import { activateAction, applyAcceptedAction } from '../edusim/actions/ActionRuntime'
 import type { MonitorMeasurements } from './types'
 import { resolveEdusimActionDefinition, type EdusimActionEnvironment } from './actionLibrary'
 import type { EdumonScenarioMetric, EdumonScenarioSnapshot, EdumonScenarioTrigger } from './scenarioTypes'
@@ -9,6 +9,10 @@ import type {
 
 export interface EdumonScenarioRuntimeContext {
   simulationTime: number
+  standalone?: boolean
+  drugs?: ReturnType<typeof import('../edusim/actions/localDrugCheckpoint').captureLocalDrugs>
+  events?: ReturnType<typeof import('./scenarioEvents').captureScenarioEvents>
+  visibility?: ReturnType<typeof import('./monitorVisibility').readMonitorVisibility>
   transitionOrigin?: { from: EdumonScenarioSnapshot['patient']; start: number }
   manualRamp?: import('../core/transitionRecovery.mjs').RampOrigin<EdumonScenarioSnapshot['patient']>
   state: EdumonScenarioSnapshot
@@ -76,7 +80,7 @@ export function createEdumonScenarioRuntimeAdapter(
 ): TeachingScenarioRuntimeAdapter<EdumonScenarioSnapshot, EdumonScenarioTrigger, EdumonScenarioRuntimeContext> {
   return {
     applyStage: applySnapshot,
-    forceTrigger: async (trigger, context) => {
+    forceTrigger: async (trigger, context, stage) => {
       // Executable Drugs / Events must go through the exact same ActionRuntime
       // path as the normal ACTIONS control so physiology and event logging are
       // identical. Other trigger types are observational and need no domain
@@ -84,7 +88,10 @@ export function createEdumonScenarioRuntimeAdapter(
       if (trigger.type !== 'edusim-action') return
       const definition = await resolveEdusimActionDefinition(trigger.actionId, currentActionEnvironment())
       if (!definition) throw new Error(`Action ${trigger.actionId} is not available in the local action library.`)
-      activateAction(definition, context.simulationTime)
+      if (stage.stillCurrent && !stage.stillCurrent()) return
+      if (stage.commandId) {
+        applyAcceptedAction(stage.commandId, context.simulationTime, false, () => activateAction(definition, context.simulationTime))
+      } else activateAction(definition, context.simulationTime)
     },
     triggerMatches: (trigger, context, stage) => {
       if (trigger.type === 'manual') return false

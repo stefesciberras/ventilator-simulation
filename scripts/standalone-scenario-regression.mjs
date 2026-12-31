@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict'
+import { monitor } from './fixtures/anaesth-monitor.mjs'
+
+const launch = '?scenario=case-1&mode=standalone'
+const storedKey = 'loppjusim.scenario-runtime:/edumon/ana'
+const stageLog = m => m.entries().filter(row => row.event_type === 'scenario.stage_committed')
+const doses = m => m.diagnostics().history.filter(row => row.actionId === 'propofol' && row.type === 'activate')
+const checkpoint = m => m.savedCase().standalone.checkpoint
+const options = {
+  standaloneTest: true,
+  scenario: scenario => {
+    const [initial, next] = scenario.definition.stages
+    initial.triggers = []
+    initial.snapshot.monitoring = { invasiveBloodPressure: true, bis: false, capnography: true, temperature: true }
+    initial.appliedVariableIds.push('monitorInvasiveBloodPressure', 'monitorBis', 'monitorCapnography')
+    next.snapshot.monitoring = { invasiveBloodPressure: false }
+    next.appliedVariableIds = ['heartRate', 'monitorInvasiveBloodPressure']
+    next.triggers = []
+    const media = { ...next, id: 'media', name: 'Media', appliedVariableIds: [], content: {
+      kind: 'media', media: { title: 'Image', mediaKind: 'image', storagePath: 'data:image/png;base64,AA==', mimeType: 'image/png' },
+    } }
+    const question = { ...media, id: 'question', name: 'Question', content: {
+      kind: 'question', question: { kind: 'mcq', title: 'Question', body: 'Choose', explanation: null, correctOptionId: 'yes',
+        options: [{ id: 'yes', text: 'Yes' }, { id: 'no', text: 'No' }] },
+    } }
+    const path = (id, from, to, trigger) => ({ id, fromStageId: from, toStageId: to, trigger })
+    scenario.definition.stages.push(media, question)
+    scenario.definition.branches = [
+      path('drug', initial.id, next.id, { type: 'edusim-action', actor: 'instructor', actionId: 'propofol' }),
+      path('manual', next.id, media.id, { type: 'manual' }),
+      path('media', media.id, question.id, { type: 'media-acknowledged' }),
+    ]
+  },
+}
+const open = async (stored = {}, opts = options, search = '', module = 'ana') => {
+  const m = await monitor(undefined, opts, stored, search, module)
+  await m.wait(30)
+  return m
+}
+const launchCase = () => open({}, options, launch)
+const hold = async m => {
+  const button = m.page.document.querySelector('.shared-scenario-trigger-row.forceable')
+  assert.ok(button, 'Missing forced trigger')
+  await m.act(async () => button.dispatchEvent(new m.page.KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })))
+  await m.wait(850)
+}
+let m = await launchCase()
+assert.deepEqual(m.displays(), [false, true, true, true])
+assert.equal(checkpoint(m).visit, 1)
+await m.advance(4)
+const before = await m.close()
+m = await open(before)
+assert.equal(checkpoint(m).visit, 1)
+await hold(m)
+assert.equal(checkpoint(m).visit, 2)
+assert.equal(doses(m).length, 1)
+assert.equal(m.entries().filter(r => r.event_type === 'action.drug.activate').length, 1)
+assert.equal(stageLog(m).length, 2)
+assert.deepEqual(m.displays(), [false, false, true, true])
+await m.toggleDisplay('inv-bp')
+await m.pause()
+const after = await m.close()
+m = await open(after)
+assert.equal(m.paused(), true)
+assert.equal(doses(m).length, 1)
+assert.equal(stageLog(m).length, 2)
+assert.deepEqual(m.displays(), [false, true, true, true])
+await m.click('.shared-scenario-trigger-row.manual')
+assert.equal(checkpoint(m).stageId, 'media')
+await m.click('.shared-scenario-runtime-media button')
+assert.equal(checkpoint(m).stageId, 'question')
+await m.click('.shared-scenario-runtime-question input[value=yes], .shared-scenario-runtime-question input')
+await m.click('.shared-scenario-runtime-question button')
+assert.equal(checkpoint(m).complete, true)
+assert.equal(checkpoint(m).answers[0].optionId, 'yes')
+assert.equal(stageLog(m).length, 4)
+assert.equal(m.entries().filter(row => row.event_type === 'scenario.manual_trigger').length, 0)
+m = await open(await m.close())
+assert.equal(checkpoint(m).complete, true)
+assert.match(m.page.document.querySelector('.scenario-mcq-score').textContent, /1 correct of 1/)
+assert.equal(m.page.document.querySelector('.shared-scenario-runtime-question input').checked, true)
+assert.equal(doses(m).length, 1)
+assert.equal(stageLog(m).length, 4)
+await m.close()
+console.log('Anaesth: forced drug, display masks, paused recovery, manual path, media and first MCQ survived refresh.')
+
+const receipt = JSON.parse(after.local[storedKey]).standalone.receipt
+const pending = { [storedKey + ':pending']: JSON.stringify({ runId: checkpointFrom(after).scope.runId, id: receipt.id }) }
+function checkpointFrom(stored) { return JSON.parse(stored.local[storedKey]).standalone }
+m = await open({ ...before, ...pending })
+assert.equal(m.savedCase(), null)
+assert.match(m.page.document.body.textContent, /Scenario interrupted/)
+assert.equal(doses(m).length, 0)
+await m.close()
+m = await open({ ...after, ...pending })
+assert.equal(checkpoint(m).visit, 2)
+assert.equal(doses(m).length, 1)
+assert.equal(stageLog(m).length, 2)
+await m.close()
+m = await open(after, { ...options, learner: 'other' })
+assert.equal(m.page.document.querySelector('.shared-scenario-runtime-question, .shared-scenario-runtime-triggers'), null)
+assert.equal(doses(m).length, 0)
+await m.close()
+console.log('Interrupted intent is not retried; committed intent is not duplicated; another account cannot resume.')
+
+m = await open({}, { standaloneTest: true }, launch, 'icu')
+assert.equal(checkpoint(m).visit, 1)
+await m.advance(70)
+assert.equal(checkpoint(m).visit, 2)
+m = await open(await m.close(), { standaloneTest: true }, '', 'icu')
+assert.equal(checkpoint(m).visit, 2)
+await m.close()
+console.log('ITU: shared timer and recovery passed.')
+
+m = await launchCase()
+await m.drug('Propofol')
+await m.wait(40)
+assert.equal(checkpoint(m).visit, 2)
+assert.equal(m.savedCase().standalone.receipt.intent, 'observe')
+assert.equal(doses(m).length, 1)
+m = await open(await m.close())
+assert.equal(checkpoint(m).visit, 2)
+assert.equal(doses(m).length, 1)
+assert.equal(stageLog(m).length, 2)
+await m.close()
+console.log('An observed action advances without executing a second dose.')
+
+const condition = { standaloneTest: true, scenario: scenario => {
+  scenario.definition.stages[0].triggers = [{ type: 'condition', metric: 'heartRate', operator: 'lt', value: 1 }]
+} }
+m = await open({}, condition, launch)
+await hold(m)
+assert.equal(checkpoint(m).visit, 2)
+assert.equal(m.savedCase().standalone.receipt.intent, 'override')
+assert.equal(checkpoint(m).answers.length, 0)
+assert.equal(doses(m).length, 0)
+assert.equal(stageLog(m).length, 2)
+await m.close()
+console.log('Instructor override advances without action or assessment credit.')
+
+const event = { standaloneTest: true, scenario: scenario => {
+  scenario.definition.stages[0].triggers = [{ type: 'edusim-action', actionId: 'surgery', actor: 'instructor' }]
+} }
+m = await open({}, event, launch)
+await hold(m)
+assert.equal(checkpoint(m).visit, 2)
+const activeEvent = monitor => monitor.diagnostics().activeToggleActions.filter(row => row.actionId === 'surgery')
+assert.equal(activeEvent(m).length, 1)
+const eventState = activeEvent(m)
+m = await open(await m.close(), event)
+assert.deepEqual(structuredClone(activeEvent(m)), structuredClone(eventState))
+assert.equal(stageLog(m).length, 2)
+assert.equal(m.entries().filter(row => row.event_type === 'action.event.activate' && row.details.actionId === 'surgery').length, 1)
+await m.close()
+console.log('Active event restored as an instance, not a second activation.')
