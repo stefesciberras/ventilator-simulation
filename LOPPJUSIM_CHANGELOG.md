@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.54 — Step 4D: Anaesth V3 Simulation scenarios (31 December 2026)
+
+- Integrate the [shared scenario runner](src/teaching/scenario/README.md#step-4d--anaesth-v3-simulation) with the instructor's V3 room. Support accepted action and setting triggers, branching, instructor overrides, first-answer MCQs and scoped stage logging.
+- Route authored candidate monitoring through existing one-way display commands. Recover the scenario separately from clinical state and do not replay stage actions on refresh.
+- Add a paired automated room/monitor regression for role boundaries, lost acknowledgements, refresh, forced actions, reset and replacement. No engine, alarm, layout or database changes. Classroom and Remote remain future work.
+
 ## 1.3.1.53 — Step 4C: supervised Standalone scenarios (31 December 2026)
 
 - Connect [the shared scenario runner](src/teaching/scenario/README.md#step-4c--supervised-standalone) to signed-in local cases in MV, Anaesth and ITU. Preserve the existing product adapters, engines, layouts, alarms and linked teaching paths.

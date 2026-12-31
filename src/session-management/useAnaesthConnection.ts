@@ -15,6 +15,7 @@ import type { EdusimActionDefinition } from '../edumon/actionLibrary'
 import { RoomError, roomRequest, type SimulationLink } from './simulationRoom'
 
 import { candidateMonitor, type CandidateMonitor } from './candidateMonitor'
+import { simulationScenario, type ScenarioFrame, type ScenarioState } from './simulationScenario'
 import { createCandidateDisplayChannel, type CandidateDisplay } from './candidateDisplay'
 import type { MonitorDisplayActionId } from '../core/monitorDisplayCapabilities'
 import type { EdumonAlarmLimits } from '../edumon/alarmDefinitions'
@@ -25,7 +26,7 @@ import { createTofChannel, type LinkedTof, type TofReply } from './tof'
 import { createNibpChannel, type LinkedNibp, type NibpCommand, type NibpSample, type NibpState } from './nibp'
 
 export type SimulationActions = {
-  candidateDisplay?: { commands: CandidateDisplay['commands']; set: (id: MonitorDisplayActionId, enabled: boolean) => void }
+  candidateDisplay?: { scope: string; generation: number; commands: CandidateDisplay['commands']; set: (id: MonitorDisplayActionId, enabled: boolean) => void }
   generation?: number
   readTime?: () => number
   localMonitor?: CandidateMonitor
@@ -42,8 +43,8 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
   return change.setting === 'fiSevo' ? withFiSevo(patient, change.value) : applyVentilatorRequest(patient, change)
 }
 
-type Status = { candidateDisplay?: CandidateDisplay; tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
-type Update = { candidateDisplay?: CandidateDisplay; alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
+type Status = { scenario?: ScenarioState; scenarioBusy?: boolean; candidateDisplay?: CandidateDisplay; tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
+type Update = { scenario?: ScenarioState; candidateDisplay?: CandidateDisplay; alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
@@ -68,6 +69,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     if (!link) return
     const connection = connectAnaesth(link, () => current.current, next => {
       setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
+        previous.scenario === next.scenario && previous.scenarioBusy === next.scenarioBusy &&
         previous.candidateDisplay === next.candidateDisplay &&
         previous.tof === next.tof && previous.nibp === next.nibp && previous.generation === next.generation && previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
@@ -90,6 +92,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
         onReset: runtime.adapter.reset,
         apply: () => { throw new Error('Unsupported intervention') },
         onReceipt: result => {
+          connection.scenarioReceipt(result)
           if (result.rejection || result.error) setActionMessage('Action not applied · ' + (result.rejection ?? result.error))
           else if (result.sequence) setActionMessage('')
         },
@@ -137,14 +140,18 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
   if (!link) return null
   const simulation: SimulationActions = {
     candidateDisplay: link.role === 'instructor' && status.ready && status.candidateDisplay ? {
-      commands: status.candidateDisplay.commands,
+      scope: status.candidateDisplay.scope, generation: status.candidateDisplay.generation, commands: status.candidateDisplay.commands,
       set: (id, enabled) => active.current?.setCandidateDisplay(id, enabled),
     } : undefined,
     tof: { state: status.tof, start: startTof },
     nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp, localMonitor: cuffMonitor },
     readTime: timing?.read, role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
-  return { ...status, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, completeAlarmLimit, simulation }
+  return { ...status, simulationScenario: {
+    publish: (frame: ScenarioFrame) => active.current?.publishScenario(frame) ?? false,
+    answer: (optionId: string) => active.current?.answerScenario(optionId) ?? false,
+    execute: (command: ClinicalCommand) => active.current?.executeScenario(command) ?? Promise.resolve(false),
+  }, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, completeAlarmLimit, simulation }
 }
 
 // Each connection owns a single request loop and one unacknowledged update.
@@ -183,6 +190,8 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   let running = false
   const instructor = link.role === 'instructor'
   const display = createCandidateDisplayChannel(instructor)
+  const scenario = simulationScenario(instructor)
+  const awaiting = new Map<string, (accepted: boolean) => void>()
   const initialLimits = current().alarmLimits
   const limits = initialLimits && createAlarmLimitsChannel(instructor, initialLimits,
     values => current().applyAlarmLimits?.(values), simulationAlarmLog(link))
@@ -192,7 +201,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   const update = (message: string, ready = false, ended = false) => {
     const latest = queued.get('fiSevo') ?? proposal?.change
     const pendingFiSevo = latest?.setting === 'fiSevo' ? latest.value : undefined
-    lastStatus = { message, ready, ended, candidateDisplay: display.current, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
+    lastStatus = { message, ready, ended, scenario: scenario.state, scenarioBusy: scenario.busy, candidateDisplay: display.current, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
     onStatus(lastStatus)
   }
   const stop = () => {
@@ -254,7 +263,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const next = sequence + (pending ? 1 : 0)
         const sentInterventions = interventions?.request()
         const reply = await request<Update & { candidate: string | null; change?: SimulationSetting }>('publish', {
-          candidateDisplay: display.request(),
+          candidateDisplay: display.request(), scenario: scenario.request(),
           clock: clock?.publish(pending ?? current().settings, Boolean(interventions && !interventions.ready)),
           room: link.room, session: link.session, writer, sequence: next, snapshot: pending, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
           alarmLimits: limits?.request(),
@@ -264,6 +273,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         sequence = next
         clock?.acknowledge(reply)
         display.receive(reply.candidateDisplay)
+        scenario.receive(reply.scenario, display.current)
         // An instructor edit during the request wins over any earlier proposal.
         if (!pending && validSetting(reply.change, current().settings) && JSON.stringify(current().settings) === sent) {
           const settings = current().settings
@@ -301,7 +311,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         const sentInterventions = interventions?.request()
         const startedAt = performance.now()
         const result = await request<Update & { online: boolean; pending?: boolean }>('follow', {
-          clockRevision: clock?.follow(running),
+          clockRevision: clock?.follow(running), scenario: scenario.request(),
           room: link.room, claim: link.claim, sequence: running ? sequence : 0, ...outgoing, interventions: sentInterventions, nibp: nibp.request(), tof: tof.request(),
           alarmLimits: limits?.request(),
         })
@@ -366,6 +376,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         running = true
         display.receive(result.candidateDisplay)
+        scenario.receive(result.scenario, display.current)
         nibp.receive(result.nibp)
         tof.receive(result.tof)
         if (result.alarmDefaults) current().applyAlarmDefaults?.(result.alarmDefaults)
@@ -385,7 +396,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
       }
     } finally {
       polling = false
-      if (!signal.aborted) timer = setTimeout(poll, restart ? 0 : delay === 700 && (interventions?.busy || nibp.busy) ? 150 : delay)
+      if (!signal.aborted) timer = setTimeout(poll, restart ? 0 : delay === 700 && (interventions?.busy || nibp.busy || scenario.busy) ? 150 : delay)
     }
   }
   // Send a wake, TOF activation or result promptly, without overlapping polls.
@@ -412,6 +423,24 @@ export function connectAnaesth(link: SimulationLink, current: () => {
   timer = setTimeout(poll, 0)
   return {
     get interventions() { return interventions },
+    publishScenario(frame: ScenarioFrame) {
+      return !signal.aborted && lastStatus.ready && Boolean(interventions?.ready) && scenario.publish(frame)
+    },
+    answerScenario(optionId: string) {
+      if (signal.aborted || !lastStatus.ready || !scenario.answer(optionId)) return false
+      wakeCandidate()
+      return true
+    },
+    executeScenario(command: ClinicalCommand) {
+      const id = instructor && !signal.aborted && lastStatus.ready && interventions?.submitClinical(command, sequence)
+      if (!id) return Promise.resolve(false)
+      return new Promise<boolean>(resolve => awaiting.set(id, resolve))
+    },
+    scenarioReceipt(result: { id?: string; sequence?: number; rejection?: string; error?: string }) {
+      if (!result.id || (!result.sequence && !result.error && !result.rejection)) return
+      awaiting.get(result.id)?.(Boolean(result.sequence))
+      awaiting.delete(result.id)
+    },
     setCandidateDisplay(id: MonitorDisplayActionId, enabled: boolean) {
       if (!signal.aborted && lastStatus.ready) display.set(id, enabled)
     },

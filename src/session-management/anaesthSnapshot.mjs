@@ -94,6 +94,13 @@ export function isFiSevoOnlyChange(previous, next) {
     JSON.stringify(withFiSevo(previous, value)) === JSON.stringify(next)
 }
 
+// Attribute only the accepted control, not unrelated changes coalesced in
+// the same instructor snapshot. Derived ventilation is not another gesture.
+export function settingPath(setting) {
+  if (setting === 'fiSevo') return 'patient.anaestheticGases.fiSevoPercent'
+  return 'patient.respiratory.' + (setting === 'mode' ? 'ventilatorMode' : settings[setting][3])
+}
+
 export function settingValue(snapshot, setting) {
   if (setting === 'fiSevo') return snapshot.patient.anaestheticGases?.fiSevoPercent ?? 0
   const respiratory = snapshot.patient.respiratory

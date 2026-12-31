@@ -58,7 +58,7 @@ const SCENARIO_VENTILATION_DRIVER_IDS = new Set([
   'complianceMlPerCmH2O',
 ])
 
-function readPatientPath(patient: MonitorPatientState, path: string): unknown {
+export function readPatientPath(patient: MonitorPatientState, path: string): unknown {
   let current: unknown = patient
   for (const part of path.split('.')) {
     if (!current || typeof current !== 'object') return undefined

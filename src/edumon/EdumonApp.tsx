@@ -12,10 +12,11 @@ import { isLiveInstructorSessionMode } from '../core/runtimeModes'
 import { captureLocalDrugs, restoreLocalDrugs } from '../edusim/actions/localDrugCheckpoint'
 import { createSessionClock } from '../core/sessionClock.mjs'
 import { lobbyPath, monitorLink, type SimulationLink } from '../session-management/simulationRoom'
-import { validMonitorPatient, validVitals, vitalInputs, withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
+import { validSnapshot, validMonitorPatient, validVitals, vitalInputs, withFiSevo, type CandidateSetting } from '../session-management/anaesthSnapshot.mjs'
 import { FALLBACK_ANA_ACTIONS } from './EdumonActionsPanel'
 import { edumonAlarmLimits, legacyAlarmLimits } from './alarmLimits.mjs'
 import { alarmLogRun, recordStandaloneLimit } from './alarmLimitLog'
+import { bindSimulation, projectSimulation } from './simulationScenario'
 import { useAnaesthConnection } from '../session-management/useAnaesthConnection'
 import { AnaesthSessionV2Preview, type SessionV2MonitorRuntime, type SessionV2RespiratoryRuntime, type SessionV2VentilatorChange, type SessionV2AlarmRuntime } from './AnaesthSessionV2Preview'
 import { Profiler, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -58,7 +59,8 @@ import { createEdumonAuthoringAdapter } from '../scenario-builder/modules/edumon
 import { executionDocument, scenarioCapabilities } from '../teaching/scenario/executionDocument'
 import { useTeachingScenarioRuntime, type TeachingScenarioTransition } from '../teaching/scenario/runtimeCore'
 import { createEdumonScenarioRuntimeAdapter, type EdumonScenarioRuntimeContext } from './scenarioAdapter'
-import type { EdumonStoredScenario } from './scenarioTypes'
+import type { StandaloneBinding } from '../teaching/scenario/standalone'
+import type { EdumonScenarioSnapshot, EdumonScenarioTrigger, EdumonStoredScenario } from './scenarioTypes'
 import { TeachingCandidateOverlay, TeachingLaserPointerSurface, TeachingMediaCandidateOverlay, useTeachingMediaPresentation, useTeachingPrompts } from '../teaching'
 import { useProductScenarioLibrary } from '../teaching/scenario/useProductScenarioLibrary'
 import { SharedScenarioRuntimePanel } from '../teaching/scenario/SharedScenarioRuntimePanel'
@@ -70,7 +72,7 @@ import { getSimulationProduct } from '../core/products'
 import { autoscaleWaveformSamples, type WaveformAutoscaleOptions } from '../core/WaveformAutoscale'
 import type { EdumonTeachingState } from './teachingState'
 import { getActionRuntimeSimulationTime, getActionRuntimeLog, subscribeToActionRuntime, clearActionRuntime, clearActionRuntimeLog } from '../edusim/actions/ActionRuntime'
-import { buildEdumonScenarioStageTarget, interpolateEdumonScenarioPatientTransition, type EdumonScenarioPatientTransition } from './scenarioRegistry'
+import { readPatientPath, buildEdumonScenarioStageTarget, interpolateEdumonScenarioPatientTransition, type EdumonScenarioPatientTransition } from './scenarioRegistry'
 import './edumon.css'
 import './edumon-console-parity.css'
 
@@ -622,7 +624,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const instructorAuthenticated = Boolean(accountAuth.account)
   const scenarioProduct = productId
   const product = getSimulationProduct(scenarioProduct)
-  const scenarioLibrary = useProductScenarioLibrary<EdumonStoredScenario>(scenarioProduct, instructorAuthenticated)
+  const scenarioLibrary = useProductScenarioLibrary<EdumonStoredScenario>(scenarioProduct, instructorAuthenticated && !following)
   const savedScenarios = scenarioLibrary.items
   const savedScenariosBusy = scenarioLibrary.busy
   const savedScenarioMessage = scenarioLibrary.message ?? (!savedScenariosBusy && instructorAuthenticated && !savedScenarios.length ? 'No saved scenarios for this simulator yet. Create one in Scenario Builder.' : null)
@@ -661,7 +663,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       },
       resume ? stage.snapshot : snapshot,
       stage.appliedVariableIds,
-      !saved || !previous?.standalone,
+      !link && (!saved || !previous?.standalone),
       Boolean(stageContext.checkpoint),
     )
     // Keep the saved target; only the authored stage supplies variable paths
@@ -695,6 +697,26 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       const policy = overrides[variable.policyId ?? variable.id] ?? transition
       return policy.mode === 'linear' && policy.durationSeconds > 0
     })
+    if (link) {
+      if (following || !stageContext.checkpoint || saved) throw new Error('Only the instructor can apply a simulation stage.')
+      const durations = new Set(target.transitionPatientVariables
+        .filter(variable => !Object.is(readPatientPath(effectivePatientRef.current, variable.patientPath), readPatientPath(targetPatient, variable.patientPath)))
+        .map(variable => {
+          const policy = overrides[variable.policyId ?? variable.id] ?? transition
+          return policy.mode === 'linear' ? policy.durationSeconds : 0
+        }))
+      const duration = Math.max(0, ...durations)
+      if (duration && (durations.size > 1 || ![5, 10, 30, 60].includes(duration))) throw new Error('This stage requires a transition not supported by linked Simulation.')
+      if (!validSnapshot({ patient: targetPatient, paused: target.simulationPaused, speed: target.simulationSpeed, transition: duration }))
+        throw new Error('Invalid linked scenario patient settings.')
+      scenarioTransitionRef.current = null
+      setPatientTransitionSeconds(duration)
+      setPatientState(targetPatient)
+      setSimulationPaused(target.simulationPaused)
+      setSimulationSpeed(target.simulationSpeed)
+      stageContext.checkpoint({})
+      return
+    }
     patientTransitionRef.current = manual
     if (manual) {
       scenarioTransitionRef.current = null
@@ -730,7 +752,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const standalone = !v2PreviewEnabled && !link && teachingSession.role === 'standalone' && !teachingSession.session &&
     !new URLSearchParams(location.search).has('assignment')
   const studioAdapter = useMemo(() => createEdumonAuthoringAdapter(productId, productId), [productId])
-  const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link, standalone ? {
+  const linked = Boolean(link && !v2PreviewEnabled && productId === 'anaesth')
+  const simulation = linked && link?.role === 'instructor' && connection ? bindSimulation(link.room, connection) : undefined
+  const scenarioBinding: StandaloneBinding<EdumonScenarioSnapshot, EdumonScenarioTrigger> = {
     product: productId, instructorId: accountAuth.account?.id ?? null, checking: accountAuth.checking,
     resolveLaunch: definition => {
       const row = savedScenarios.find(item => item.scenario.definition.id === definition.id &&
@@ -742,14 +766,40 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         schemaVersion: 3, kind: 'dynamic', description: definition.description ?? '', definition, supportedModes: definition.supportedModes,
       })
       const environment = productId === 'anaesth' ? 'edumon-ana' : 'edumon-icu'
-      const actions = [...document.stages.flatMap(stage => stage.triggers), ...document.branches.flatMap(branch => branch.triggers ?? [branch.trigger])]
-        .flatMap(trigger => trigger.type === 'edusim-action' && (getCachedEdusimActionDefinition(trigger.actionId, environment) ||
-          (productId === 'anaesth' && FALLBACK_ANA_ACTIONS.some(a => a.id === trigger.actionId))) ? [trigger.actionId] : [])
+      const triggers = [...document.stages.flatMap(stage => stage.triggers),
+        ...document.branches.flatMap(branch => branch.triggers ?? [branch.trigger])]
+      const actions = triggers.flatMap(trigger => {
+        if (trigger.type !== 'edusim-action') return []
+        const id = trigger.actionId
+        if (linked) return connection?.simulation.actions?.definitions.some(a => a.id === id) &&
+          !ANAESTH_SCENARIO_MONITORING_CONTROLS.some(c => c.actionId === id) ? [id] : []
+        return getCachedEdusimActionDefinition(id, environment) ||
+          (productId === 'anaesth' && FALLBACK_ANA_ACTIONS.some(a => a.id === id)) ? [id] : []
+      })
       const capabilities = scenarioCapabilities(studioAdapter, actions, [])
       if (productId === 'anaesth') capabilities.monitoring = ANAESTH_SCENARIO_MONITORING_CONTROLS.map(control => control.id)
       return { document, capabilities }
     },
-  } : undefined)
+  }
+  const scenarioRuntime = useTeachingScenarioRuntime(edumonScenarioAdapter, !v2PreviewEnabled && !link, standalone ? scenarioBinding
+    : linked && !following ? { ...scenarioBinding, simulation } : undefined, Boolean(link))
+  const { record } = scenarioRuntime
+  const state = connection?.scenario
+  const candidateView = following && linked ? state?.view : undefined
+  const [panelKey, setPanelKey] = useState(0)
+  useEffect(() => {
+    if (!connection || !simulation?.ready || !record || !scenarioRuntime.scenario ||
+        record.scope.learnerId !== simulation.learnerId || record.scope.generation !== simulation.generation ||
+        record.revision !== simulation.revision + 1) return
+    connection.simulationScenario.publish(projectSimulation(scenarioRuntime.scenario, record, state))
+  }, [connection, simulation, record, scenarioRuntime.scenario, state])
+  const stopLinkedScenario = () => {
+    if (simulation?.ready && state?.view) {
+      const { scope, generation, runId, visit, revision } = state
+      if (connection?.simulationScenario.publish({ scope, generation, runId, visit, revision: revision + 1, view: null }))
+        scenarioRuntime.stop()
+    }
+  }
   const extendedLimits = productId === 'anaesth' && !v2PreviewEnabled && !teachingSession.session
   const { systolicPressure, diastolicPressure, meanPressure } = measurements
   const edumonAlarmEvaluations = useMemo(() => evaluateEdumonAlarms(effectivePatientState, meanPressure, alarmLimits,
@@ -1030,9 +1080,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       transitionOrigin: active ? { from: active.from, start: active.start } : undefined,
       manualRamp: active ? undefined : captureRamp(patientTransitionRef.current),
       state: sharedTeachingState, measurements, standalone: Boolean(scenarioRuntime.standalone),
-      drugs: scenarioRuntime.standalone ? captureLocalDrugs() : undefined,
-      events: scenarioRuntime.standalone ? captureScenarioEvents() : undefined,
-      visibility: scenarioRuntime.standalone ? readMonitorVisibility() : undefined,
+      drugs: !linked && scenarioRuntime.standalone ? captureLocalDrugs() : undefined,
+      events: !linked && scenarioRuntime.standalone ? captureScenarioEvents() : undefined,
+      visibility: !linked && scenarioRuntime.standalone ? readMonitorVisibility() : undefined,
       questionAnswered: scenarioQuestionState.answered, questionCorrect: scenarioQuestionState.correct, mediaEnded: scenarioMediaState.ended, mediaAcknowledged: scenarioMediaState.acknowledged, stageBaselinePatient: scenarioPatientBaselineRef.current, actionEvents: scenarioActionEvents, actionBaselines: scenarioActionBaselineRef.current }, elapsed)
   }, [scenarioRuntime, elapsed, sharedTeachingState, measurements, scenarioQuestionState, scenarioMediaState, scenarioActionEvents])
 
@@ -1040,6 +1090,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const sessionPanel = connection ? <section className="simulation-lobby">
     <strong>Simulation · {following ? 'Candidate' : 'Instructor'}</strong>
     <p role="status">{connection.message}</p>
+    {linked && state?.view && <button type="button" onClick={() => { setPanelKey(key => key + 1); setTopPanel(null) }}>Show scenario</button>}
+    {linked && !following && state?.view && <button type="button" disabled={!simulation?.ready} onClick={stopLinkedScenario}>End scenario</button>}
     <a href={lobby}>Return to simulation lobby</a>
   </section> : (
     <SharedBasicSessionPanel
@@ -1180,7 +1232,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         onSpeedChange={setSimulationSpeed}
         pauseLocked={following}
         speedLocked={following || isTeachingFollower}
-        simulationControlsLocked={candidateLocked || v2PreviewEnabled}
+        simulationControlsLocked={following || candidateLocked || v2PreviewEnabled}
         onScenario={() => setTopPanel('scenario')}
         accountAction={<InstructorAccountButton auth={accountAuth} />}
         diagnosticsAction={<>
@@ -1325,10 +1377,26 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         )}
       />
 
+      {candidateView && state && <SharedScenarioRuntimePanel
+        key={state.runId + ':' + panelKey}
+        simulationRole="candidate"
+        scenarioName={candidateView.name} stageName={candidateView.stage}
+        stageNumber={candidateView.number} stageCount={candidateView.total}
+        complete={candidateView.complete}
+        content={candidateView.question ? { kind: 'question', question: {
+          ...candidateView.question, kind: 'poll', correctOptionId: null, explanation: null,
+        } } : undefined}
+        standalone={{ visit: state.visit, answerId: state.answer ?? candidateView.answered, mediaAcknowledged: false,
+          answer: async id => connection?.simulationScenario.answer(id) ?? false, media: async () => false }}
+      />}
       {scenarioRuntime.error && <div role="alert">{scenarioRuntime.error}</div>}
       {scenarioRuntime.scenario && scenarioRuntime.stage && scenarioRuntime.status !== 'idle' && (
         <SharedScenarioRuntimePanel
-          key={selfDirected.run?.runId ?? scenarioRuntime.standalone?.runId}
+          key={linked ? record?.scope.runId + ':' + panelKey : selfDirected.run?.runId ?? scenarioRuntime.standalone?.runId}
+          simulationRole={linked ? 'instructor' : undefined}
+          overrideStages={linked ? scenarioRuntime.scenario.stages.map(stage => ({ id: stage.id, name: stage.name })) : undefined}
+          onOverride={id => scenarioRuntime.goToStage(id, elapsed)}
+          onEnd={linked ? stopLinkedScenario : undefined}
           standalone={scenarioRuntime.standalone}
           assessmentRunId={selfDirected.run?.runId}
           scenarioName={scenarioRuntime.scenario.name}
@@ -1351,7 +1419,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
           onAdvance={async () => { await scenarioRuntime.advance(elapsed) }}
           onQuestionResult={(answered, correct) => setScenarioQuestionState({ answered, correct })}
           onMediaEvent={(event) => setScenarioMediaState((current) => event === 'ended' ? { ...current, ended: true } : { ...current, acknowledged: true })}
-          onClose={() => { if (selfDirected.active) selfDirected.clear(); else scenarioRuntime.stop() }}
+          onClose={linked ? undefined : () => { if (selfDirected.active) selfDirected.clear(); else scenarioRuntime.stop() }}
         />
       )}
 

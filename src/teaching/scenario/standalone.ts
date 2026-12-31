@@ -1,10 +1,24 @@
 import type { ScenarioDefinition, ScenarioStageContext, ScenarioRuntimeAdapter } from './domain'
-import { createScenarioExecution, type ScenarioCheckpoint, type ScenarioIntent, type ScenarioScope } from './execution'
+import { createScenarioExecution, type ScenarioCheckpoint, type ScenarioIntent, type ScenarioScope, type Fact } from './execution'
 import type { ExecutionDocument, ExecutionTrigger, ScenarioCapabilities } from './executionDocument'
-import { recordSessionLogEvent, fetchStandaloneSessionLogEntries } from '../session/sessionLog'
+import { recordSessionLogEvent, fetchStandaloneSessionLogEntries, withSessionLogActor } from '../session/sessionLog'
 import type { ScenarioProductId } from './products'
 
+export interface SimulationBinding<T> {
+  sessionId: string
+  learnerId: string
+  generation: number
+  catalogue: string
+  ready: boolean
+  current: (record: StandaloneRecord) => boolean
+  accepted: (trigger: T) => Fact[]
+  execute: (actionId: string) => Promise<boolean>
+  response?: StandaloneIntent
+  revision: number
+}
+
 export interface StandaloneBinding<S, T> {
+  simulation?: SimulationBinding<T>
   product: ScenarioProductId
   instructorId: string | null
   checking: boolean
@@ -14,6 +28,8 @@ export interface StandaloneBinding<S, T> {
 
 export interface StandaloneRecord {
   scope: ScenarioScope
+  catalogue?: string
+  revision?: number
   checkpoint: ScenarioCheckpoint
   receipt?: { id: string; from: string | null; to: string | null; intent: string; visit: number; time: number }
 }
@@ -21,29 +37,31 @@ export interface StandaloneRecord {
 export type StandaloneIntent = ScenarioIntent
 
 export function standaloneRun<S, T>(binding: StandaloneBinding<S, T>, definition: ScenarioDefinition<S, T>, saved?: StandaloneRecord) {
-  const { instructorId, product } = binding
+  const { instructorId, product, simulation } = binding
   if (!instructorId) throw new Error('Sign in to run this scenario.')
   const { document, capabilities } = binding.prepare(definition)
   // The execution contract drops disabled branches; keep the native mapping
   // aligned with the authored document, not the filtered execution copy.
   const scope: ScenarioScope = {
-    mode: 'standalone', product, instructorId, learnerId: null, generation: 0,
+    mode: simulation ? 'simulation' : 'standalone', product, instructorId, learnerId: simulation?.learnerId ?? null, generation: simulation?.generation ?? 0,
     definitionId: definition.id, revision: definition.revision ?? definition.id,
-    sessionId: 'local', runId: saved?.scope.runId ?? crypto.randomUUID(),
+    sessionId: simulation?.sessionId ?? 'local', runId: saved?.scope.runId ?? crypto.randomUUID(),
   }
+  if (saved && saved.catalogue !== simulation?.catalogue) throw new Error('Scenario catalogue changed.')
   const execution = createScenarioExecution(scope, document, capabilities, saved?.checkpoint)
-  const record = (): StandaloneRecord => ({ scope, checkpoint: execution.checkpoint() })
+  const record = (): StandaloneRecord => ({ scope, catalogue: simulation?.catalogue, checkpoint: execution.checkpoint() })
   const visit = () => execution.checkpoint().visit
-  const commit = (intent: StandaloneIntent, automatic?: (t: ExecutionTrigger) => boolean) => {
+  const commit = (intent: StandaloneIntent, automatic?: (t: ExecutionTrigger) => boolean, accepted?: Fact[]) => {
     const current = execution.checkpoint()
     const sequence = current.commandIds.length + 1
-    return execution.commit(instructorId, {
+    const learner = simulation && intent.kind === 'answer'
+    return execution.commit(learner ? simulation.learnerId : instructorId, {
       ...intent, key: execution.key, sequence, visit: current.visit, id: scope.runId + ':' + sequence,
-    }, automatic)
+    }, automatic, accepted)
   }
   // Match native triggers by their position, not generated Studio trigger IDs.
   // The product owns clock, metric, parameter and device semantics.
-  function evaluate<C>(adapter: ScenarioRuntimeAdapter<S, T, C>, context: C, stage: ScenarioStageContext<S, T>, paused: boolean) {
+  function evaluate<C>(adapter: ScenarioRuntimeAdapter<S, T, C>, context: C, stage: ScenarioStageContext<S, T>, paused: boolean, live = simulation) {
     const pairs = new Map<string, T>()
     const triggers: ExecutionTrigger[] = []
     const link = (shared: ExecutionTrigger[], native: T[]) => {
@@ -61,6 +79,11 @@ export function standaloneRun<S, T>(binding: StandaloneBinding<S, T>, definition
     const matches = (trigger: ExecutionTrigger) => {
       const native = pairs.get(trigger.id)
       return native != null && !(paused && trigger.type === 'time') && adapter.triggerMatches(native, context, stage)
+    }
+    if (live) {
+      const accepted = triggers.flatMap(t => t.type === 'action' || t.type === 'edusim-action'
+        ? live.accepted(pairs.get(t.id)!) : [])
+      return commit({ kind: 'evaluate' }, matches, accepted)
     }
     const observed = execution.checkpoint().facts
     const events: Extract<StandaloneIntent, { kind: 'observe' }>['event'][] = []
@@ -101,10 +124,14 @@ export function logStage(record: StandaloneRecord, name: string) {
   const receipt = record.receipt
   if (!receipt || fetchStandaloneSessionLogEntries(record.scope.product).some(row => row.details.scenarioCommandId === receipt.id)) return
   const { from, to, intent, visit, time, id } = receipt
-  void recordSessionLogEvent({
-    category: 'scenario', eventType: 'scenario.' + (record.checkpoint.complete ? 'completed' : 'stage_committed'),
-    label: name + ' · ' + (from ? from + ' → ' : '') + to,
+  const answerOnly = intent === 'answer' && from === to && !record.checkpoint.complete
+  const log = () => recordSessionLogEvent({
+    category: 'scenario', eventType: 'scenario.' + (answerOnly ? 'answered' : record.checkpoint.complete ? 'completed' : 'stage_committed'),
+    label: name + ' · ' + (answerOnly ? 'Answer submitted' : (from ? from + ' → ' : '') + to),
     simulationTimeSeconds: time,
-    details: { scenarioId: record.scope.definitionId, scenarioCommandId: id, from, to, intent, visit },
+    details: { scenarioId: record.scope.definitionId, scenarioCommandId: id, from, to, intent, visit,
+      ...(record.scope.mode === 'simulation' ? { runId: record.scope.runId, revision: record.scope.revision } : {}) },
   }).catch(() => undefined)
+  if (record.scope.mode === 'simulation' && intent === 'answer') withSessionLogActor('candidate', log)
+  else void log()
 }

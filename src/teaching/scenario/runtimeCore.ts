@@ -174,6 +174,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   adapter: TeachingScenarioRuntimeAdapter<TSnapshot, TTrigger, TContext>,
   restoreOnMount = true,
   binding?: StandaloneBinding<TSnapshot, TTrigger>,
+  linked = false,
 ) {
   const [scenario, setScenario] = useState<TeachingScenarioDefinition<TSnapshot, TTrigger> | null>(null)
   const [stageIndex, setStageIndex] = useState(0)
@@ -188,6 +189,12 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   const active = useRef<StandaloneRecord | null>(null)
   const bindingRef = useRef(binding)
   bindingRef.current = binding
+  const storage = () => linked ? sessionStorage : runtimeStorage()
+  const keyFor = () => {
+    if (!linked) return runtimePersistenceKey()
+    const simulation = bindingRef.current?.simulation
+    return simulation ? 'loppjusim:scenario:v3:' + simulation.sessionId : null
+  }
   const sequence = useRef(0)
   const [error, setError] = useState<string | null>(null)
   const immediateState = useRef<unknown>(undefined)
@@ -254,9 +261,9 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     setTimeTriggerPauseStartedSimulationTime(null)
     transitionBusyRef.current = false
     setScenarioRuntimeTriggerInfo([])
-    const key = runtimePersistenceKey()
+    const key = keyFor()
     if (key) {
-      try { runtimeStorage().removeItem(key); clearPending(key); sessionStorage.removeItem(key + ':owner') } catch { /* optional persistence */ }
+      try { storage().removeItem(key); clearPending(key); sessionStorage.removeItem(key + ':owner') } catch { /* optional persistence */ }
     }
   }, [])
 
@@ -275,25 +282,37 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     owner: StandaloneRun<TSnapshot, TTrigger>,
     intent: StandaloneIntent, time: number, context?: TContext, forced?: TTrigger,
   ) => {
-    const key = runtimePersistenceKey()
+    const key = keyFor()
+    const simulation = bindingRef.current?.simulation
+    if (simulation && intent.kind === 'answer' && (simulation.response?.kind !== 'answer' ||
+        simulation.response.optionId !== intent.optionId)) return false
+    if (linked && (!simulation?.ready || (intent.kind !== 'start' && (!record || !simulation.current(record))))) return false
     if (!key || transitionBusyRef.current || bindingRef.current?.checking || bindingRef.current?.instructorId !== owner.scope.instructorId ||
         (intent.kind !== 'start' && (owner !== run.current || owner.scope.runId !== record?.scope.runId || owner.visit() !== record?.checkpoint.visit))) return false
     const generation = ++sequence.current
-    const valid = () => generation === sequence.current && bindingRef.current?.product === owner.scope.product &&
-      bindingRef.current?.instructorId === owner.scope.instructorId
+    const valid = () => {
+      const current = bindingRef.current
+      return generation === sequence.current && current?.product === owner.scope.product &&
+        current?.instructorId === owner.scope.instructorId && (!simulation ||
+          (current.simulation?.learnerId === owner.scope.learnerId && current.simulation.generation === owner.scope.generation))
+    }
     transitionBusyRef.current = true
     let pending = false
     try {
       const current = definition.stages[stageIndex]
       const stageContext = { scenario: definition, stage: current, stageIndex, stageStartedSimulationTime }
       const result = intent.kind === 'evaluate' && context != null
-        ? owner.evaluate(adapter, context, stageContext, timeTriggerPaused)
+        ? owner.evaluate(adapter, context, stageContext, timeTriggerPaused, simulation)
         : owner.commit(intent)
       if (!result) return false
       const next = owner.record()
       const index = result.entry ? definition.stages.findIndex(item => item.id === result.to) : stageIndex
       if (index < 0 || !definition.stages[index]) throw new Error('Invalid stage destination.')
-      if (result.entry || result.complete) {
+      if (simulation) {
+        const response = intent.kind === 'answer'
+        next.revision = result.entry || result.complete || response ? simulation.revision + 1 : record?.revision
+      }
+      if (result.entry || result.complete || (simulation && intent.kind === 'answer')) {
         next.receipt = { id: result.id, from: result.from, to: result.to, visit: result.visit, time, intent: result.intent }
       }
       if (!next.receipt) next.receipt = record?.receipt
@@ -301,8 +320,10 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         markPending(key, owner.scope, result.id)
         pending = true
         if (result.executeActionId) {
-          if (!adapter.forceTrigger || !forced || context == null) throw new Error('Action not available.')
-          await adapter.forceTrigger(forced, context, { ...stageContext, stillCurrent: valid, commandId: result.id })
+          if (simulation) {
+            if (!await simulation.execute(result.executeActionId)) throw new Error('Action not confirmed.')
+          } else if (!adapter.forceTrigger || !forced || context == null) throw new Error('Action not available.')
+          else await adapter.forceTrigger(forced, context, { ...stageContext, stillCurrent: valid, commandId: result.id })
           if (!valid()) return false
         }
         let captured: unknown
@@ -323,16 +344,16 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       const saved: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> = {
         version: 2, scenario: definition, snapshot, standalone: next, savedAt: Date.now(),
         lastActivityAt: lastActivityAtRef.current, simulationTime: time,
-        recoveryState: immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current,
+        recoveryState: linked ? {} : immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current,
       }
       sessionStorage.setItem(key + ':owner', owner.scope.runId)
-      runtimeStorage().setItem(key, JSON.stringify(saved))
+      storage().setItem(key, JSON.stringify(saved))
       if (pending) clearPending(key)
       run.current = owner
       active.current = next
       setRecord(next)
       setError(null)
-      if (result.entry || result.complete) logStage(next, definition.name)
+      if (next.receipt?.id === result.id) logStage(next, definition.name)
       return true
     } catch (cause) {
       // Do not continue from a partially applied stage, or retry a dose.
@@ -352,6 +373,10 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
 
   const start = useCallback(async (definition: TeachingScenarioDefinition<TSnapshot, TTrigger>, simulationTime: number, local = true) => {
     if (!definition.stages.length) throw new Error('Scenario has no stages.')
+    if (linked && (!binding?.simulation?.ready || !restoreAttemptedRef.current || !local)) {
+      if (binding?.instructorId) setError('Connect the candidate monitor before starting a simulation scenario.')
+      return false
+    }
     if (binding && local) {
       if (!binding.instructorId || binding.checking) return false
       try {
@@ -373,6 +398,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       if (!detail?.definition?.stages?.length) return
       const requestedTime = Number(detail.simulationTime)
       const simulationTime = Number.isFinite(requestedTime) ? requestedTime : latestSimulationTimeRef.current
+      if (linked && !bindingRef.current) return
       const resolve = bindingRef.current?.resolveLaunch
       const definition = resolve ? resolve(detail.definition) : detail.definition
       if (definition) void start(definition, simulationTime)
@@ -525,6 +551,8 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     latestContextRef.current = context
     publishTriggerInfo(simulationTime)
     if (!scenario || !stage || status !== 'running' || transitionBusyRef.current) return false
+    const response = bindingRef.current?.simulation?.response
+    if (response && run.current) return transact(scenario, run.current, response, simulationTime)
     const stageContext: TeachingScenarioStageContext<TSnapshot, TTrigger> = {
       scenario,
       stage,
@@ -575,7 +603,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   }, [scenario, stageIndex, stageStartedSimulationTime, status, timeTriggerPaused, timeTriggerPauseStartedSimulationTime])
 
   const persistRecovery = useCallback((definition: TeachingScenarioDefinition<TSnapshot, TTrigger>, snapshot: TeachingScenarioRuntimeSnapshot) => {
-    const key = runtimePersistenceKey()
+    const key = keyFor()
     if (!key || !lastActivityAtRef.current || transitionBusyRef.current || record !== active.current) return
     try {
       const persisted: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> = {
@@ -585,14 +613,22 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         lastActivityAt: lastActivityAtRef.current,
         savedAt: Date.now(),
         simulationTime: latestSimulationTimeRef.current,
-        recoveryState: immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current ?? undefined,
+        recoveryState: linked ? {} : immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current ?? undefined,
         standalone: record ?? undefined,
       }
-      runtimeStorage().setItem(key, JSON.stringify(persisted))
+      storage().setItem(key, JSON.stringify(persisted))
     } catch {
       // Short-term recovery is best-effort; the live simulation must continue.
     }
   }, [adapter, record])
+
+  const currentBindingForRecovery = (saved: StandaloneRecord) => {
+    const simulation = bindingRef.current?.simulation
+    return simulation && saved.scope.mode === 'simulation' && saved.scope.sessionId === simulation.sessionId &&
+      saved.scope.learnerId === simulation.learnerId && saved.scope.generation === simulation.generation &&
+      saved.catalogue === simulation.catalogue && saved.revision !== undefined &&
+      (saved.revision === simulation.revision + 1 || simulation.current(saved))
+  }
 
   const restorePersistedRecovery = useCallback(async (persisted: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger>) => {
     const definition = persisted.scenario
@@ -601,6 +637,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     const safeIndex = Math.max(0, Math.min(definition.stages.length - 1, snapshot.stageIndex))
     const recoveredStage = definition.stages[safeIndex]
     const saved = persisted.standalone
+    if (linked && (!saved || !currentBindingForRecovery(saved))) throw new Error('Invalid simulation recovery.')
     if (saved) {
       const currentBinding = bindingRef.current
       if (!currentBinding || !persisted.recoveryState || saved.checkpoint.stageId !== recoveredStage.id ||
@@ -622,9 +659,11 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       recovery: { state: persisted.recoveryState, simulationTime: persisted.simulationTime },
     }
 
-    if (adapter.restoreRecoveryState && persisted.recoveryState !== undefined) {
+    // The room owns the patient, clinical checkpoint, clock and display.
+    // In Simulation rehydrate only the sequencer, never re-enter an authored stage.
+    if (!linked && adapter.restoreRecoveryState && persisted.recoveryState !== undefined) {
       await adapter.restoreRecoveryState(persisted.recoveryState, stageContextBase)
-    } else {
+    } else if (!linked) {
       // Compatibility for the two existing product contexts. EDUMON exposes its
       // live snapshot as context.state; Vent exposes the full live simulator as
       // context.current while its stage snapshot wraps that state in `.snapshot`.
@@ -679,21 +718,22 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   }, [publishTriggerInfo])
 
   useEffect(() => {
-    if (!restoreOnMount || restoreAttemptedRef.current || binding?.checking) return
+    if (linked && (!binding?.simulation?.ready || !binding.instructorId)) return
+    if ((!restoreOnMount && !linked) || restoreAttemptedRef.current || binding?.checking) return
     restoreAttemptedRef.current = true
-    const key = runtimePersistenceKey()
+    const key = keyFor()
     if (!key) { setPersistenceReady(true); return }
 
     let persisted: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> | null = null
     try {
-      const raw = runtimeStorage().getItem(key)
+      const raw = storage().getItem(key)
       persisted = raw ? JSON.parse(raw) as PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> : null
     } catch {
       persisted = null
     }
 
     const discard = () => {
-      try { runtimeStorage().removeItem(key); clearPending(key); sessionStorage.removeItem(key + ':owner') } catch { /* optional persistence */ }
+      try { storage().removeItem(key); clearPending(key); sessionStorage.removeItem(key + ':owner') } catch { /* optional persistence */ }
       setPersistenceReady(true)
     }
 
@@ -728,14 +768,14 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     }
 
     const ageMs = Math.max(0, Date.now() - persisted.lastActivityAt)
-    if (ageMs > SCENARIO_RECOVERY_EXPIRY_MS) {
+    if (!linked && ageMs > SCENARIO_RECOVERY_EXPIRY_MS) {
       discard()
       return
     }
 
     const safeIndex = Math.max(0, Math.min(persisted.scenario.stages.length - 1, persisted.snapshot.stageIndex))
     const savedStage = persisted.scenario.stages[safeIndex]
-    if (ageMs > SCENARIO_RECOVERY_AUTO_RESUME_MS) {
+    if (!linked && ageMs > SCENARIO_RECOVERY_AUTO_RESUME_MS) {
       const shouldResume = window.confirm(
         `Resume previous scenario?\n\n${persisted.scenario.name}\nStage ${safeIndex + 1}: ${savedStage?.name ?? 'Saved stage'}\nLast used ${recoveryAgeLabel(ageMs)} ago.\n\nResume with the saved patient/device parameters and this stage?`,
       )
@@ -756,19 +796,21 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         discard()
       })
       .finally(() => setPersistenceReady(true))
-  }, [restoreOnMount, restorePersistedRecovery, binding?.checking, binding?.instructorId])
+  }, [restoreOnMount, restorePersistedRecovery, binding?.checking, binding?.instructorId, binding?.simulation?.ready])
 
   useEffect(() => {
-    if (active.current && binding?.instructorId !== active.current.scope.instructorId) stop()
-  }, [binding?.instructorId, stop])
+    if (active.current && (!linked || binding) && binding?.instructorId !== active.current.scope.instructorId) stop()
+    if (linked && active.current && binding?.simulation && (active.current.scope.generation !== binding.simulation.generation ||
+      active.current.scope.learnerId !== binding.simulation.learnerId)) stop()
+  }, [binding?.instructorId, binding?.simulation?.generation, binding?.simulation?.learnerId, stop])
 
   useEffect(() => {
     if (!persistenceReady) return
-    const key = runtimePersistenceKey()
+    const key = keyFor()
     if (!key) return
     if (!scenario || !runtimeSnapshot) {
       if (binding || active.current) return
-      try { runtimeStorage().removeItem(key) } catch { /* optional persistence */ }
+      try { storage().removeItem(key) } catch { /* optional persistence */ }
       return
     }
     persistRecovery(scenario, runtimeSnapshot)
@@ -795,6 +837,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     status,
     runtimeSnapshot,
     error,
+    record,
     standalone: record ? {
       runId: record.scope.runId, visit: record.checkpoint.visit,
       answerId: record.checkpoint.answers.find(a => a.stageId === stage?.id)?.optionId,

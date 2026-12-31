@@ -81,8 +81,8 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
       new TextEncoder().encode(JSON.stringify(input)).length > 4096) return fail(400, 'Invalid request')
   if (input.interventions !== undefined || input.nibp !== undefined || input.tof !== undefined || input.alarmLimits !== undefined ||
       input.clock !== undefined || input.clockRevision !== undefined) {
-    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clock', 'candidateDisplay']
-      : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clockRevision'] : []
+    const allowed = action === 'publish' ? ['room', 'session', 'writer', 'sequence', 'snapshot', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clock', 'candidateDisplay', 'scenario']
+      : action === 'follow' ? ['room', 'claim', 'sequence', 'base', 'change', 'interventions', 'nibp', 'tof', 'alarmLimits', 'clockRevision', 'scenario'] : []
     if (Object.keys(input).some(key => !allowed.includes(key))) return fail(400, 'Invalid intervention request')
   }
   let id: RoomId
@@ -104,7 +104,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     // Never pass browser headers, user identity or bearer credentials to the room.
     const fields = {
       alarmDefaults: input.alarmDefaults,
-      candidateDisplay: input.candidateDisplay,
+      candidateDisplay: input.candidateDisplay, scenario: input.scenario,
       session: input.session, revision: input.revision, ticket: input.ticket,
       claim: input.claim, resume: input.resume, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
       clock: input.clock, clockRevision: input.clockRevision,
