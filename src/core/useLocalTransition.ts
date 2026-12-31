@@ -1,4 +1,6 @@
 import { plainStandalone, readLocalCheckpoint, useLocalCheckpoint } from './useLocalCheckpoint'
+import { standaloneScope } from './localRunScope'
+import type { SimulationProductId } from './SimulationProductAdapter'
 import { captureRamp, validRamp, type RampOrigin, type PatientRamp } from './transitionRecovery.mjs'
 
 type Saved<T> = { target: T; ramp: RampOrigin<T>; time: number; paused?: boolean; speed?: number }
@@ -13,10 +15,10 @@ function active<T>(saved: Saved<T>, valid: Validator<T>) {
 
 // Only a plain standalone run can inspect a checkpoint before the scenario
 // and teaching adapters mount. Only useLocalCheckpoint consumes the record.
-export function initialLocalTransition<T>(product: string, valid: Validator<T>) {
+export function initialLocalTransition<T>(product: SimulationProductId, valid: Validator<T>) {
   if (!plainStandalone()) return
   try {
-    const saved = readLocalCheckpoint<Saved<T>>(keyFor(product + ':standalone'))
+    const saved = readLocalCheckpoint<Saved<T>>(keyFor(standaloneScope(product)))
     if (saved && active(saved, valid)) return saved
   } catch { /* Optional storage */ }
 }

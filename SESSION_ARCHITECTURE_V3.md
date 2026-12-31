@@ -1,5 +1,24 @@
 # loppjuSIM session management V3
 
+## 1.3.1.48 — Step 2: shared run and assignment logic
+
+The [runtime contracts](src/core/runtimeModes.ts) define the live modes and roles. The [product session reader](src/teaching/session/productRuntimeMode.ts) reads an explicit Simulation or Teaching mode from live product state. The repository and running session default to Teaching for older rows. Only the panel may use its launch preference as a fallback. MV retains its negotiated transport and clock. The Sessions launcher, Studio and assignment links still have different purposes: selecting a mode does not join a room or authorise an assignment.
+
+The [local recovery policy](src/core/localRunScope.ts) separates the owner of local records from eligibility for a manual transition. Both products use the same decision. It does not authenticate a user or replace the product's checkpoint validator.
+
+| Context | Local owner | Manual ramp |
+| --- | --- | --- |
+| Plain Standalone | Product and Standalone | Eligible |
+| Existing Teaching session | Product, session ID and role | Eligible outside a case |
+| Scenario, rehearsal or assignment | Existing local owner, if any | Excluded; the scenario runtime handles its own stage |
+| Live Simulation, linked V3 or V2 preview | None for these local records | Excluded |
+
+The first-frame reader, case runtime, restart and reset use the same path key. Keep assignment storage tab-local and the existing assignment suffix. Monitor depth, BIS and visibility retain their additional learner and stage checks. Room generation, payload validation, expiry and reset remain separate. The local owner alone is not a verified learner or attempt ID.
+
+[The shared assignment hook](src/teaching/scenario/useSharedSelfDirectedScenario.ts) now starts, reports and clears both products' self-directed runs. The [MV adapter](src/eduvent/useEduventInstructorScenarioRuntime.tsx) retains direct launch, its preset conversion and its endpoint rule: the last linear stage or a path with no enabled outgoing branch. The monitor retains product redirection and reports completion when the runtime completes. Closing a run removes the assignment parameter; switching to an instructor preset only detaches the run. The existing RPC still allocates a new reporting ID on reload. A recovered stage does not imply a durable assessment or a resumed reporting ID.
+
+Run [session management](scripts/session-management-regression.mjs) for mode, ownership and permission checks and [MV recovery](scripts/mv-transition-recovery-regression.mjs) for assignment reporting, repeated refresh and exit. These checks do not implement a live Classroom, a shared class roster or durable Remote scoring. Keep these separate from the existing Teaching path. No change to physiology, alarm rules, clock authority or layout.
+
 ## 1.3.1.46 — Step 8G: recover a transition before the first samples
 
 On main 96c03a42 the Anaesth Standalone test used Step 3, a 10 s transition to HR 140 and a refresh after 5 s. The selected target was 140 and the interpolated rate was 107.44 before and after reload, but the measured display fell from 97 to 78. The first waveform window was generated at the recovered time before the active transition was loaded. The five contributing beats were all 78. The first accepted Simulation snapshot could also leave provisional beats in the initial window (81 displayed for 87.3 modelled in a short catch-up). In MV Standalone, a compliance ramp from 65 to 45 produced 59 immediately before reload, 45 in the initial integration window and 58.8 on the next tick. The saved ramp was valid in both products; the first model input was not.

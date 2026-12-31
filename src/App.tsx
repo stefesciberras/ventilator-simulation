@@ -1,6 +1,7 @@
 import { captureMv, validMvPatient, type MvCheckpoint, type MvStageOrigin, type MvStageRecovery } from './eduvent/transitionRecovery'
 import { captureRamp, prepareTransition, type PatientRamp } from './core/transitionRecovery.mjs'
 import { initialLocalTransition, useLocalTransition } from './core/useLocalTransition'
+import { localRunScope } from './core/localRunScope'
 import { alarmResetLocked } from './alarms/alarmSessionPolicy'
 import { useSessionAlarms } from './configuration/useSessionAlarms'
 import { applyBannerPriorities } from './configuration/alarmPin'
@@ -763,18 +764,15 @@ export default function App() {
     eduventPersistence.writeNumber('patient-transition-seconds', patientTransitionSeconds)
   }, [patientTransitionSeconds])
 
-  const localScope = dynamicScenarioDiagnostic || new URLSearchParams(location.search).has('assignment') ||
-    new URLSearchParams(location.search).has('scenario') ? null
-    : teachingSession.role === 'standalone' ? 'mv:standalone'
-    : teachingSession.runtimeMode === 'teaching' && teachingSession.session
-      ? 'mv:' + teachingSession.session.id + ':' + teachingSession.role : null
+  const { manual: localScope } = localRunScope('mv', teachingSession,
+    new URLSearchParams(location.search), Boolean(dynamicScenarioDiagnostic))
   useLocalTransition(localScope, () => ({ ramp: patientTransitionRef.current, time: simulationTimeRef.current,
     paused: simulationPaused, speed: simulationSpeed }),
     validMvPatient, saved => {
       pendingRecovery.current = { target: saved.target, saved: { ...saved, generation: 0 } }
       setPatient(saved.target)
       setPatientTransitionSeconds(saved.ramp.duration)
-      if (localScope === 'mv:standalone') {
+      if (teachingSession.role === 'standalone') {
         if (typeof saved.paused === 'boolean') setSimulationPaused(saved.paused)
         if (isSimulationSpeed(saved.speed)) setSimulationSpeed(saved.speed)
       }

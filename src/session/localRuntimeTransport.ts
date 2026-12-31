@@ -2,10 +2,10 @@ import type { TeachingAnchor } from '../teaching/session/useTeachingClock'
 import type { PatientSettings, VentilatorSettings } from '../simulation/types'
 import type { AlarmLimits } from '../alarmTypes'
 import type { SimulationSpeed } from '../simulationSpeed'
-import type { LoppjuSimRuntimeMode, SessionControlState, SimulationCommand } from '../core/runtimeModes'
+import type { LiveRuntimeMode, SessionControlState, SimulationCommand } from '../core/runtimeModes'
 
 export type LocalRuntimeConnection = 'disabled' | 'connecting' | 'connected' | 'reconnecting' | 'error'
-export type LocalSessionRuntimeMode = Extract<LoppjuSimRuntimeMode, 'simulation' | 'teaching'>
+export type LocalSessionRuntimeMode = LiveRuntimeMode
 
 export interface LocalRuntimePolicy {
   syncPatient: boolean

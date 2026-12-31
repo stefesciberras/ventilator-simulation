@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CLOCK_REFRESH_MS, createSessionClock, validClock, type ClockAnchor } from '../../core/sessionClock.mjs'
-import type { LoppjuSimSessionRole } from '../../core/runtimeModes'
+import type { LiveRuntimeMode, LoppjuSimSessionRole } from '../../core/runtimeModes'
 import { updateTeachingSession } from '../../session/supabase'
 import type { SharedTeachingSessionRow } from './types'
 
-export type TeachingAnchor = ClockAnchor & { originMs: number; mode: 'simulation' | 'teaching' }
+export type TeachingAnchor = ClockAnchor & { originMs: number; mode: LiveRuntimeMode }
 type Controls = {
   pause: (paused: boolean) => void
   speed: (speed: ClockAnchor['speed']) => void

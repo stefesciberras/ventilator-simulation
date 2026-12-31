@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.48 — Step 2: shared run and assignment logic (31 December 2026)
+
+- Use the same live mode reader and local checkpoint ownership rules across MV, Anaesth and ITU. Preserve the existing storage keys and distinguish a launch preference from a connected session.
+- Use the shared self-directed assignment hook in MV. Keep the existing MV stage conversion and endpoint rule, monitor routing, and the current reporting run per load.
+- Cover mode and role boundaries, assignment refresh with distinct run IDs, stage reporting and explicit exit. See [the consolidation boundaries](SESSION_ARCHITECTURE_V3.md#13148--step-2-shared-run-and-assignment-logic). No new teaching routes, schema or Settings release.
+
 ## 1.3.1.47 — Settings v0.5.0.2 (31 December 2026)
 
 - Give Configuration a persistent desktop sidebar and a collapsible mobile section list. Alarms opens first. General, Display, Network, Teaching and Simulation are placeholders only.
