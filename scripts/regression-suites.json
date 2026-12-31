@@ -7,6 +7,7 @@
     "session-clock-regression.mjs",
     "teaching-join-regression.mjs",
     "session-v3-join-regression.mjs",
+    "session-v3-scenario-regression.mjs",
     "instructor-auth-regression.mjs",
     "session-management-regression.mjs",
     "offline-shell-regression.mjs",

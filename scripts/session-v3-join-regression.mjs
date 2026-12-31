@@ -484,6 +484,16 @@ try {
     { from: { ...ramp.from, extra: 0 } }, { extra: 1 }]) {
     await request('publish', { ...instructor, sequence: 3, snapshot: { ...activeRamp, ramp: { ...ramp, ...invalid } } }, 400)
   }
+  const track = { path: 'heartRate', from: 70, duration: 2.5 }
+  const scenarioRamp = { start: 13, tracks: [track] }
+  for (const invalid of [{ start: -1 }, { extra: 1 }, { tracks: [] }, { tracks: [track, track] },
+    ...[{ path: 'rhythm' }, { path: 'constructor.prototype' }, { path: '__proto__.polluted' },
+      { path: 'respiratory.fio2' }, { duration: 0 }, { from: null }, { target: 120 }]
+      .map(change => ({ tracks: [{ ...track, ...change }] }))]) {
+    await request('publish', { ...instructor, sequence: 3,
+      snapshot: { ...settings, scenarioRamp: { ...scenarioRamp, ...invalid } } }, 400)
+  }
+  await request('publish', { ...instructor, sequence: 3, snapshot: { ...activeRamp, scenarioRamp } }, 400)
   await request('follow', { ...candidate, clock }, 400)
   await request('publish', { ...instructor, sequence: 2, clockRevision: 2 }, 400)
   await request('publish', { ...instructor, sequence: 2, writer: claim, clock }, 410)

@@ -1,3 +1,4 @@
+import type { ScenarioRamp } from '../session-management/anaesthSnapshot.mjs'
 import type { EdumonSimulationSpeed } from './EdumonTopBar'
 import type { EdumonScenarioSnapshot } from './scenarioTypes'
 import {
@@ -58,7 +59,7 @@ const SCENARIO_VENTILATION_DRIVER_IDS = new Set([
   'complianceMlPerCmH2O',
 ])
 
-function readPatientPath(patient: MonitorPatientState, path: string): unknown {
+export function readPatientPath(patient: MonitorPatientState, path: string): unknown {
   let current: unknown = patient
   for (const part of path.split('.')) {
     if (!current || typeof current !== 'object') return undefined
@@ -81,31 +82,58 @@ function writePatientPath(patient: MonitorPatientState, path: string, value: num
   return clone as unknown as MonitorPatientState
 }
 
+// Resolve authored policies once for transport, including the registry's
+// derived effects and fallback origins. Standalone uses the same resolution.
+export function resolveScenarioRamp(transition: EdumonScenarioPatientTransition): ScenarioRamp {
+  const tracks: ScenarioRamp['tracks'] = []
+  for (const variable of transition.variables) {
+    const policy = transition.overrides[variable.policyId ?? variable.id] ?? transition.defaultPolicy
+    const duration = policy.mode === 'linear' ? policy.durationSeconds ?? 0 : 0
+    if (duration <= 0) continue
+    const path = variable.patientPath
+    const to = readPatientPath(transition.to, path)
+    const raw = readPatientPath(transition.from, path)
+    const from = typeof raw === 'number' && Number.isFinite(raw) ? raw : variable.defaultValue
+    if (typeof to !== 'number' || !Number.isFinite(to) || typeof from !== 'number' || !Number.isFinite(from)) continue
+    tracks.push({ path, from, duration })
+  }
+  return { start: transition.start, tracks }
+}
+
+// A control edit supersedes only the affected tracks. Never move the original
+// start or restart the other parameters when a new target is published.
+export function retainScenarioTracks(
+  ramp: ScenarioRamp | null | undefined,
+  previous: MonitorPatientState,
+  target: MonitorPatientState,
+): ScenarioRamp | null {
+  if (!ramp || previous === target) return ramp ?? null
+  const tracks = ramp.tracks.filter(({ path }) => Object.is(readPatientPath(previous, path), readPatientPath(target, path)))
+  return tracks.length ? { ...ramp, tracks } : null
+}
+
+export function interpolateScenarioRamp(
+  ramp: ScenarioRamp,
+  target: MonitorPatientState,
+  simulationTime: number,
+): { patient: MonitorPatientState; running: boolean } {
+  let patient = structuredClone(target)
+  let running = false
+  for (const { path, from, duration } of ramp.tracks) {
+    const to = readPatientPath(target, path)
+    if (typeof to !== 'number' || !Number.isFinite(to)) continue
+    const progress = clamp((simulationTime - ramp.start) / Math.max(duration, 0.001), 0, 1)
+    patient = writePatientPath(patient, path, from + (to - from) * progress)
+    if (progress < 1) running = true
+  }
+  return { patient, running }
+}
+
 export function interpolateEdumonScenarioPatientTransition(
   transition: EdumonScenarioPatientTransition,
   simulationTime: number,
 ): { patient: MonitorPatientState; running: boolean } {
-  let patient = structuredClone(transition.to)
-  let running = false
-
-  for (const variable of transition.variables) {
-    const policy = transition.overrides[variable.policyId ?? variable.id] ?? transition.defaultPolicy
-    const durationSeconds = policy.mode === 'linear' ? Math.max(0, policy.durationSeconds ?? 0) : 0
-    if (durationSeconds <= 0) continue
-
-    const toValue = readPatientPath(transition.to, variable.patientPath)
-    const fromValueRaw = readPatientPath(transition.from, variable.patientPath)
-    const fromValue = typeof fromValueRaw === 'number' && Number.isFinite(fromValueRaw)
-      ? fromValueRaw
-      : variable.defaultValue
-    if (typeof toValue !== 'number' || !Number.isFinite(toValue) || typeof fromValue !== 'number' || !Number.isFinite(fromValue)) continue
-
-    const progress = Math.max(0, Math.min(1, (simulationTime - transition.start) / Math.max(durationSeconds, 0.001)))
-    patient = writePatientPath(patient, variable.patientPath, fromValue + (toValue - fromValue) * progress)
-    if (progress < 1) running = true
-  }
-
-  return { patient, running }
+  return interpolateScenarioRamp(resolveScenarioRamp(transition), transition.to, simulationTime)
 }
 
 function applyScenarioVentilation(patient: MonitorPatientState): MonitorPatientState {

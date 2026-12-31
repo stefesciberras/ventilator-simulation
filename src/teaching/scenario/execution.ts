@@ -31,7 +31,7 @@ export type ScenarioIntent =
 
 export type ScenarioCommand = ScenarioIntent & { key: string; sequence: number; visit: number; id: string }
 type Answer = { stageId: string; optionId: string }
-type Fact = Observation & { actor: Role }
+export type Fact = Observation & { actor: Role }
 
 function sameFact(left: Fact, right: Fact) {
   if (left.actor !== right.actor) return false
@@ -131,7 +131,7 @@ export function createScenarioExecution(
   const checkpoint = () => structuredClone(current)
   const score = () => assessment(document, current.answers)
 
-  function commit(actorId: string, command: ScenarioCommand, automatic?: (trigger: AutomaticTrigger) => boolean) {
+  function commit(actorId: string, command: ScenarioCommand, automatic?: (trigger: AutomaticTrigger) => boolean, accepted: readonly Fact[] = []) {
     const role: Role | null = actorId === instructorId ? 'instructor' : actorId === learnerId ? 'candidate' : null
     if (!command || !role || !validId(actorId) || current.complete || command.key !== key || command.visit !== current.visit ||
         command.sequence !== current.commandIds.length + 1 || !validId(command.id) || current.commandIds.includes(command.id)) return null
@@ -146,6 +146,15 @@ export function createScenarioExecution(
     let executeActionId: string | undefined
     let evaluate = false
 
+    // Only the verified writer can fold a frame of already accepted product
+    // events into the decision. This argument is never part of a wire command.
+    if (accepted.length) {
+      if (!writer || mode !== 'simulation' || command.kind !== 'evaluate') return null
+      for (const fact of accepted) {
+        if (!supportedObservation(fact, caps) || !['candidate', 'instructor'].includes(fact.actor)) return null
+        if (!next.facts.some(f => sameFact(f, fact))) next.facts.push(fact)
+      }
+    }
     if (command.kind === 'start') {
       if (!writer || stage) return null
       target = document.stages[0].id
@@ -158,7 +167,7 @@ export function createScenarioExecution(
           target = command.stageId
           break
         case 'force': {
-          if (command.pathId === null && mode !== 'standalone') return null
+          if (command.pathId === null && mode !== 'standalone' && mode !== 'simulation') return null
           const path = paths.find(b => b.id === command.pathId)
           const triggers = command.pathId === null ? stage.triggers : path?.triggers
           const destination = command.pathId === null ? document.stages[index + 1]?.id : path?.toStageId
@@ -232,7 +241,7 @@ export function createScenarioExecution(
         if (resolution?.kind === 'advance') target = document.stages[index + 1]?.id
         if (!target && (index === document.stages.length - 1 || (mode === 'standalone' && !stage.triggers.length)) && !paths.length &&
             (resolution?.kind === 'advance' || command.kind === 'answer')) next.complete = true
-        if (!target && !next.complete && command.kind === 'evaluate' && !command.observations?.length) return null
+        if (!target && !next.complete && command.kind === 'evaluate' && !command.observations?.length && next.facts.length === previous.facts.length) return null
       }
     }
     // A product matcher must not overwrite a newer decision if it re-enters commit.

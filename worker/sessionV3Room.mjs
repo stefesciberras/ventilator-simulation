@@ -4,6 +4,7 @@ import { readClock, recordClock, validClockRequest } from './sessionV3Clock.mjs'
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
 import { exchangeTof, validTof } from './sessionV3Tof.mjs'
+import { publishScenario, followScenario, scenarioSettings, validScenario } from './sessionV3Scenario.mjs'
 import { publishDisplay, validDisplayRequest } from './sessionV3Display.mjs'
 import { exchangeNibp, validNibp } from './sessionV3Nibp.mjs'
 import { validSnapshot, validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
@@ -45,6 +46,8 @@ export class SessionV3Room {
   async fetch(request) {
     const action = new URL(request.url).pathname.slice(1)
     const input = await request.json()
+    if (input.scenario !== undefined && (!['publish', 'follow'].includes(action) || !validScenario(input.scenario, action === 'publish')))
+      return reply({ error: 'Invalid scenario request.' }, 400)
     if (input.candidateDisplay !== undefined && (action !== 'publish' || !validDisplayRequest(input.candidateDisplay)))
       return reply({ error: 'Invalid candidate display request.' }, 400)
     if (input.alarmDefaults !== undefined && (action !== 'start' || !validMonitorPin('anaesth', input.alarmDefaults)))
@@ -106,7 +109,7 @@ export class SessionV3Room {
             room.displacedClaims.push(previous)
           }
           fenceInterventions(room, 'candidate')
-          if (previous !== claim) delete room.candidateDisplay
+          if (previous !== claim) { delete room.candidateDisplay; delete room.scenario }
           room.candidate = { name: 'Candidate', claim, until: now + lease }
           delete room.reconnectClaim
           delete room.leftClaim
@@ -123,7 +126,7 @@ export class SessionV3Room {
           if (action !== 'leave') room.candidate = { name: 'Candidate', claim, until: now + lease }
           delete room.reconnectClaim
         } else if (room.candidate?.claim !== claim) return gone()
-        let interventions, nibp, tof, alarmLimits
+        let interventions, nibp, tof, alarmLimits, scenario
         if (action === 'follow') {
           if (room.candidate.monitorUntil <= now || room.controller?.until <= now) {
             delete room.candidate.change
@@ -145,6 +148,7 @@ export class SessionV3Room {
             // exchange. Until then a returning follower uses the last anchor.
             if (input.clockRevision === 0) room.clockRequested = true
             interventions = exchange(room, input.interventions, 'candidate')
+            scenario = followScenario(room, input.scenario)
             nibp = exchangeNibp(room, input.nibp, now)
             if (input.tof) tof = exchangeTof(room, input.tof, now, false)
             alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, false)
@@ -154,13 +158,14 @@ export class SessionV3Room {
           fenceInterventions(room, 'candidate')
           room.leftClaim = claim
           delete room.candidateDisplay
+          delete room.scenario
           room.candidate = null
         } else room.candidate.until = now + lease
         await this.storage.put('room', room)
         if (action === 'follow') {
           const online = Boolean(room.controller?.until > now)
           const clockRecovering = input.clockRevision !== undefined ? room.controller?.restoringClock : undefined
-          return reply({ online, interventions, nibp, tof, alarmLimits, clockRecovering,
+          return reply({ online, scenario, interventions, nibp, tof, alarmLimits, clockRecovering,
             candidateDisplay: online && room.candidateDisplay?.revision ? room.candidateDisplay : undefined,
             alarmDefaults: input.alarmLimits?.revision === 0 ? room.alarmDefaults : undefined,
             clock: online && !clockRecovering && input.clockRevision !== undefined &&
@@ -202,6 +207,7 @@ export class SessionV3Room {
             if (input.sequence !== sequence || JSON.stringify(room.snapshot) !== JSON.stringify(input.snapshot))
               return reply({ error: 'Settings are out of date. Reopen the simulator.' }, 409)
           } else {
+            scenarioSettings(room, input.snapshot, now)
             if (room.candidate) delete room.candidate.change
             room.snapshot = input.snapshot
             room.sequence = input.sequence
@@ -218,15 +224,19 @@ export class SessionV3Room {
         room.controller.until = now + instructorLease
         const interventions = exchange(room, input.interventions, 'instructor')
         const candidateDisplay = publishDisplay(room, input.candidateDisplay, now)
+        const scenario = publishScenario(room, input.scenario, now)
         // A reset is a generation boundary, even when the target itself is
         // unchanged. A new monitor must never recover a pre-reset ramp.
-        if (interventions?.reset) delete room.snapshot.ramp
+        if (interventions?.reset) {
+          delete room.snapshot.ramp
+          delete room.snapshot.scenarioRamp
+        }
         recordClock(room, input.clock, now)
         const nibp = exchangeNibp(room, input.nibp, now)
         const tof = input.tof ? exchangeTof(room, undefined, now, true) : undefined
         const alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, true)
         await this.storage.put('room', room)
-        return reply({ sequence: room.sequence, interventions, nibp, tof, alarmLimits, candidateDisplay,
+        return reply({ sequence: room.sequence, scenario, interventions, nibp, tof, alarmLimits, candidateDisplay,
           clockRevision: room.clock?.revision, clockRequested: room.clockRequested,
           clockGeneration: input.clock !== undefined || room.clock || room.clockRequested ? room.interventions?.generation ?? 0 : undefined,
           candidate: room.candidate?.monitorUntil > now ? room.candidate.name : null,
@@ -257,6 +267,7 @@ export class SessionV3Room {
     delete room.leftClaim
     delete room.displacedClaims
     delete room.candidateDisplay
+    delete room.scenario
     fenceInterventions(room, 'candidate')
     room.candidate = null
     await this.storage.put('room', room)

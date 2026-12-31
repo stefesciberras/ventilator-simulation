@@ -2,6 +2,59 @@
 
 Shared scenario runtime, product registry, and product-aware saved-scenario persistence for EDUVENT and EDUMON.
 
+## Step 4D — Anaesth V3 Simulation
+
+Connect the candidate monitor, sign in as the instructor and select an owned case
+supporting Simulation in the scenario library. Use the existing stage panel for
+manual paths, trigger holds, stage overrides and ending the run. The Session
+panel can reopen a hidden scenario. Only the instructor runs the case. The
+candidate can answer the current question but cannot navigate, force a clinical
+action, publish a display command or supply an actor. A jump does not administer
+a drug or score a question.
+
+- **Authority:** the shared runner uses the same Studio conversion, execution
+  contract, branch priority, clinical catalogue checks and scoring as Standalone.
+  The instructor tab pins the authored definition and revision, account, room,
+  candidate display scope, reset generation and action catalogue. The room gates
+  projection updates by current writer, run, visit and increasing revision.
+  A candidate receives only the current stage name, progress and optional question
+  text and options. Notes, future stages, answer keys and explanations stay private.
+  The first valid answer for the current visit wins. The instructor scores the
+  first answer for each question; polls do not count.
+- **Accepted observations:** the room selects accepted pulse/start records after
+  the stage's clinical head and records changed settings on accepted snapshots.
+  The original actor is retained. A proposal, declined action, local preview,
+  grant, dose selection, stop, override or hydration is not an activation.
+  The runner matches these facts with native measurement/time predicates. An
+  explicit instructor force goes through the clinical queue and awaits acceptance;
+  an observed action never sends another command.
+- **Stage effects:** Anaesth Simulation resolves the same stage default, per-variable
+  overrides and derived effects as Standalone. Immediate changes apply at entry;
+  linear changes use independent durations in simulation seconds. The instructor's
+  V3 patient snapshot carries the target and an optional `scenarioRamp` with the
+  original start and validated numeric paths, origins and durations. Both monitors
+  interpolate locally, without sending intermediate values or replaying stage actions.
+  Refresh and reconnect use the existing room clock. A later stage replaces the plan,
+  reset clears it, and changing a target cancels only that track. Manual vital ramps
+  retain their separate presets. Only explicitly applied monitoring controls
+  use the existing candidate display revision on stage entry. A retry or restore
+  does not reapply the display mask. Neither local visibility nor alarms are
+  written back to the instructor.
+- **Recovery:** the private run record lives in instructor tab session storage, not
+  the Standalone key. V3 alone restores the clinical checkpoint, clock, patient
+  and displays. The sequencer restores its visit, timing, facts and answers without
+  entering the stage again. A pending entry without a committed checkpoint stops
+  recovery for review. The case is not transferable to a new instructor tab that
+  lacks the private record. Reset, candidate replacement and room closure invalidate
+  the old run. This is not a distributed transaction across the room, browser and
+  logger. The Session Log deduplicates entries and completions by command ID.
+- **Scope:** this integrates only linked Anaesth V3. It does not distribute
+  instructor media files, enable MV or ITU Simulation, or implement Classroom
+  or Remote. Future adapters should supply their own verified scope, observations,
+  presentation and recovery policy rather than copying the sequencer.
+
+Automated coverage: [paired V3 room and monitor regression](../../../scripts/session-v3-scenario-regression.mjs).
+
 ## Step 4C — supervised Standalone
 
 MV, Anaesth and ITU use the same local command boundary in [standalone.ts](standalone.ts)
@@ -72,7 +125,7 @@ must issue independent targeted commands. No patient state or answers belong in 
 
 ### Commit and recover
 
-Call `commit(verifiedActorId, command, automatic?)` on the single owner. Only the trusted product
+Call `commit(verifiedActorId, command, automatic?, accepted?)` on the single owner. Only the trusted product
 boundary supplies accepted observations and a pure time/condition matcher. Do not accept a caller's
 role, a raw clinical request or an unverified checkpoint. The command carries the run key, a stable
 event ID, the next sequence (starting at 1) and the current visit (0 before launch).

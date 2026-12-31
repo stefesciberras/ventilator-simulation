@@ -37,6 +37,10 @@ interface SharedScenarioRuntimePanelProps {
   completionMessage?: string
   selfDirected?: boolean
   assessmentRunId?: string
+  simulationRole?: 'instructor' | 'candidate'
+  overrideStages?: { id: string; name: string }[]
+  onOverride?: (id: string) => Promise<boolean>
+  onEnd?: () => void
   standalone?: {
     visit: number
     answerId?: string
@@ -74,6 +78,7 @@ function stageNameFromIndicator(): string | null {
 }
 
 export function SharedScenarioRuntimePanel({
+  simulationRole, overrideStages, onOverride, onEnd,
   scenarioName,
   stageName,
   stageNumber,
@@ -151,7 +156,7 @@ export function SharedScenarioRuntimePanel({
   const media = content?.kind === 'media' ? content.media : null
   const instructionText = instructions ?? notes
   const sessionRole = typeof document === 'undefined' ? 'standalone' : document.documentElement.dataset.loppjusimSessionRole
-  const manualControlsAllowed = selfDirected || sessionRole !== 'candidate'
+  const manualControlsAllowed = simulationRole ? simulationRole === 'instructor' : selfDirected || sessionRole !== 'candidate'
   const manualAvailable = manualControlsAllowed && !complete && (Boolean(manualAdvanceAvailable) || branchActions.length > 0)
   const manualStatus = !manualAvailable
     ? 'Not available'
@@ -192,7 +197,7 @@ export function SharedScenarioRuntimePanel({
   const submit = () => {
     if (!question || !answerId || submitted) return
     if (standalone) {
-      void standalone.answer(answerId)
+      if (simulationRole !== 'instructor') void standalone.answer(answerId)
       return
     }
     const correct = question.kind === 'poll' || question.correctOptionId == null || question.correctOptionId === answerId
@@ -239,6 +244,13 @@ export function SharedScenarioRuntimePanel({
 
   const panelBody = <>
     <div className="shared-scenario-runtime-progress" aria-label={`Scenario progress: stage ${stageNumber} of ${stageCount}`}><i style={{ width: `${progress}%` }} /></div>
+    {simulationRole === 'instructor' && <div>
+      {!complete && <label>Override stage <select value={overrideStages?.[stageNumber - 1]?.id}
+        onChange={event => void onOverride?.(event.target.value)}>
+        {overrideStages?.map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
+      </select></label>}
+      <button type="button" onClick={onEnd}>End scenario</button>
+    </div>}
     {instructionText && <p className="shared-scenario-runtime-instructions">{instructionText}</p>}
     {media && <div className="shared-scenario-runtime-media">
       <strong>{media.title || 'Scenario media'}</strong>
@@ -251,8 +263,8 @@ export function SharedScenarioRuntimePanel({
     </output>}
     {question && (!complete || assessmentRunId || standalone) && <div className="shared-scenario-runtime-question">
       {question.title && <strong>{question.title}</strong>}<p>{question.body}</p>
-      <div>{question.options.map((option) => <label key={option.id}><input type="radio" name={`scenario-runtime-question-${stageNumber}`} checked={answerId === option.id} disabled={submitted} onChange={() => setAnswerId(option.id)} /><span>{option.text}</span></label>)}</div>
-      {!submitted ? <button type="button" disabled={!answerId} onClick={submit}>Submit answer</button> : <div className="shared-scenario-runtime-answer">Answer submitted.{question.explanation ? ` ${question.explanation}` : ''}</div>}
+      <div>{question.options.map((option) => <label key={option.id}><input type="radio" name={`scenario-runtime-question-${stageNumber}`} checked={answerId === option.id} disabled={submitted || simulationRole === 'instructor'} onChange={() => setAnswerId(option.id)} /><span>{option.text}</span></label>)}</div>
+      {simulationRole === 'instructor' && !submitted ? <span>Awaiting candidate answer</span> : !submitted ? <button type="button" disabled={!answerId} onClick={submit}>Submit answer</button> : <div className="shared-scenario-runtime-answer">Answer submitted.{question.explanation ? ` ${question.explanation}` : ''}</div>}
     </div>}
     {complete ? <div className="shared-scenario-runtime-complete"><strong>{completionTitle}</strong><span>{completionMessage}</span></div> : manualControlsAllowed && <div className="shared-scenario-runtime-triggers">
       <strong>Triggers</strong>
