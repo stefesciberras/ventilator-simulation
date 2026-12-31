@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { build } from 'esbuild'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 
 const hello = { v: 1, after: 0 }
@@ -195,6 +196,103 @@ export async function testInterventionClients({ browser, monitor, tick, call, sn
   reattached.disconnect()
   await call('end', { session: room.session })
   console.log('V3 two-client lost replies, same-tick presses, ordered delivery, reset and settings coexistence passed.')
+}
+
+// Separate module instances model separate tabs: their ActionRuntime singletons
+// must not accidentally share either effects or permission state.
+export async function testRestrictedEventRecovery({ monitor, cycle, call, snapshot, key, defs, loseReply }) {
+  const bundle = await build({
+    stdin: { resolveDir: process.cwd(), contents: `
+      export { pinAnaesthCatalogue, createAnaesthActions } from './src/session-management/anaesthActions.ts'
+      export { isActionToggleRunning } from './src/edusim/actions/ActionRuntime.ts'` },
+    bundle: true, write: false, format: 'esm', platform: 'node', define: { 'import.meta.env': '{}' },
+  })
+  const url = 'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
+  const { room, ticket, session } = await (await call('start', {})).json()
+  const claim = key()
+  assert.equal((await call('join', { claim, ticket })).status, 200)
+  const host = { role: 'instructor', room, session }
+  const guest = { role: 'candidate', room, claim }
+  const event = defs.find(d => d.id === 'bleeding')
+  assert.equal(event.candidate_access, 'instructor-only')
+  const action = event.id
+  const connect = async (link, page) => {
+    const { pinAnaesthCatalogue, createAnaesthActions, isActionToggleRunning } = await import(url + '#' + page)
+    const pinned = await pinAnaesthCatalogue(defs, 'fallback')
+    const noop = () => {}
+    const runtime = createAnaesthActions(pinned, noop, noop, noop)
+    const receipts = []
+    const screen = monitor(link, snapshot, { clinical: runtime.adapter, apply: noop,
+      onReset: runtime.adapter.reset, onReceipt: receipt => receipts.push(receipt) })
+    return { screen, runtime, receipts, active: () => isActionToggleRunning(action) }
+  }
+  let instructor = await connect(host, 'host')
+  let candidate = await connect(guest, 'guest')
+  const verify = (position, granted, active = false) => {
+    for (const peer of [instructor, candidate]) {
+      assert.equal(peer.screen.interventions.ready, true)
+      assert.equal(peer.screen.interventions.applied, position)
+      assert.equal(peer.runtime.granted(action), granted)
+      assert.equal(peer.active(), active)
+    }
+  }
+  const press = async () => {
+    const id = candidate.screen.send(candidate.runtime.command(event, 1, false))
+    assert.ok(id)
+    for (let i = 0; i < 4; i++) await cycle()
+    return candidate.receipts.filter(r => r.id === id && !r.pending)
+  }
+  const decline = async position => {
+    const outcome = await press()
+    assert.equal(outcome.length, 1)
+    assert.equal(outcome[0].rejection, 'declined')
+    verify(position, false)
+  }
+  const grant = allowed => ({ op: 'grant', action, allowed })
+  try {
+    await cycle()
+    verify(0, false)
+    const forged = { ...candidate.screen.interventions.request(),
+      submit: { ...grant(true), id: randomUUID(), kind: 'clinical', base: 1 } }
+    assert.equal((await call('follow', { claim, sequence: 1, interventions: forged })).status, 400)
+    await decline(0)
+    assert.ok(instructor.screen.send(grant(true)))
+    await cycle()
+    loseReply('follow')
+    await cycle()
+    assert.equal(candidate.screen.interventions.ready, false)
+    await cycle()
+    verify(1, true)
+    candidate.screen.disconnect()
+    candidate = await connect(guest, 'guest-granted')
+    await cycle()
+    verify(1, true)
+    assert.deepEqual((await press()).map(r => r.sequence), [2])
+    verify(2, true, true)
+    assert.deepEqual((await press()).map(r => r.sequence), [3])
+    verify(3, true)
+    instructor.screen.disconnect()
+    instructor = await connect(host, 'host-recovered')
+    for (let i = 0; i < 4; i++) await cycle()
+    verify(3, true)
+    assert.ok(instructor.screen.send(grant(false)))
+    // The reattached instructor now polls after the candidate. The next
+    // follow, not the publish that accepts the revoke, delivers it.
+    await cycle()
+    await cycle()
+    await cycle()
+    verify(4, false)
+    candidate.screen.disconnect()
+    candidate = await connect(guest, 'guest-revoked')
+    await cycle()
+    verify(4, false)
+    await decline(4)
+  } finally {
+    instructor.screen.disconnect()
+    candidate.screen.disconnect()
+    await call('end', { session })
+  }
+  console.log('V3 restricted event: forged grant, decline, grant, lost reply, both reconnects, start, stop and revocation passed.')
 }
 
 export async function testInterventionStorage(snapshot) {
