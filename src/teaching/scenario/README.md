@@ -14,9 +14,12 @@ Shared scenario runtime, product registry, and product-aware saved-scenario pers
   local instructor action.
 - An unanswered question opens in its own dialog when its stage is entered.
   Hiding it does not submit an answer or pause the clock. Reopen it from the
-  stage controls. In V3 Simulation only the candidate answers; the instructor
-  sees progress and the accepted result. Restoring an answered visit does not
-  prompt again. The existing first-answer and branching rules still apply.
+  stage controls in Standalone. In V3 Simulation only the candidate answers;
+  the instructor sees progress and the accepted result. The candidate has no
+  stage control panel. Session offers **Show question** only while a question
+  is unanswered; **Show scenario** is reserved for the instructor. Restoring
+  an answered visit does not prompt again. First-answer and branching rules
+  still apply.
 - Studio exports `.loppjusim.json` with `format: "loppjusim-scenario"`,
   `schemaVersion: 1` and the product-specific authoring document. Drug/event
   triggers now use `clinical-action` and retain catalogue IDs such as
@@ -30,7 +33,7 @@ Shared scenario runtime, product registry, and product-aware saved-scenario pers
 Connect the candidate monitor, sign in as the instructor and select an owned case
 supporting Simulation in the scenario library. Use the existing stage panel for
 manual paths, trigger holds, stage overrides and ending the run. The Session
-panel can reopen a hidden scenario. Only the instructor runs the case. The
+panel can reopen a hidden scenario for the instructor. Only the instructor runs the case. The
 candidate can answer the current question but cannot navigate, force a clinical
 action, publish a display command or supply an actor. A jump does not administer
 a drug or score a question.

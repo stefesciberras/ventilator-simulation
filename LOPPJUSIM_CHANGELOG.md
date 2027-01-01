@@ -8,6 +8,7 @@
 ## 1.3.1.55 — Scenario Studio 0.13.2 (1 January 2027)
 
 - Default action paths to Either, including missing actor values on Anaesth and ITU conversion. Keep explicit actor restrictions. Verify one Propofol menu activation advances Standalone without a second dose.
+- Keep the stage controls and Show scenario action instructor-only in V3 Simulation. Candidates can reopen an unanswered MCQ from Session without opening the controls.
 - Open unanswered questions in a separate dialog on stage entry. Preserve learner-only answering in Simulation, first-answer scoring and recovery. No change to the clock or clinical engines.
 - Switch Studio to `loppjusim-scenario` exports and `clinical-action` triggers. Older exports are incompatible. See [scenario format and behaviour](src/teaching/scenario/README.md#scenario-studio-0132--action-paths-and-questions).
 

@@ -60,6 +60,23 @@ const launch = m => m.act(async () => m.page.dispatchEvent(new m.page.CustomEven
   detail: { definition: m.page.scenarioDefinition, simulationTime: m.page.testElapsed },
 })))
 const panel = m => m.page.document.querySelector('.shared-scenario-runtime-panel')
+const assertCandidateHasNoControls = () => {
+  assert.equal(candidate.page.document.querySelector('.shared-scenario-runtime-modal, .shared-scenario-runtime-panel, [aria-label="Active scenario stage"]'), null)
+}
+const checkSessionButtons = async (m, expected) => {
+  await m.act(async () => m.page.dispatchEvent(new m.page.Event('loppjusim:open-sessions')))
+  const sessions = [...m.page.document.querySelectorAll('.secondary-monitor-surface .simulation-lobby')]
+  assert.ok(sessions.length)
+  for (const session of sessions) {
+    assert.deepEqual([...session.querySelectorAll('button')].map(button => button.textContent), expected)
+  }
+  return sessions[0].querySelector('button')
+}
+const closeSessions = m => m.act(async () => {
+  for (const dialog of m.page.document.querySelectorAll('.secondary-monitor-surface')) {
+    if (dialog.querySelector('.simulation-lobby')) dialog.querySelector('button').click()
+  }
+})
 let host = await monitor('instructor', remote)
 let candidate = await monitor('candidate', remote)
 const poll = async (count = 1) => {
@@ -78,7 +95,12 @@ assert.equal(saved.candidateDisplay.revision, 1)
 assert.equal(host.displays()[1], false)
 assert.equal(candidate.displays()[1], true)
 assert.equal(candidate.displays()[0], false)
-assert.doesNotMatch(panel(candidate).textContent, /Private|Override|End scenario/)
+assertCandidateHasNoControls()
+assert.equal(candidate.page.document.querySelector('.shared-scenario-question-modal'), null)
+await checkSessionButtons(candidate, [])
+await closeSessions(candidate)
+await checkSessionButtons(host, ['Show scenario', 'End scenario'])
+await closeSessions(host)
 // The launcher uses the current simulation clock, which already includes
 // the initial trace window. No parameter should jump to its final target.
 const plan = saved.snapshot.scenarioRamp
@@ -153,7 +175,14 @@ assert.match(panel(host).textContent, /Awaiting candidate answer/)
 assert.equal(host.page.document.querySelector('.shared-scenario-question-modal'), null)
 assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
 assert.doesNotMatch(candidate.page.document.querySelector('.shared-scenario-question-modal').textContent, /Private/)
-assert.doesNotMatch(panel(candidate).textContent, /Private/)
+assertCandidateHasNoControls()
+await candidate.click('[aria-label="Hide question"]')
+assert.equal(candidate.page.document.querySelector('.shared-scenario-question-modal'), null)
+const showQuestion = await checkSessionButtons(candidate, ['Show question'])
+await candidate.act(async () => showQuestion.click())
+assert.equal(candidate.page.document.querySelector('.secondary-monitor-surface .simulation-lobby'), null)
+assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
+assertCandidateHasNoControls()
 const stageLog = () => host.entries().filter(r => r.event_type === 'scenario.stage_committed')
 const runId = saved.scenario.runId
 const response = { scope: saved.scenario.scope, generation: 0, runId, visit: 2, optionId: 'yes' }
@@ -179,6 +208,7 @@ assert.equal(stageLog().length, 2)
 assert.equal(saved.candidateDisplay.revision, 2)
 assert.equal(saved.interventions.records.filter(r => r.sequence && r.action === 'propofol').length, 1)
 assert.ok(panel(host))
+assertCandidateHasNoControls()
 assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
 await candidate.click('.shared-scenario-runtime-question input')
 await candidate.click('.shared-scenario-runtime-question button')
@@ -188,6 +218,8 @@ await call('follow', { claim, scenario: { ...response, optionId: 'no' } })
 assert.equal(saved.scenario.answer, 'yes')
 await poll(5)
 assert.equal(saved.scenario.visit, 3)
+assertCandidateHasNoControls()
+assert.equal(candidate.page.document.querySelector('.shared-scenario-question-modal'), null)
 assert.match(panel(host).textContent, /1 correct of 1 answered/)
 assert.equal(host.entries().filter(r => r.event_type === 'scenario.stage_committed').length, 3)
 // A replay from the previous visit cannot alter this stage.
@@ -196,6 +228,9 @@ assert.equal(saved.scenario.answer, undefined)
 await host.click('.shared-scenario-trigger-row.manual')
 await poll(3)
 assert.equal(saved.scenario.view.complete, true)
+assertCandidateHasNoControls()
+await checkSessionButtons(candidate, [])
+await closeSessions(candidate)
 assert.equal(host.entries().filter(r => r.event_type === 'scenario.completed').length, 1)
 await host.click('.shared-scenario-runtime-panel button')
 await poll(3)

@@ -265,6 +265,9 @@ export function SharedScenarioRuntimePanel({
     </SharedDraggableModal>
   const questionPortal = questionModal && typeof document !== 'undefined' ? createPortal(questionModal, document.body) : questionModal
 
+  // The candidate receives the question, never the instructor's stage controls.
+  if (simulationRole === 'candidate') return questionPortal
+
   const panelBody = <>
     <div className="shared-scenario-runtime-progress" aria-label={`Scenario progress: stage ${stageNumber} of ${stageCount}`}><i style={{ width: `${progress}%` }} /></div>
     {simulationRole === 'instructor' && <div>

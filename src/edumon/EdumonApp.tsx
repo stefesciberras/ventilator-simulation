@@ -1107,7 +1107,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const sessionPanel = connection ? <section className="simulation-lobby">
     <strong>Simulation · {following ? 'Candidate' : 'Instructor'}</strong>
     <p role="status">{connection.message}</p>
-    {linked && state?.view && <button type="button" onClick={() => { setPanelKey(key => key + 1); setTopPanel(null) }}>Show scenario</button>}
+    {linked && state?.view && (!following || (candidateView?.question && !state.answer && !candidateView.answered)) &&
+      <button type="button" onClick={() => { setPanelKey(key => key + 1); setTopPanel(null) }}>
+        {following ? 'Show question' : 'Show scenario'}
+      </button>}
     {linked && !following && state?.view && <button type="button" disabled={!simulation?.ready} onClick={stopLinkedScenario}>End scenario</button>}
     <a href={lobby}>Return to simulation lobby</a>
   </section> : (
