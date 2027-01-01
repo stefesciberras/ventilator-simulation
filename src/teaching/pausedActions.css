@@ -1,0 +1,19 @@
+.paused-action-status {
+  position: fixed;
+  z-index: 10020;
+  top: max(66px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(94vw, 560px);
+  width: max-content;
+  padding: 10px 16px;
+  color: #fff;
+  background: #18272f;
+  border: 1px solid #ef8a27;
+  border-radius: 10px;
+  box-shadow: 0 4px 16px #0006;
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
+}

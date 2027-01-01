@@ -1,3 +1,4 @@
+import { PauseContext, usePauseGate } from '../teaching/pausedActions'
 import { alarmResetLocked } from '../alarms/alarmSessionPolicy'
 import { applyBannerPriorities } from '../configuration/alarmPin'
 import { organisationAlarms } from '../configuration/organisationAlarms'
@@ -1201,6 +1202,11 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       payload: { role: teachingSession.role, session: teachingSession.session, members: teachingSession.members, scenarioRuntime: scenarioRuntime.runtimeSnapshot },
     })
   }
+  const pausedLearner = following || teachingSession.role === 'candidate' || selfDirected.active
+  const pause = usePauseGate(!v2PreviewEnabled && simulationPaused, pausedLearner,
+    JSON.stringify([productId, link?.room, connection?.simulation.generation, teachingSession.session?.id,
+      accountAuth.account?.id, selfDirected.run?.runId, record?.scope.runId, resetRevision]),
+    !link || Boolean(connection?.simulation.ready && !connection.ended), selfDirected.active && !following)
   const edumonDiagnosticActions: SimulationDiagnosticAction[] = [
     { id: 'monitor', label: 'Monitor State', description: 'Patient settings, measurements and timing', onSelect: copyEdumonMonitorDiagnostics },
     { id: 'session', label: 'Session / Scenario State', description: 'Teaching session and scenario runtime state', onSelect: copyEdumonSessionDiagnostics },
@@ -1208,7 +1214,8 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
 
   return (
     <Profiler id="anaesth-v2-root" onRender={onV2Profile}>
-    <main className={`app-shell edumon-app-shell edumon-module-${module.id}`}
+    <PauseContext.Provider value={pause.gate}>
+    <main {...pause.handlers} className={`app-shell edumon-app-shell edumon-module-${module.id}`}
       data-active-alarm-keys={alarmController.activeKeys.join(' ')}>
       {v2PreviewEnabled && (
         <Profiler id="anaesth-v2-preview" onRender={onV2Profile}>
@@ -1465,7 +1472,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       </SecondaryMonitorSurface>}
       <InstructorAccountDialog auth={accountAuth} locked={accountChangeLocked} />
       <SimulationAboutDialog open={topPanel === 'about'} productLabel={module.productName} title={module.subtitle} description="An interactive patient-monitor simulator for anaesthesia, acute care and intensive-care education." version={EDUMON_APP_VERSION} onClose={() => setTopPanel(null)} wakeLock={screenWakeLock} diagnostics={edumonDiagnosticActions} />
+      {pause.toast}
     </main>
+    </PauseContext.Provider>
     </Profiler>
   )
 }

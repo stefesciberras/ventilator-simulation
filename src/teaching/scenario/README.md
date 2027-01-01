@@ -2,6 +2,29 @@
 
 Shared scenario runtime, product registry, and product-aware saved-scenario persistence for EDUVENT and EDUMON.
 
+## Simulation pause and new actions
+
+Pause stops new learner inputs, not just the scenario timer. A learner sees a
+paused notice; the question and its answer controls are unavailable until
+Resume. A self-directed learner must still be able to resume their own clock.
+In a linked V3 room, a rejected clinical command keeps its rejection receipt.
+Retrying the same ID cannot turn it into a dose on Resume. Login, reconnection
+and delivery of already accepted records are not new clinical actions.
+
+Standalone and instructor action buttons, new NIBP/TOF requests and manual
+scenario controls use a monitor-local queue. The notice shows the last action
+and pending count. Resume runs one queued action per render, in selection order,
+so the scenario observer can see each activation. A manual stage command is
+valid only for the stage and visit where it was selected. A reset, new run or
+session end clears pending actions. Reopening the browser does **not** retry
+unsent actions: a tab marker warns the instructor to check the log before
+selecting them again. Accepted activity still uses the normal recovery path.
+
+This policy does not alter drug kinetics, in-progress transitions, the separate
+waveform freeze, or the instructor's patient and ventilator configuration
+sliders. The V3 room checks apply to Anaesth, not an implementation of new
+Classroom or Remote session transports.
+
 ## Scenario Studio 0.13.2 — action paths and questions
 
 - New drug, event and parameter paths default to **Either**. When the actor is

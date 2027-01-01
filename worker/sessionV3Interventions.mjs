@@ -115,7 +115,7 @@ function decideHead(log, decision, settingsRevision) {
   return receipt(entry)
 }
 
-function submitCommand(log, scope, actor, command, revision) {
+function submitCommand(log, scope, actor, command, revision, paused) {
   const prior = log.records.find(e => e.id === command.id)
   if (prior) {
     if (prior.device !== scope.device || prior.epoch !== scope.epoch || prior.generation !== scope.generation ||
@@ -127,7 +127,8 @@ function submitCommand(log, scope, actor, command, revision) {
   if (log.records.length + log.resets.length >= maxRecords) return { error: 'journal-full' }
   if (pending(log).length >= maxPending) return { error: 'queue-full' }
   const record = { ...command, actor, device: scope.device, epoch: scope.epoch, generation: scope.generation }
-  if (command.kind === 'probe' && command.base !== revision) record.rejection = 'stale-settings'
+  if (paused) record.rejection = 'session-paused'
+  else if (command.kind === 'probe' && command.base !== revision) record.rejection = 'stale-settings'
   log.records.push(record)
   return receipt(record)
 }
@@ -162,6 +163,10 @@ export function exchange(room, request, actor) {
   if (after > cursor.delivered || after < cursor.acknowledged) return { v: request.v, scope, error: 'invalid-cursor' }
   cursor.acknowledged = after
   const reply = { v: request.v, scope }
+  // An uncommitted proposal must not become a new intervention after a pause.
+  // Already accepted records remain available for normal recovery.
+  const paused = clinical && room.snapshot?.paused === true
+  if (paused) rejectPending(log, 'session-paused')
   if (clinical) {
     cursor.catalogue = log.catalogue
     reply.catalogue = log.catalogue
@@ -226,7 +231,7 @@ export function exchange(room, request, actor) {
       const bytes = clinical ? new TextEncoder().encode(JSON.stringify(log.records)).length : 0
       if (clinical && bytes > 68000 && !log.records.some(e => e.id === submit.id))
         reply.submission = { error: 'journal-full' }
-      else reply.submission = submitCommand(log, scope, actor, submit, room.sequence)
+      else reply.submission = submitCommand(log, scope, actor, submit, room.sequence, paused)
     }
   }
   if (request.watch) {

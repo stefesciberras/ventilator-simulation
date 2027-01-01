@@ -16,7 +16,7 @@ export function exchangeTof(room, input, now, instructor) {
   const state = room.tof
   if (instructor) return { ...state, now }
   if (input?.scope === state.scope) {
-    if (input.revision === state.revision + 1) {
+    if (!room.snapshot?.paused && input.revision === state.revision + 1) {
       state.revision = input.revision
       state.startedAt = now
       delete state.reading

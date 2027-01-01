@@ -139,7 +139,7 @@ export class SessionV3Room {
               return reply({ error: 'Invalid ventilator setting for this mode.' }, 400)
             // A request is only valid for the exact patient revision shown on
             // the candidate monitor. The candidate never writes the snapshot.
-            if (room.controller?.until > now && input.base === room.sequence &&
+            if (!room.snapshot?.paused && room.controller?.until > now && input.base === room.sequence &&
                 settingValue(room.snapshot, input.change.setting) !== input.change.value)
               room.candidate.change ??= input.change
           }
@@ -149,7 +149,7 @@ export class SessionV3Room {
             if (input.clockRevision === 0) room.clockRequested = true
             interventions = exchange(room, input.interventions, 'candidate')
             scenario = followScenario(room, input.scenario)
-            nibp = exchangeNibp(room, input.nibp, now)
+            nibp = exchangeNibp(room, room.snapshot?.paused && input.nibp ? { revision: input.nibp.revision } : input.nibp, now)
             if (input.tof) tof = exchangeTof(room, input.tof, now, false)
             alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, false)
           }
@@ -232,7 +232,7 @@ export class SessionV3Room {
           delete room.snapshot.scenarioRamp
         }
         recordClock(room, input.clock, now)
-        const nibp = exchangeNibp(room, input.nibp, now)
+        const nibp = exchangeNibp(room, room.snapshot?.paused && input.nibp ? { revision: input.nibp.revision } : input.nibp, now)
         const tof = input.tof ? exchangeTof(room, undefined, now, true) : undefined
         const alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, true)
         await this.storage.put('room', room)

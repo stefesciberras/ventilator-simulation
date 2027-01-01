@@ -308,6 +308,10 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           update('Reconnecting… Paused')
         }
         lastFollow = Date.now()
+        if (current().settings.paused || received?.paused) {
+          queued.clear()
+          proposal = undefined
+        }
         if (!proposal && received) {
           for (const change of queued.values()) {
             queued.delete(change.setting)
@@ -385,9 +389,9 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         }
         running = true
         display.receive(result.candidateDisplay)
-        scenario.receive(result.scenario, display.current)
+        scenario.receive(result.scenario, display.current, received?.paused)
         nibp.receive(result.nibp)
-        tof.receive(result.tof)
+        tof.receive(result.tof, received?.paused)
         if (result.alarmDefaults) current().applyAlarmDefaults?.(result.alarmDefaults)
         limits?.receive(result.alarmLimits)
         update(proposal || queued.size ? 'Awaiting instructor…' : Date.now() < noticeUntil ? notice : 'Instructor connected', true)
@@ -436,7 +440,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
       return !signal.aborted && lastStatus.ready && Boolean(interventions?.ready) && scenario.publish(frame)
     },
     answerScenario(optionId: string) {
-      if (signal.aborted || !lastStatus.ready || !scenario.answer(optionId)) return false
+      if (signal.aborted || current().settings.paused || !lastStatus.ready || !scenario.answer(optionId)) return false
       wakeCandidate()
       return true
     },
@@ -457,12 +461,13 @@ export function connectAnaesth(link: SimulationLink, current: () => {
       if (!signal.aborted && !interventions) interventions = createInterventionChannel(link.role, next)
     },
     send(command: ClinicalCommand) {
+      if (current().settings.paused) return
       return interventions?.submitClinical(command, sequence)
     },
     reset() { return interventions?.resetClinical() ?? Promise.resolve(false) },
     disconnect() { controller.abort(); clearTimeout(timer); interventions?.close() },
     startTof() {
-      if (signal.aborted) return
+      if (signal.aborted || (!instructor && current().settings.paused)) return
       const finish = tof.start()
       if (!finish) return
       wakeCandidate()
@@ -480,10 +485,10 @@ export function connectAnaesth(link: SimulationLink, current: () => {
       if (!signal.aborted) limits?.change(values)
     },
     requestNibp(command: NibpCommand) {
-      if (!signal.aborted) nibp.send(command)
+      if (!signal.aborted && (instructor || !current().settings.paused)) nibp.send(command)
     },
     requestSetting(change: SimulationSetting) {
-      if (instructor || signal.aborted || !running || !received || !validSetting(change, current().settings)) return
+      if (instructor || signal.aborted || !running || !received || received.paused || current().settings.paused || !validSetting(change, current().settings)) return
       if (!proposal && !queued.size && settingValue(received, change.setting) === change.value) return
       queued.set(change.setting, change)
       update('Sending setting…', true)

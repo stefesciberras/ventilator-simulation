@@ -44,7 +44,8 @@ export function createTofChannel(role: 'candidate' | 'instructor') {
   return {
     get state() { return state },
     request() { return pending ?? true },
-    receive(reply?: TofReply) {
+    receive(reply?: TofReply, paused = false) {
+      if (paused && pending && reply && pending.revision > reply.revision) pending = undefined
       if (!reply) return
       const initial = state?.scope !== reply.scope
       if (initial) {

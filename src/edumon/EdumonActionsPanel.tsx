@@ -14,6 +14,7 @@ import {
   toggleInstructorMonitorDisplay,
   type EdumonMonitorDisplayActionId,
 } from './monitorDisplayActions'
+import { usePausedActions } from '../teaching/pausedActions'
 import './edumon-actions.css'
 
 export type EdumonActionSectionId = 'drugs' | 'events' | 'monitoring'
@@ -226,6 +227,7 @@ function EdumonActionButton({ definition, active, level, menuOpen, candidateEnab
 }
 
 export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?: TeachingRole; simulation?: SimulationActions }) {
+  const pause = usePausedActions()
   const environment = currentEnvironment()
   const productId = productIdForEnvironment(environment)
   const fallback = environment === 'edumon-ana' ? FALLBACK_ANA_ACTIONS : []
@@ -296,8 +298,12 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
   }
 
   const trigger = (definition: EdusimActionDefinition) => {
-    if (role === 'candidate' && !candidateCanUse(definition)) return
     const intensity = LEVEL_STEPS[currentLevel(definition)].scale
+    pause.run(definition.name, () => applyTrigger(definition, intensity))
+  }
+
+  const applyTrigger = (definition: EdusimActionDefinition, intensity: number) => {
+    if (role === 'candidate' && !candidateCanUse(definition)) return
     if (simulation && !MONITOR_EVENT_IDS.has(definition.id)) {
       if (!simulation.actions) {
         setPermissionStatus('Waiting for the action library')
@@ -381,8 +387,8 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
           definition.candidate_access !== 'allowed' && !(simulation && MONITOR_EVENT_IDS.has(definition.id))}
         onSelect={trigger}
         onLongPress={(action) => setLevelMenuActionId(action.id)}
-        onPermissionToggle={toggleCandidatePermission}
-        onLevelSelect={selectLevel}
+        onPermissionToggle={action => pause.run(action.name, () => toggleCandidatePermission(action))}
+        onLevelSelect={(action, level) => { setLevelMenuActionId(null); pause.run(action.name, () => selectLevel(action, level)) }}
       />)}
     </div>
   )
@@ -408,7 +414,7 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
           {INSTRUCTOR_MONITOR_BUTTONS.map((item) => {
             const active = isInstructorMonitorDisplayEnabled(item.id)
             return (
-              <button key={item.id} type="button" className={`edumon-action-button toggle instructor-monitor ${active ? 'active' : ''}`.trim()} aria-pressed={active} onClick={() => toggleInstructorMonitorDisplay(item.id)} title="Display only on the instructor monitor">
+              <button key={item.id} type="button" className={`edumon-action-button toggle instructor-monitor ${active ? 'active' : ''}`.trim()} aria-pressed={active} onClick={() => pause.run(item.label, () => { toggleInstructorMonitorDisplay(item.id) })} title="Display only on the instructor monitor">
                 <span>{item.label}</span><small className="edumon-action-local-badge">I</small>
               </button>
             )
@@ -457,7 +463,7 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
                     const last = simulation.candidateDisplay?.commands[actionId]?.enabled === enabled
                     return <button key={label} type="button" className={'edumon-action-button' + (last ? ' active' : '')}
                       disabled={!simulation.candidateDisplay} aria-label={label + ' ' + actionName + ' on candidate display'}
-                      onClick={() => simulation.candidateDisplay?.set(actionId, enabled)}>
+                      onClick={() => pause.run(label + ' ' + actionName, () => simulation.candidateDisplay?.set(actionId, enabled))}>
                       {label}
                     </button>
                   })}
