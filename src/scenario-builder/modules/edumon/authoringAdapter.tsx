@@ -264,7 +264,11 @@ export function createEdumonAuthoringAdapter(product: EdumonScenarioProduct, pro
           label: branch.label,
           enabled: branch.enabled,
         })),
-        ...(options?.execution ? [] : scenario.definition.stages.slice(0, -1)).map((stage, index) => {
+        ...(options?.execution ? [] : scenario.definition.stages.slice(0, -1)).flatMap((stage, index) => {
+          // A Studio media stage already has its authored paths. Do not turn the
+          // native manual placeholder into an extra route on each reopen/save.
+          if (stage.content?.kind === 'media' && stage.triggers.every(t => t.type === 'manual') &&
+              scenario.definition.branches?.some(branch => branch.fromStageId === stage.id)) return []
           const triggers = stage.triggers.length ? stage.triggers.map(toSharedTrigger) : [{ id: crypto.randomUUID(), type: 'manual' as const }]
           return { id: `continue-${stage.id}`, fromStageId: stage.id, toStageId: scenario.definition.stages[index + 1].id, trigger: triggers[0], triggers, triggerMode: 'any' as const, priority: 1000 + index, label: 'Continue', enabled: true }
         }),

@@ -40,6 +40,13 @@ const ACCEPTED_MIME_TYPES = new Set([
   'video/quicktime',
 ])
 
+export const CASE_MEDIA_ACCEPT = [...ACCEPTED_MIME_TYPES].join(',')
+
+export function caseMediaSizeLabel(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
 function mediaKindForMime(mimeType: string): CaseMediaKind | null {
   if (mimeType.startsWith('image/')) return 'image'
   if (mimeType.startsWith('video/')) return 'video'

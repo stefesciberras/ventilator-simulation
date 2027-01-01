@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
+  CASE_MEDIA_ACCEPT,
+  caseMediaSizeLabel,
   createCaseMediaSignedUrl,
   deleteCaseMedia,
   listInstructorCaseMedia,
@@ -15,6 +17,7 @@ import { TeachingEnvironmentSelector } from './TeachingEnvironmentSelector'
 import { teachingEnvironmentLabel } from './environments'
 import { useTeachingMediaPresentation } from './TeachingMediaPresentation'
 import { TeachingMediaLaserInstructorModal } from './TeachingMediaLaser'
+import { TeachingMediaPreview } from './TeachingMediaPreview'
 import './TeachingMediaPanel.css'
 
 interface TeachingMediaInstructorPanelProps {
@@ -24,11 +27,6 @@ interface TeachingMediaInstructorPanelProps {
   sessionId: string | null
   scenarioMediaIds: string[]
   onScenarioMediaIdsChange: (ids: string[]) => void
-}
-
-function fileSizeLabel(bytes: number) {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
 function TrashIcon() {
@@ -215,7 +213,7 @@ export function TeachingMediaInstructorPanel({ role, instructorAuthenticated, en
             <input value={uploadTitle} maxLength={120} onChange={(event) => setUploadTitle(event.target.value)} placeholder="Optional media title" aria-label="Optional media title" />
             <label className={`teaching-media-upload ${working ? 'disabled' : ''}`}>
               <span>{working ? 'Working…' : '+ Add media'}</span>
-              <input type="file" disabled={working} accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime" onChange={(event) => {
+              <input type="file" disabled={working} accept={CASE_MEDIA_ACCEPT} onChange={(event) => {
                 const input = event.currentTarget
                 const file = input.files?.[0] ?? null
                 void upload(file).finally(() => { input.value = '' })
@@ -243,7 +241,7 @@ export function TeachingMediaInstructorPanel({ role, instructorAuthenticated, en
                     <span className="teaching-media-kind">{media.media_kind === 'video' ? '▶' : '▣'}</span>
                     <span className="teaching-media-list-copy">
                       <strong>{media.title}</strong>
-                      <small>{media.media_kind === 'video' ? 'Video' : 'Image'} · {fileSizeLabel(media.size_bytes)}</small>
+                      <small>{media.media_kind === 'video' ? 'Video' : 'Image'} · {caseMediaSizeLabel(media.size_bytes)}</small>
                       <span className="teaching-media-environments">{media.environments.map((environment) => teachingEnvironmentLabel(environment)).join(' · ')}</span>
                       {(live || available || inScenario) && (
                         <span className="teaching-media-badges">
@@ -263,12 +261,11 @@ export function TeachingMediaInstructorPanel({ role, instructorAuthenticated, en
                 <>
                   <div className="teaching-media-preview-heading">
                     <strong>{selected.title}</strong>
-                    <small>{selected.media_kind === 'video' ? 'Video' : 'Image'} · {fileSizeLabel(selected.size_bytes)}</small>
+                    <small>{selected.media_kind === 'video' ? 'Video' : 'Image'} · {caseMediaSizeLabel(selected.size_bytes)}</small>
                   </div>
                   <div className="teaching-media-preview-stage">
-                    {!previewUrl ? <span>Loading media…</span> : selected.media_kind === 'video'
-                      ? <video key={previewUrl} src={previewUrl} controls playsInline preload="metadata" />
-                      : <img src={previewUrl} alt={selected.title} />}
+                    {!previewUrl ? <span>Loading media…</span> :
+                      <TeachingMediaPreview url={previewUrl} kind={selected.media_kind} title={selected.title} />}
                   </div>
                 </>
               ) : <span>Select a media item to preview it.</span>}

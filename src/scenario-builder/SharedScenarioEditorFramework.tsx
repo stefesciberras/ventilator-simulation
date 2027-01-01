@@ -18,6 +18,8 @@ import {
 import { useProductScenarioLibrary } from '../teaching/scenario/useProductScenarioLibrary'
 import type { ProductScenarioRow } from '../teaching/scenario/productLibrary'
 import { getStudioTriggerRegistry } from './modules/registry'
+import { StudioMediaStage } from './StudioMediaStage'
+import { compatibleMediaTrigger, emptyMedia, mediaIssue } from './mediaAuthoring'
 
 interface SharedScenarioEditorFrameworkProps<TScenario, TSnapshot> {
   adapter: SharedScenarioEditorAdapter<TScenario, TSnapshot>
@@ -147,11 +149,13 @@ function TriggerPalette({
 }
 
 function TriggerEditor({
+  stage,
   trigger,
   adapter,
   edusimActionChoices,
   onChange,
 }: {
+  stage: SharedScenarioAuthoringStage<unknown>
   trigger: SharedScenarioAuthoringTrigger
   adapter: SharedScenarioEditorAdapter<unknown, unknown>
   edusimActionChoices: readonly SharedScenarioActionChoice[]
@@ -175,8 +179,8 @@ function TriggerEditor({
       {!!adapter.loadEdusimActionChoices && <option value="clinical-action">Drug / event action</option>}
       <option value="question-any">Any question answer</option>
       <option value="question-correct">Correct question answer</option>
-      <option value="media-ended">Video finished</option>
-      <option value="media-acknowledged">Media acknowledged</option>
+      <option value="media-ended" disabled={!compatibleMediaTrigger(stage, 'media-ended')}>Video finished</option>
+      <option value="media-acknowledged" disabled={!compatibleMediaTrigger(stage, 'media-acknowledged')}>Media acknowledged</option>
     </select>
     {trigger.type === 'time' && <label><span>Seconds</span><input type="number" min={0} value={trigger.seconds} onChange={(event) => onChange({ ...trigger, seconds: Math.max(0, Number(event.target.value) || 0) })} /></label>}
     {trigger.type === 'condition' && <>
@@ -342,6 +346,12 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
     if (!nextDocument.stages.length) {
       setSaveState('dirty')
       if (manual) setMessage('Add at least one stage.')
+      return
+    }
+    const issue = mediaIssue(nextDocument)
+    if (issue) {
+      setSaveState('dirty')
+      if (manual) setMessage(issue)
       return
     }
     if (savingRef.current) return
@@ -550,6 +560,8 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
   const setBranchTrigger = (branch: SharedScenarioAuthoringBranch, trigger: SharedScenarioAuthoringTrigger) => updateBranch(branch.id, { trigger, triggers: [trigger], triggerMode: 'any' })
 
   const exportScenario = () => {
+    const issue = mediaIssue(document)
+    if (issue) return setMessage(issue)
     const blob = new Blob([serializeScenarioFile(document)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = window.document.createElement('a')
@@ -562,6 +574,8 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
   const importScenario = async (file: File) => {
     try {
       const imported = parseScenarioFile<TSnapshot>(await file.text(), adapter.product)
+      const issue = mediaIssue(imported)
+      if (issue) return setMessage(issue)
       selectedIdRef.current = ''
       currentDocumentRef.current = imported
       setSelectedId('')
@@ -577,6 +591,8 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
 
   const publish = async () => {
     try {
+      const issue = mediaIssue(document)
+      if (issue) return setMessage(issue)
       const scenario = adapter.fromDocument(document)
       const created = await createSelfDirectedAssignment(document.name, scenario, expiryDays, adapter.product)
       setPublication({ code: created.accessCode, url: selfDirectedAssignmentUrl(created.accessCode, adapter.product), expiresAt: created.expiresAt })
@@ -586,6 +602,7 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
     }
   }
 
+  const mediaProblem = useMemo(() => mediaIssue(document), [document])
   const stageBranches = useMemo(() => document.branches.filter((branch) => branch.fromStageId === selectedStage?.id), [document.branches, selectedStage?.id])
   const saveStatusText = saveState === 'saving'
     ? 'Saving…'
@@ -622,6 +639,7 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
         </div>
       </header>
 
+      {mediaProblem && <p role="alert" className="studio-media-warning">{mediaProblem}</p>}
       <div className="shared-scenario-meta-grid">
         <label><span>Name</span><input value={document.name} onChange={(event) => setDocument((current) => ({ ...current, name: event.target.value }))} /></label>
         <label className="wide"><span>Description / learning objective</span><textarea rows={2} value={document.description} onChange={(event) => setDocument((current) => ({ ...current, description: event.target.value }))} /></label>
@@ -643,7 +661,7 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
             <label><span>Stage name</span><input value={selectedStage.name} onChange={(event) => updateStage({ name: event.target.value })} /></label>
             <label><span>Stage type</span><select value={selectedStage.kind} onChange={(event) => {
               const kind = event.target.value as SharedScenarioAuthoringStage<TSnapshot>['kind']
-              updateStage({ kind, media: kind === 'media' ? (selectedStage.media ?? { title: '', mediaKind: 'image', storagePath: '', mimeType: 'image/*' }) : selectedStage.media, question: kind === 'question' ? (selectedStage.question ?? questionDefault()) : selectedStage.question })
+              updateStage({ kind, media: kind === 'media' ? (selectedStage.media ?? emptyMedia()) : undefined, question: kind === 'question' ? (selectedStage.question ?? questionDefault()) : undefined })
             }}><option value="state">State / controls</option><option value="media">Media</option><option value="question">Question / poll</option></select></label>
             <button type="button" onClick={duplicateStage}>Duplicate</button>
             <button type="button" disabled={document.stages.length <= 1} className="scenario-builder-danger" onClick={deleteStage}>Delete stage</button>
@@ -661,15 +679,11 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
             },
           )}</div>}
 
-          {selectedStage.kind === 'media' && selectedStage.media && <div className="shared-scenario-content-card">
-            <h3>Media stage</h3>
-            <div className="shared-scenario-meta-grid">
-              <label><span>Title</span><input value={selectedStage.media.title} onChange={(event) => updateStage({ media: { ...selectedStage.media!, title: event.target.value } })} /></label>
-              <label><span>Media kind</span><select value={selectedStage.media.mediaKind} onChange={(event) => updateStage({ media: { ...selectedStage.media!, mediaKind: event.target.value as 'image' | 'video' } })}><option value="image">Image</option><option value="video">Video</option></select></label>
-              <label className="wide"><span>Library media ID or storage path</span><input value={selectedStage.media.storagePath} onChange={(event) => updateStage({ media: { ...selectedStage.media!, storagePath: event.target.value } })} placeholder="Teaching media library item / storage path" /></label>
-              <label><span>MIME type</span><input value={selectedStage.media.mimeType} onChange={(event) => updateStage({ media: { ...selectedStage.media!, mimeType: event.target.value } })} /></label>
-            </div>
-          </div>}
+          {selectedStage.kind === 'media' && <StudioMediaStage
+            key={adapter.product + ':' + selectedId + ':' + selectedStage.id}
+            product={adapter.product} media={selectedStage.media ?? emptyMedia()}
+            onChange={media => updateStage({ media })}
+          />}
 
           {selectedStage.kind === 'question' && selectedStage.question && <div className="shared-scenario-content-card">
             <h3>Question / poll stage</h3>
@@ -716,7 +730,7 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
                 <button type="button" className="scenario-builder-danger shared-scenario-trash-button" onClick={() => deleteBranch(branch.id)} aria-label="Remove path" title="Remove path"><TrashIcon /></button>
               </div>
               <div className="shared-scenario-path-conditions single-trigger">
-                <TriggerEditor trigger={branch.trigger} adapter={adapter as SharedScenarioEditorAdapter<unknown, unknown>} edusimActionChoices={edusimActionChoices} onChange={(next) => setBranchTrigger(branch, next)} />
+                <TriggerEditor stage={selectedStage} trigger={branch.trigger} adapter={adapter as SharedScenarioEditorAdapter<unknown, unknown>} edusimActionChoices={edusimActionChoices} onChange={(next) => setBranchTrigger(branch, next)} />
                 <small className="shared-scenario-drop-hint">Drop a trigger here to replace this trigger.</small>
               </div>
             </div>)}
