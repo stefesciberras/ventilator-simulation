@@ -5,6 +5,11 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.57 — V3 scenario regression timing (1 January 2027)
+
+- Drive the V3 test room clock with the paired Anaesth monitor frames. Browser setup, polling and refresh no longer add wall time to a scripted transition.
+- Drive the candidate's answer poll before checking the first receipt. Retain the original 0.001 tolerances and report the role, time and values on a mismatch. No simulator or deployment changes.
+
 ## 1.3.1.56 — Paused controls (1 January 2027)
 
 - Block learner input and control navigation during a simulation pause. Keep the monitor visible and show a paused notice. A self-directed learner can still resume their own clock.

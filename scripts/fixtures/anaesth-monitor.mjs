@@ -195,13 +195,15 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   w.scrollTo = () => {}
   w.IS_REACT_ACT_ENVIRONMENT = true
   if (remote?.exchange) {
-    // Let the test drive only the existing V3 poll intervals, without sleeping.
+    // A scenario can also drive the initial and wake polls, without taking
+    // over unrelated timers (e.g. the trigger hold or the network timeout).
     const schedule = w.setTimeout.bind(w)
     const cancel = w.clearTimeout.bind(w)
     const polls = new Map()
     let id = -1
     w.setTimeout = (fn, delay, ...args) => {
-      if (![700, 1500, 150].includes(delay) || fn.name !== 'poll') return schedule(fn, delay, ...args)
+      const manual = [700, 1500, 150].includes(delay) || (remote.manualPolls && delay === 0)
+      if (!manual || fn.name !== 'poll') return schedule(fn, delay, ...args)
       polls.set(--id, fn)
       return id
     }
