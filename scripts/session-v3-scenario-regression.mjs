@@ -2,6 +2,13 @@ import assert from 'node:assert/strict'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
 import { monitor } from './fixtures/anaesth-monitor.mjs'
 
+// The room projects the instructor's clock using Date.now(). The two monitor
+// fixtures only advance on explicit frames. Mounting, polling and reloading
+// must not add real CPU time to the candidate's simulation.
+const realNow = Date.now
+let roomTime = realNow()
+Date.now = () => roomTime
+
 const room = 'a'.repeat(64)
 const claim = 'c'.repeat(64)
 let saved
@@ -19,7 +26,7 @@ const { session, ticket } = await (await call('start', {})).json()
 assert.equal((await call('join', { ticket, claim })).status, 200)
 let lost = false
 const remote = {
-  room, session, async exchange(action, body, reply) {
+  room, session, manualPolls: true, async exchange(action, body, reply) {
     const response = await call(action, body)
     const result = await response.json()
     assert.equal(response.status, 200, action + ': ' + JSON.stringify(result))
@@ -82,6 +89,11 @@ let candidate = await monitor('candidate', remote)
 const poll = async (count = 1) => {
   for (let n = 0; n < count; n++) { await host.poll(); await candidate.poll() }
 }
+const advanceBoth = async ticks => {
+  await host.advance(ticks)
+  await candidate.advance(ticks)
+  roomTime += ticks * 100
+}
 await poll(4)
 await launch(candidate)
 assert.equal(panel(candidate), null)
@@ -111,17 +123,17 @@ assert.deepEqual(plan.tracks, [
   { path: 'anaestheticGases.fiSevoPercent', from: 0, duration: 12.5 },
 ])
 const check = (heartRate, temperatureC, fiSevo) => {
-  for (const { page } of [host, candidate]) {
+  for (const [role, { page }] of [['instructor', host], ['candidate', candidate]]) {
     const patient = page.testEffective
+    const sample = `${role} at ${page.testElapsed}s (stage start ${plan.start}s)`
     assert.equal(patient.spo2, 92)
-    assert.ok(Math.abs(patient.heartRate - heartRate) < 0.001)
-    assert.ok(Math.abs(patient.temperatureC - temperatureC) < 0.001)
-    assert.ok(Math.abs(patient.anaestheticGases.fiSevoPercent - fiSevo) < 0.001)
+    assert.ok(Math.abs(patient.heartRate - heartRate) < 0.001, `${sample}: heartRate ${patient.heartRate}, expected ${heartRate}`)
+    assert.ok(Math.abs(patient.temperatureC - temperatureC) < 0.001, `${sample}: temperatureC ${patient.temperatureC}, expected ${temperatureC}`)
+    assert.ok(Math.abs(patient.anaestheticGases.fiSevoPercent - fiSevo) < 0.001, `${sample}: fiSevo ${patient.anaestheticGases.fiSevoPercent}, expected ${fiSevo}`)
   }
 }
 check(78, 37, 0)
-await host.advance(15)
-await candidate.advance(15)
+await advanceBoth(15)
 await poll(3)
 check(90.6, 36.4, 0.24)
 const refreshCandidate = await candidate.close()
@@ -141,8 +153,7 @@ await candidate.advance(5)
 check(90.6, 36.4, 0.24)
 remote.disconnected = false
 await poll(4)
-await host.advance(22)
-await candidate.advance(22)
+await advanceBoth(22)
 await poll(3)
 check(109.08, 35.8, 0.592)
 assert.deepEqual(saved.snapshot.scenarioRamp, plan)
@@ -154,8 +165,7 @@ await poll(4)
 check(109.08, 35.8, 1.6)
 assert.equal(saved.snapshot.scenarioRamp.start, plan.start)
 assert.deepEqual(saved.snapshot.scenarioRamp.tracks, plan.tracks.slice(0, 2))
-await host.advance(15)
-await candidate.advance(15)
+await advanceBoth(15)
 await poll(3)
 check(120, 35.8, 1.6)
 assert.equal(saved.snapshot.scenarioRamp, undefined)
@@ -260,7 +270,9 @@ assertCandidateHasNoControls()
 assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
 await candidate.click('.shared-scenario-runtime-question input')
 await candidate.click('.shared-scenario-runtime-question button')
-await candidate.wait(20)
+// Deliver the wake poll before testing the first-answer receipt. The host
+// must not consume the answer before the duplicate submission below.
+await candidate.poll()
 assert.equal(saved.scenario.answer, 'yes')
 await call('follow', { claim, scenario: { ...response, optionId: 'no' } })
 assert.equal(saved.scenario.answer, 'yes')
@@ -315,8 +327,7 @@ assert.deepEqual(depthPlan.tracks.map(({ path }) => path), [
   'respiratory.spontaneousRespiratoryRate',
 ])
 assert.ok(depthPlan.tracks.every(track => track.duration === 7.5))
-await host.advance(25)
-await candidate.advance(25)
+await advanceBoth(25)
 await poll(3)
 for (const { page } of [host, candidate]) {
   const progress = (page.testElapsed - depthPlan.start) / 7.5
@@ -344,8 +355,7 @@ for (const { page } of [host, candidate]) {
 await launch(host)
 await poll(3)
 assert.equal(saved.scenario.generation, 1)
-await host.advance(126)
-await candidate.advance(126)
+await advanceBoth(126)
 await poll(3)
 assert.equal(saved.snapshot.scenarioRamp, undefined)
 for (const { page } of [host, candidate]) {
@@ -365,4 +375,5 @@ assert.notEqual(saved.candidateDisplay.scope, oldScope)
 assert.equal(panel(host), null)
 assert.equal(saved.scenario, undefined)
 await host.close()
+Date.now = realNow
 console.log('V3 Simulation scenario tests passed')
