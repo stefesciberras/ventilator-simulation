@@ -786,7 +786,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       const triggers = [...document.stages.flatMap(stage => stage.triggers),
         ...document.branches.flatMap(branch => branch.triggers ?? [branch.trigger])]
       const actions = triggers.flatMap(trigger => {
-        if (trigger.type !== 'edusim-action') return []
+        if (trigger.type !== 'clinical-action') return []
         const id = trigger.actionId
         if (linked) return connection?.simulation.actions?.definitions.some(a => a.id === id) &&
           !ANAESTH_SCENARIO_MONITORING_CONTROLS.some(c => c.actionId === id) ? [id] : []
@@ -1107,7 +1107,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const sessionPanel = connection ? <section className="simulation-lobby">
     <strong>Simulation · {following ? 'Candidate' : 'Instructor'}</strong>
     <p role="status">{connection.message}</p>
-    {linked && state?.view && <button type="button" onClick={() => { setPanelKey(key => key + 1); setTopPanel(null) }}>Show scenario</button>}
+    {linked && state?.view && (!following || (candidateView?.question && !state.answer && !candidateView.answered)) &&
+      <button type="button" onClick={() => { setPanelKey(key => key + 1); setTopPanel(null) }}>
+        {following ? 'Show question' : 'Show scenario'}
+      </button>}
     {linked && !following && state?.view && <button type="button" disabled={!simulation?.ready} onClick={stopLinkedScenario}>End scenario</button>}
     <a href={lobby}>Return to simulation lobby</a>
   </section> : (

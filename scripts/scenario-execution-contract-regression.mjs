@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 
 const { outputFiles } = await build({
   stdin: { resolveDir: process.cwd(), contents: `
+    export * from './src/teaching/scenario/scenarioFile'
     export * from './src/teaching/scenario/execution'
     export * from './src/teaching/scenario/executionDocument'
     export * from './src/scenario-builder/modules/ventilator/defaultScenario'
@@ -18,7 +19,7 @@ const { outputFiles } = await build({
     build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const supabase = {}' }))
   } }],
 })
-const { createScenarioExecution, executionDocument, prepareScenario, scenarioCapabilities, createDefaultVentilatorScenario,
+const { parseScenarioFile, serializeScenarioFile, createScenarioExecution, executionDocument, prepareScenario, scenarioCapabilities, createDefaultVentilatorScenario,
   createRuntimeAwareVentilatorAuthoringAdapter, createEdumonAuthoringAdapter, EDUVENT_SCENARIO_CODEC, createStaticEdumonScenario } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
@@ -30,7 +31,7 @@ const scope = (mode = 'simulation', product = 'anaesth') => ({
 const trigger = (type, extra = {}) => ({ id: type, type, ...extra })
 const manual = trigger('manual')
 const time = trigger('time', { seconds: 5 })
-const action = trigger('edusim-action', { actor: 'candidate', actionId: 'bleeding' })
+const action = trigger('clinical-action', { actor: 'candidate', actionId: 'bleeding' })
 const change = trigger('action', { actor: 'instructor', parameter: 'heartRate' })
 const path = (id, fromStageId, toStageId, triggers, priority = 0, triggerMode = 'any') =>
   ({ id, fromStageId, toStageId, trigger: triggers[0], triggers, priority, triggerMode, enabled: true })
@@ -82,7 +83,21 @@ for (const adapter of adapters) {
     stage('b', snapshot, { kind: 'question', question }),
   ], [path('clinical', 'a', 'b', [observed, time], 5, 'all')])
   source.supportedModes = ['standalone', 'simulation']
+  const exported = serializeScenarioFile(source)
+  assert.equal(JSON.parse(exported).format, 'loppjusim-scenario')
+  assert.deepEqual(parseScenarioFile(exported, product), source)
+  assert.throws(() => parseScenarioFile(exported.replace('loppjusim-scenario', 'old-format'), product), /Unsupported/)
+  assert.throws(() => parseScenarioFile(exported, product === 'mv' ? 'anaesth' : 'mv'), /wrong simulator/)
   const stored = adapter.fromDocument(source)
+  if (product === 'anaesth') {
+    const unassigned = structuredClone(stored)
+    const branch = unassigned.definition.branches[0]
+    delete branch.trigger.actor
+    delete branch.triggers[0].actor
+    const converted = executionDocument(adapter, 'Case', unassigned)
+    assert.equal(converted.branches[0].triggers[0].actor, 'either')
+    assert.equal(adapter.fromDocument(converted).definition.branches[0].trigger.actor, 'either')
+  }
   assert.equal(stored.schemaVersion, mv ? 9 : 3)
   const persisted = JSON.parse(JSON.stringify(mv ? EDUVENT_SCENARIO_CODEC.encode(stored) : stored))
   const converted = executionDocument(adapter, 'Case', mv ? EDUVENT_SCENARIO_CODEC.decode(persisted) : persisted)

@@ -85,7 +85,7 @@ function supportedObservation(event: Observation, caps: ScenarioCapabilities) {
 }
 
 function matchesFact(trigger: ExecutionTrigger, fact: Fact) {
-  if (trigger.type !== 'action' && trigger.type !== 'edusim-action') return false
+  if (trigger.type !== 'action' && trigger.type !== 'clinical-action') return false
   if (trigger.actor !== 'either' && trigger.actor !== fact.actor) return false
   return trigger.type === 'action' ? fact.kind === 'parameter' && fact.parameter === trigger.parameter
     : fact.kind === 'action' && fact.actionId === trigger.actionId
@@ -171,7 +171,7 @@ export function createScenarioExecution(
           const path = paths.find(b => b.id === command.pathId)
           const triggers = command.pathId === null ? stage.triggers : path?.triggers
           const destination = command.pathId === null ? document.stages[index + 1]?.id : path?.toStageId
-          if (!instructor || !destination || !triggers?.some(t => t.type === 'edusim-action' && t.actionId === command.actionId)) return null
+          if (!instructor || !destination || !triggers?.some(t => t.type === 'clinical-action' && t.actionId === command.actionId)) return null
           executeActionId = command.actionId
           target = destination
           break

@@ -1,3 +1,4 @@
+import { parseScenarioFile, serializeScenarioFile } from '../teaching/scenario/scenarioFile'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createSelfDirectedAssignment, selfDirectedAssignmentUrl } from '../selfDirectedAssignments'
 import {
@@ -90,7 +91,7 @@ function triggerFromRegistry(item: SharedScenarioTriggerRegistryItem): SharedSce
   if (item.kind === 'time') return { id, type: 'time', seconds: 30 }
   if (item.kind === 'measurement') return { id, type: 'condition', metric: item.metric, operator: 'gt', value: 0 }
   if (item.kind === 'parameter-change') return { id, type: 'action', parameter: item.parameter, actor: 'either' }
-  return { id, type: 'edusim-action', actionId: item.actionId, actor: 'either' }
+  return { id, type: 'clinical-action', actionId: item.actionId, actor: 'either' }
 }
 
 function paletteGroup(item: SharedScenarioTriggerRegistryItem) {
@@ -161,7 +162,7 @@ function TriggerEditor({
     else if (type === 'time') onChange({ id: trigger.id, type, seconds: 30 })
     else if (type === 'condition') onChange({ id: trigger.id, type, metric: adapter.conditionMetrics[0]?.id ?? '', operator: 'gt', value: 0 })
     else if (type === 'action') onChange({ id: trigger.id, type, parameter: adapter.actionParameters[0]?.id ?? '', actor: 'either' })
-    else if (type === 'edusim-action') onChange({ id: trigger.id, type, actionId: edusimActionChoices[0]?.id ?? '', actor: 'either' })
+    else if (type === 'clinical-action') onChange({ id: trigger.id, type, actionId: edusimActionChoices[0]?.id ?? '', actor: 'either' })
     else onChange({ id: trigger.id, type })
   }
 
@@ -171,7 +172,7 @@ function TriggerEditor({
       <option value="time">Time passed</option>
       <option value="condition">Measurement condition</option>
       <option value="action">Parameter changed</option>
-      {!!adapter.loadEdusimActionChoices && <option value="edusim-action">Drug / event action</option>}
+      {!!adapter.loadEdusimActionChoices && <option value="clinical-action">Drug / event action</option>}
       <option value="question-any">Any question answer</option>
       <option value="question-correct">Correct question answer</option>
       <option value="media-ended">Video finished</option>
@@ -191,7 +192,7 @@ function TriggerEditor({
       </select>
       <select value={trigger.actor} onChange={(event) => onChange({ ...trigger, actor: event.target.value as 'candidate' | 'instructor' | 'either' })}><option value="candidate">Candidate</option><option value="instructor">Instructor</option><option value="either">Either</option></select>
     </>}
-    {trigger.type === 'edusim-action' && <>
+    {trigger.type === 'clinical-action' && <>
       <select value={trigger.actionId} onChange={(event) => onChange({ ...trigger, actionId: event.target.value })}>
         <optgroup label="Drugs">{edusimActionChoices.filter((item) => item.kind === 'drug').map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>
         <optgroup label="Events">{edusimActionChoices.filter((item) => item.kind === 'event').map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</optgroup>
@@ -435,7 +436,7 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
   const triggerRegistry = useMemo<SharedScenarioTriggerRegistryItem[]>(() => [
     ...staticTriggerRegistry,
     ...edusimActionChoices.map((action) => ({
-      id: `edusim-action:${action.id}`,
+      id: `clinical-action:${action.id}`,
       label: action.label,
       group: action.kind === 'drug' ? 'Drugs' as const : 'Events' as const,
       kind: action.kind,
@@ -549,20 +550,18 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
   const setBranchTrigger = (branch: SharedScenarioAuthoringBranch, trigger: SharedScenarioAuthoringTrigger) => updateBranch(branch.id, { trigger, triggers: [trigger], triggerMode: 'any' })
 
   const exportScenario = () => {
-    const blob = new Blob([JSON.stringify({ format: 'edusim-scenario', schemaVersion: 1, document }, null, 2)], { type: 'application/json' })
+    const blob = new Blob([serializeScenarioFile(document)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const anchor = window.document.createElement('a')
     anchor.href = url
-    anchor.download = `${document.name.trim().replace(/[^a-z0-9-_]+/gi, '-') || 'scenario'}.edusim.json`
+    anchor.download = `${document.name.trim().replace(/[^a-z0-9-_]+/gi, '-') || 'scenario'}.loppjusim.json`
     anchor.click()
     URL.revokeObjectURL(url)
   }
 
   const importScenario = async (file: File) => {
     try {
-      const parsed = JSON.parse(await file.text()) as { format?: string; document?: SharedScenarioAuthoringDocument<TSnapshot> } | SharedScenarioAuthoringDocument<TSnapshot>
-      const imported = 'document' in parsed && parsed.document ? parsed.document : parsed as SharedScenarioAuthoringDocument<TSnapshot>
-      if (!imported || imported.product !== adapter.product || !Array.isArray(imported.stages) || !imported.stages.length) throw new Error(`This file is not a ${adapter.productLabel} EDUSIM scenario.`)
+      const imported = parseScenarioFile<TSnapshot>(await file.text(), adapter.product)
       selectedIdRef.current = ''
       currentDocumentRef.current = imported
       setSelectedId('')
@@ -611,7 +610,7 @@ export function SharedScenarioEditorFramework<TScenario, TSnapshot>({ adapter, e
 
     <section className="shared-scenario-authoring">
       <header className="shared-scenario-authoring-header">
-        <div><span>Shared EDUSIM scenario framework</span><h2>{document.name || 'Untitled scenario'}</h2></div>
+        <div><span>LoppjuSIM Scenario Studio</span><h2>{document.name || 'Untitled scenario'}</h2></div>
         <div className="scenario-builder-editor-actions">
           <span className={`shared-scenario-save-status ${saveState}`} role="status" aria-live="polite">{saveStatusText}</span>
           <button type="button" onClick={() => importRef.current?.click()}>Import</button>

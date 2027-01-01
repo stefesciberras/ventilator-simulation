@@ -20,7 +20,7 @@ export function bindSimulation(sessionId: string, connection: NonNullable<Return
     revision: scenario?.revision ?? 0, current,
     response: scenario?.answer ? { kind: 'answer', optionId: scenario.answer } : undefined,
     accepted: trigger => {
-      if (trigger.type === 'edusim-action') return (scenario?.actions ?? []).filter(a => a.action === trigger.actionId)
+      if (trigger.type === 'clinical-action') return (scenario?.actions ?? []).filter(a => a.action === trigger.actionId)
         .map(a => ({ kind: 'action', actionId: a.action, actor: a.actor }))
       if (trigger.type !== 'parameter-change') return []
       return (scenario?.settings ?? []).filter(s => s.path === trigger.snapshotPath)

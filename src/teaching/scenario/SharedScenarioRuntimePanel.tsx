@@ -105,6 +105,7 @@ export function SharedScenarioRuntimePanel({
   const score = standalone?.score ?? scoreSummary(assessment)
   const [resolvedMediaUrl, setResolvedMediaUrl] = useState<string | null>(null)
   const [mediaAcknowledged, setMediaAcknowledged] = useState(false)
+  const [questionHidden, setQuestionHidden] = useState(false)
   const [hidden, setHidden] = useState(false)
   const [holdingTriggerId, setHoldingTriggerId] = useState<string | null>(null)
   const triggerHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -135,6 +136,10 @@ export function SharedScenarioRuntimePanel({
     cancelTriggerHold()
     onQuestionResult?.(false, false)
   }, [stageNumber, standalone?.visit, standalone?.answerId, standalone?.mediaAcknowledged])
+
+  useEffect(() => {
+    setQuestionHidden(false)
+  }, [stageNumber, standalone?.visit, assessmentRunId])
 
   useEffect(() => () => {
     if (triggerHoldRef.current) clearTimeout(triggerHoldRef.current)
@@ -242,6 +247,27 @@ export function SharedScenarioRuntimePanel({
   const safeStageCount = Math.max(1, stageCount)
   const progress = Math.max(0, Math.min(100, (stageNumber / safeStageCount) * 100))
 
+  const activeQuestion = !complete || assessmentRunId || standalone ? question : null
+  const answered = submitted || Boolean(standalone?.answerId)
+  const questionModal = activeQuestion && !answered && !questionHidden && simulationRole !== 'instructor' &&
+    <SharedDraggableModal ariaLabel="Scenario question" className="shared-scenario-question-modal"
+      eyebrow={stageName} title={activeQuestion.title || 'Scenario question'}
+      onClose={() => setQuestionHidden(true)} closeLabel="Hide question">
+      <div className="shared-scenario-runtime-question">
+        <p>{activeQuestion.body}</p>
+        <div>{activeQuestion.options.map(option => <label key={option.id}>
+          <input type="radio" name={`scenario-runtime-question-${stageNumber}`} checked={answerId === option.id}
+            onChange={() => setAnswerId(option.id)} />
+          <span>{option.text}</span>
+        </label>)}</div>
+        <button type="button" disabled={!answerId} onClick={submit}>Submit answer</button>
+      </div>
+    </SharedDraggableModal>
+  const questionPortal = questionModal && typeof document !== 'undefined' ? createPortal(questionModal, document.body) : questionModal
+
+  // The candidate receives the question, never the instructor's stage controls.
+  if (simulationRole === 'candidate') return questionPortal
+
   const panelBody = <>
     <div className="shared-scenario-runtime-progress" aria-label={`Scenario progress: stage ${stageNumber} of ${stageCount}`}><i style={{ width: `${progress}%` }} /></div>
     {simulationRole === 'instructor' && <div>
@@ -261,11 +287,11 @@ export function SharedScenarioRuntimePanel({
     {(standalone || assessmentRunId) && score.answered > 0 && <output className="scenario-mcq-score">
       MCQ score · {score.correct} correct of {score.answered} answered
     </output>}
-    {question && (!complete || assessmentRunId || standalone) && <div className="shared-scenario-runtime-question">
-      {question.title && <strong>{question.title}</strong>}<p>{question.body}</p>
-      <div>{question.options.map((option) => <label key={option.id}><input type="radio" name={`scenario-runtime-question-${stageNumber}`} checked={answerId === option.id} disabled={submitted || simulationRole === 'instructor'} onChange={() => setAnswerId(option.id)} /><span>{option.text}</span></label>)}</div>
-      {simulationRole === 'instructor' && !submitted ? <span>Awaiting candidate answer</span> : !submitted ? <button type="button" disabled={!answerId} onClick={submit}>Submit answer</button> : <div className="shared-scenario-runtime-answer">Answer submitted.{question.explanation ? ` ${question.explanation}` : ''}</div>}
-    </div>}
+    {activeQuestion && (answered ? <div className="shared-scenario-runtime-answer">
+      Answer submitted: {activeQuestion.options.find(option => option.id === (standalone?.answerId ?? answerId))?.text}
+      {activeQuestion.explanation && <p>{activeQuestion.explanation}</p>}
+    </div> : simulationRole === 'instructor' ? <span>Awaiting candidate answer</span>
+      : questionHidden && <button type="button" onClick={() => setQuestionHidden(false)}>Reopen question</button>)}
     {complete ? <div className="shared-scenario-runtime-complete"><strong>{completionTitle}</strong><span>{completionMessage}</span></div> : manualControlsAllowed && <div className="shared-scenario-runtime-triggers">
       <strong>Triggers</strong>
       <button
@@ -325,18 +351,18 @@ export function SharedScenarioRuntimePanel({
   </>
 
   if (!selfDirected) {
-    if (hidden) return null
+    if (hidden) return questionPortal
     const modal = <SharedDraggableModal ariaLabel="Active scenario stage" eyebrow={scenarioName} title={`${stageNumber}/${stageCount} · ${stageName}`} onClose={() => setHidden(true)} closeLabel="Hide stage controls" className={`shared-scenario-runtime-modal ${complete ? 'complete' : ''}`}>
       <div className={`shared-scenario-runtime-panel modal-runtime ${complete ? 'complete' : ''}`}>{panelBody}</div>
     </SharedDraggableModal>
-    return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal
+    return <>{typeof document !== 'undefined' ? createPortal(modal, document.body) : modal}{questionPortal}</>
   }
 
-  return <aside className={`shared-scenario-runtime-panel self-directed ${complete ? 'complete' : ''}`} aria-label="Active scenario stage">
+  return <>{questionPortal}<aside className={`shared-scenario-runtime-panel self-directed ${complete ? 'complete' : ''}`} aria-label="Active scenario stage">
     <header>
       <div><span>{scenarioName}</span><strong>{stageNumber}/{stageCount} · {stageName}</strong></div>
       {onClose && <button type="button" onClick={onClose} aria-label="Exit scenario">×</button>}
     </header>
     {panelBody}
-  </aside>
+  </aside></>
 }

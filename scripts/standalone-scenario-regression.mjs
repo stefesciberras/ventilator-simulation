@@ -26,7 +26,7 @@ const options = {
     const path = (id, from, to, trigger) => ({ id, fromStageId: from, toStageId: to, trigger })
     scenario.definition.stages.push(media, question)
     scenario.definition.branches = [
-      path('drug', initial.id, next.id, { type: 'edusim-action', actor: 'instructor', actionId: 'propofol' }),
+      path('drug', initial.id, next.id, { type: 'clinical-action', actor: 'either', actionId: 'propofol' }),
       path('manual', next.id, media.id, { type: 'manual' }),
       path('media', media.id, question.id, { type: 'media-acknowledged' }),
     ]
@@ -69,6 +69,16 @@ await m.click('.shared-scenario-trigger-row.manual')
 assert.equal(checkpoint(m).stageId, 'media')
 await m.click('.shared-scenario-runtime-media button')
 assert.equal(checkpoint(m).stageId, 'question')
+const questionDialog = '.shared-scenario-question-modal'
+assert.equal(m.page.document.querySelectorAll(questionDialog).length, 1)
+assert.equal(m.page.document.querySelector('.shared-scenario-runtime-panel input'), null)
+await m.click('[aria-label="Hide question"]')
+assert.equal(m.page.document.querySelector(questionDialog), null)
+const reopen = [...m.page.document.querySelectorAll('.shared-scenario-runtime-panel button')].find(b => b.textContent === 'Reopen question')
+assert.ok(reopen)
+await m.act(async () => reopen.click())
+await m.wait(40)
+assert.ok(m.page.document.querySelector(questionDialog))
 await m.click('.shared-scenario-runtime-question input[value=yes], .shared-scenario-runtime-question input')
 await m.click('.shared-scenario-runtime-question button')
 assert.equal(checkpoint(m).complete, true)
@@ -78,7 +88,8 @@ assert.equal(m.entries().filter(row => row.event_type === 'scenario.manual_trigg
 m = await open(await m.close())
 assert.equal(checkpoint(m).complete, true)
 assert.match(m.page.document.querySelector('.scenario-mcq-score').textContent, /1 correct of 1/)
-assert.equal(m.page.document.querySelector('.shared-scenario-runtime-question input').checked, true)
+assert.equal(m.page.document.querySelector(questionDialog), null)
+assert.match(m.page.document.querySelector('.shared-scenario-runtime-answer').textContent, /Answer submitted: Yes/)
 assert.equal(doses(m).length, 1)
 assert.equal(stageLog(m).length, 4)
 await m.close()
@@ -139,7 +150,7 @@ await m.close()
 console.log('Instructor override advances without action or assessment credit.')
 
 const event = { standaloneTest: true, scenario: scenario => {
-  scenario.definition.stages[0].triggers = [{ type: 'edusim-action', actionId: 'surgery', actor: 'instructor' }]
+  scenario.definition.stages[0].triggers = [{ type: 'clinical-action', actionId: 'surgery', actor: 'instructor' }]
 } }
 m = await open({}, event, launch)
 await hold(m)

@@ -143,7 +143,7 @@ function describeTrigger(
   } else if (type === 'device-action') {
     label = 'Device action'
     detail = `${humaniseIdentifier(value.action)}${actorSuffix(value)}`
-  } else if (type === 'edusim-action') {
+  } else if (type === 'clinical-action') {
     label = 'Drug / event action'
     detail = `${humaniseIdentifier(value.actionId)}${actorSuffix(value)}`
   } else if (type === 'question-any') {
@@ -452,7 +452,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     if (targetStageId && !destination) return false
     if (run.current) {
       const item = trigger as { type?: string; actionId?: string }
-      if (item.type === 'edusim-action' && item.actionId) {
+      if (item.type === 'clinical-action' && item.actionId) {
         if (!destination) return false
         return transact(scenario, run.current, { kind: 'force', actionId: item.actionId, pathId: pathId ?? null }, simulationTime, context ?? undefined, trigger)
       }

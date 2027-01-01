@@ -38,7 +38,7 @@ export function validId(value: unknown): value is string {
 }
 
 function validateTrigger(trigger: ExecutionTrigger, caps: ScenarioCapabilities) {
-  if (trigger.type === 'action' || trigger.type === 'edusim-action') {
+  if (trigger.type === 'action' || trigger.type === 'clinical-action') {
     const allowed = trigger.type === 'action' ? caps.variables.includes(trigger.parameter)
       : caps.product !== 'mv' && caps.actions.includes(trigger.actionId)
     if (!allowed || !['candidate', 'instructor', 'either'].includes(trigger.actor)) {
