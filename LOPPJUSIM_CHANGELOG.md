@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.55 — Scenario Studio 0.13.2 (1 January 2027)
+
+- Default action paths to Either, including missing actor values on Anaesth and ITU conversion. Keep explicit actor restrictions. Verify one Propofol menu activation advances Standalone without a second dose.
+- Open unanswered questions in a separate dialog on stage entry. Preserve learner-only answering in Simulation, first-answer scoring and recovery. No change to the clock or clinical engines.
+- Switch Studio to `loppjusim-scenario` exports and `clinical-action` triggers. Older exports are incompatible. See [scenario format and behaviour](src/teaching/scenario/README.md#scenario-studio-0132--action-paths-and-questions).
+
 ## 1.3.1.54 — Step 4D: Anaesth V3 Simulation scenarios (31 December 2026)
 
 - Integrate the [shared scenario runner](src/teaching/scenario/README.md#step-4d--anaesth-v3-simulation) with the instructor's V3 room. Support accepted action and setting triggers, branching, instructor overrides, first-answer MCQs and scoped stage logging.

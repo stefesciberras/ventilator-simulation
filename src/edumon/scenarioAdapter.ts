@@ -85,7 +85,7 @@ export function createEdumonScenarioRuntimeAdapter(
       // path as the normal ACTIONS control so physiology and event logging are
       // identical. Other trigger types are observational and need no domain
       // mutation before the core performs the forced transition.
-      if (trigger.type !== 'edusim-action') return
+      if (trigger.type !== 'clinical-action') return
       const definition = await resolveEdusimActionDefinition(trigger.actionId, currentActionEnvironment())
       if (!definition) throw new Error(`Action ${trigger.actionId} is not available in the local action library.`)
       if (stage.stillCurrent && !stage.stillCurrent()) return
@@ -104,7 +104,7 @@ export function createEdumonScenarioRuntimeAdapter(
         const actual = numericMetric(context, trigger.metric)
         return actual != null && Number.isFinite(actual) && conditionMatches(actual, trigger.operator, trigger.value)
       }
-      if (trigger.type === 'edusim-action') {
+      if (trigger.type === 'clinical-action') {
         const actor = trigger.actor ?? 'either'
         return (context.actionEvents ?? []).some((event) =>
           event.actionId === trigger.actionId

@@ -53,7 +53,7 @@ const remote = {
       transitionOverrides: { depthOfAnaesthesia: { mode: 'linear', durationSeconds: 7.5 } },
     })
     scenario.definition.branches = [{ id: 'drug', fromStageId: initial.id, toStageId: next.id,
-      trigger: { type: 'edusim-action', actor: 'candidate', actionId: 'propofol' } }]
+      trigger: { type: 'clinical-action', actor: 'candidate', actionId: 'propofol' } }]
   },
 }
 const launch = m => m.act(async () => m.page.dispatchEvent(new m.page.CustomEvent('loppjusim:run-scenario', {
@@ -148,7 +148,11 @@ assert.equal(saved.snapshot.scenarioRamp, undefined)
 assert.equal(saved.candidateDisplay.revision, 2)
 assert.equal(candidate.displays()[1], false)
 assert.equal(saved.interventions.records.filter(r => r.sequence && r.action === 'propofol').length, 1)
-assert.equal(panel(host).querySelector('input').disabled, true)
+assert.equal(panel(host).querySelector('input'), null)
+assert.match(panel(host).textContent, /Awaiting candidate answer/)
+assert.equal(host.page.document.querySelector('.shared-scenario-question-modal'), null)
+assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
+assert.doesNotMatch(candidate.page.document.querySelector('.shared-scenario-question-modal').textContent, /Private/)
 assert.doesNotMatch(panel(candidate).textContent, /Private/)
 const stageLog = () => host.entries().filter(r => r.event_type === 'scenario.stage_committed')
 const runId = saved.scenario.runId
@@ -175,6 +179,7 @@ assert.equal(stageLog().length, 2)
 assert.equal(saved.candidateDisplay.revision, 2)
 assert.equal(saved.interventions.records.filter(r => r.sequence && r.action === 'propofol').length, 1)
 assert.ok(panel(host))
+assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
 await candidate.click('.shared-scenario-runtime-question input')
 await candidate.click('.shared-scenario-runtime-question button')
 await candidate.wait(20)

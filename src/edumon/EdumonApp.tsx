@@ -786,7 +786,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
       const triggers = [...document.stages.flatMap(stage => stage.triggers),
         ...document.branches.flatMap(branch => branch.triggers ?? [branch.trigger])]
       const actions = triggers.flatMap(trigger => {
-        if (trigger.type !== 'edusim-action') return []
+        if (trigger.type !== 'clinical-action') return []
         const id = trigger.actionId
         if (linked) return connection?.simulation.actions?.definitions.some(a => a.id === id) &&
           !ANAESTH_SCENARIO_MONITORING_CONTROLS.some(c => c.actionId === id) ? [id] : []

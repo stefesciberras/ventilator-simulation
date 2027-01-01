@@ -81,14 +81,14 @@ export function standaloneRun<S, T>(binding: StandaloneBinding<S, T>, definition
       return native != null && !(paused && trigger.type === 'time') && adapter.triggerMatches(native, context, stage)
     }
     if (live) {
-      const accepted = triggers.flatMap(t => t.type === 'action' || t.type === 'edusim-action'
+      const accepted = triggers.flatMap(t => t.type === 'action' || t.type === 'clinical-action'
         ? live.accepted(pairs.get(t.id)!) : [])
       return commit({ kind: 'evaluate' }, matches, accepted)
     }
     const observed = execution.checkpoint().facts
     const events: Extract<StandaloneIntent, { kind: 'observe' }>['event'][] = []
     for (const t of triggers) {
-      if ((t.type !== 'action' && t.type !== 'edusim-action') || t.actor === 'candidate' || !matches(t)) continue
+      if ((t.type !== 'action' && t.type !== 'clinical-action') || t.actor === 'candidate' || !matches(t)) continue
       if (observed.some(f => t.type === 'action' ? f.kind === 'parameter' && f.parameter === t.parameter
         : f.kind === 'action' && f.actionId === t.actionId)) continue
       events.push(t.type === 'action' ? { kind: 'parameter', parameter: t.parameter }

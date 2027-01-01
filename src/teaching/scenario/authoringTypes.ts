@@ -25,7 +25,7 @@ export type SharedScenarioAuthoringTrigger =
   | { id: string; type: 'time'; seconds: number }
   | { id: string; type: 'condition'; metric: string; operator: SharedScenarioOperator; value: number }
   | { id: string; type: 'action'; parameter: string; actor: SharedScenarioActor }
-  | { id: string; type: 'edusim-action'; actionId: string; actor: SharedScenarioActor }
+  | { id: string; type: 'clinical-action'; actionId: string; actor: SharedScenarioActor }
   | { id: string; type: 'question-any' }
   | { id: string; type: 'question-correct' }
   | { id: string; type: 'media-ended' }

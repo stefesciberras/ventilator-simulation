@@ -186,7 +186,7 @@ function toSharedTrigger(trigger: EdumonScenarioTrigger): SharedScenarioAuthorin
   if (trigger.type === 'manual' || trigger.type === 'question-any' || trigger.type === 'question-correct' || trigger.type === 'media-ended' || trigger.type === 'media-acknowledged') return { id, type: trigger.type }
   if (trigger.type === 'time') return { id, type: 'time', seconds: trigger.seconds }
   if (trigger.type === 'condition') return { id, type: 'condition', metric: trigger.metric, operator: trigger.operator, value: trigger.value }
-  if (trigger.type === 'edusim-action') return { id, type: 'edusim-action', actionId: trigger.actionId, actor: trigger.actor ?? 'candidate' }
+  if (trigger.type === 'clinical-action') return { id, type: 'clinical-action', actionId: trigger.actionId, actor: trigger.actor ?? 'either' }
   if (trigger.type === 'parameter-change') return { id, type: 'action', parameter: trigger.parameterId, actor: trigger.actor ?? 'either' }
   return { id, type: 'action', parameter: String(trigger.parameter), actor: trigger.actor ?? 'either' }
 }
@@ -195,7 +195,7 @@ function fromSharedTrigger(trigger: SharedScenarioAuthoringTrigger, module = get
   if (trigger.type === 'manual' || trigger.type === 'question-any' || trigger.type === 'question-correct' || trigger.type === 'media-ended' || trigger.type === 'media-acknowledged') return { type: trigger.type }
   if (trigger.type === 'time') return { type: 'time', seconds: trigger.seconds }
   if (trigger.type === 'condition') return { type: 'condition', metric: trigger.metric as EdumonScenarioMetric, operator: trigger.operator, value: trigger.value }
-  if (trigger.type === 'edusim-action') return { type: 'edusim-action', actionId: trigger.actionId, actor: trigger.actor }
+  if (trigger.type === 'clinical-action') return { type: 'clinical-action', actionId: trigger.actionId, actor: trigger.actor ?? 'either' }
   const variable = module.variables.find((item) => item.id === trigger.parameter)
   if (variable?.snapshotPath) return { type: 'parameter-change', parameterId: variable.id, snapshotPath: variable.snapshotPath, actor: trigger.actor }
   return { type: 'patient-change', parameter: trigger.parameter as keyof EdumonScenarioSnapshot['patient'], actor: trigger.actor }

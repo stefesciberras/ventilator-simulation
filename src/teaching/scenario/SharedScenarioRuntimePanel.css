@@ -260,3 +260,55 @@
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+
+/* Keep the question independent of the controls and off the monitor's right edge. */
+.shared-scenario-question-modal {
+  width: min(460px, calc(100vw - 20px));
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 900px) {
+  .shared-scenario-question-modal {
+    left: 18px;
+    right: auto;
+    width: min(460px, calc(100vw - 676px));
+    min-width: 340px;
+  }
+}
+
+.shared-scenario-question-modal .shared-scenario-runtime-question {
+  display: grid;
+  gap: 12px;
+}
+
+.shared-scenario-question-modal p { margin: 0; }
+
+.shared-scenario-question-modal label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid #354c57;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.shared-scenario-question-modal label:has(:checked) {
+  background: #19333e;
+  border-color: #62cbe8;
+}
+
+.shared-scenario-question-modal input { flex: none; accent-color: #62cbe8; }
+
+.shared-scenario-question-modal .shared-scenario-runtime-question button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 8px;
+  color: #071014;
+  background: #62cbe8;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.shared-scenario-question-modal button:disabled { opacity: .5; cursor: default; }

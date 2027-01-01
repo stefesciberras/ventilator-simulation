@@ -39,7 +39,7 @@ export type EdumonScenarioTrigger =
   | { type: 'condition'; metric: EdumonScenarioMetric; operator: 'lt' | 'eq' | 'gt'; value: number }
   | { type: 'patient-change'; parameter: keyof MonitorPatientState; actor?: SharedScenarioActor }
   | { type: 'parameter-change'; parameterId: string; snapshotPath: string; actor?: SharedScenarioActor }
-  | { type: 'edusim-action'; actionId: string; actor?: SharedScenarioActor }
+  | { type: 'clinical-action'; actionId: string; actor?: SharedScenarioActor }
   | { type: 'question-any' }
   | { type: 'question-correct' }
   | { type: 'media-ended' }

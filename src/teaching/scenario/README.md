@@ -1,6 +1,29 @@
-# EDUSIM scenario core
+# LoppjuSIM scenario core
 
 Shared scenario runtime, product registry, and product-aware saved-scenario persistence for EDUVENT and EDUMON.
+
+## Scenario Studio 0.13.2 — action paths and questions
+
+- New drug, event and parameter paths default to **Either**. When the actor is
+  omitted, Anaesth and ITU use the same default during conversion. Explicit
+  Candidate or Instructor paths retain that restriction. Either does not grant
+  permission to act: the runner still observes only accepted actions.
+- In Standalone, the local drug menu records an instructor action. With Either,
+  use the drug menu once. A trigger hold is an explicit intervention, not a way
+  to acknowledge the previous dose. A Candidate-only path will not match a
+  local instructor action.
+- An unanswered question opens in its own dialog when its stage is entered.
+  Hiding it does not submit an answer or pause the clock. Reopen it from the
+  stage controls. In V3 Simulation only the candidate answers; the instructor
+  sees progress and the accepted result. Restoring an answered visit does not
+  prompt again. The existing first-answer and branching rules still apply.
+- Studio exports `.loppjusim.json` with `format: "loppjusim-scenario"`,
+  `schemaVersion: 1` and the product-specific authoring document. Drug/event
+  triggers now use `clinical-action` and retain catalogue IDs such as
+  `propofol`. Previous file formats and unwrapped JSON are not supported.
+  Old stored test cases using the former trigger type may need to be recreated.
+  No stored records are deleted or migrated. Storage keys and the database
+  schema are unchanged. This does not enable new teaching modes.
 
 ## Step 4D — Anaesth V3 Simulation
 
