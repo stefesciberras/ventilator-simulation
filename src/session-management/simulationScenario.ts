@@ -38,7 +38,8 @@ export function simulationScenario(instructor: boolean) {
       return true
     },
     request() { return pending },
-    receive(next: ScenarioState | undefined, display?: CandidateDisplay) {
+    receive(next: ScenarioState | undefined, display?: CandidateDisplay, paused = false) {
+      if (paused && !instructor) pending = undefined
       if (pending && (pending.scope !== display?.scope || pending.generation !== display.generation ||
           ('revision' in pending ? (next?.revision ?? 0) >= pending.revision :
             !next || pending.runId !== next.runId || pending.visit !== next.visit || next.answer || next.view?.answered))) pending = undefined

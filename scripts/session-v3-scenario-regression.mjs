@@ -159,9 +159,48 @@ await candidate.advance(15)
 await poll(3)
 check(120, 35.8, 1.6)
 assert.equal(saved.snapshot.scenarioRamp, undefined)
-// The instructor's intervention is not a candidate trigger.
-await host.drug('Atropine')
+// Open Actions before pausing, without administering a dose.
+await candidate.act(async () => [...candidate.page.document.querySelectorAll('button')].find(el => el.textContent.trim() === 'ACTIONS')?.click())
+await candidate.wait(20)
+const collapsed = candidate.page.document.querySelector('[data-action-section="drugs"] button[aria-expanded="false"]')
+if (collapsed) await candidate.act(async () => collapsed.click())
+await host.pause()
 await poll(5)
+assert.equal(saved.snapshot.paused, true)
+assert.equal(candidate.paused(), true)
+assert.match(candidate.page.document.querySelector('.paused-action-status').textContent, /Session paused/)
+// A late or retried request must not bypass the paused UI or replay on resume.
+const journal = saved.interventions
+const pausedCommand = {
+  v: 2, catalogue: journal.catalogue, after: 0,
+  scope: { session: journal.session, epoch: journal.epoch, generation: journal.generation, device: saved.candidate.interventions.device },
+  submit: { kind: 'clinical', id: crypto.randomUUID(), base: saved.sequence, op: 'pulse', action: 'propofol', intensity: 1, instance: null, version: 0 },
+}
+const attemptPausedAction = async () => {
+  const interventions = { ...pausedCommand, after: saved.candidate.interventions.acknowledged }
+  const result = await (await call('follow', { claim, sequence: saved.sequence, interventions })).json()
+  assert.equal(result.interventions.submission.rejection, 'session-paused')
+}
+await attemptPausedAction()
+await host.drug('Atropine')
+assert.match(host.page.document.querySelector('.paused-action-status').textContent, /Atropine queued for Resume/)
+await candidate.drug('Propofol')
+const collapseDrugs = candidate.page.document.querySelector('[data-action-section="drugs"] button[aria-expanded="true"]')
+assert.ok(collapseDrugs)
+await candidate.act(async () => collapseDrugs.click())
+assert.equal(collapseDrugs.getAttribute('aria-expanded'), 'true')
+await poll(5)
+assert.equal(saved.scenario.visit, 1)
+assert.equal(saved.interventions.records.filter(r => r.sequence).length, 0)
+assert.equal(host.diagnostics().history.filter(r => r.actionId === 'atropine').length, 0)
+assert.equal(candidate.diagnostics().history.filter(r => r.actionId === 'propofol').length, 0)
+await host.pause()
+await poll(6)
+assert.equal(saved.snapshot.paused, false)
+await attemptPausedAction()
+assert.equal(candidate.page.document.querySelector('.paused-action-status'), null)
+assert.deepEqual(saved.interventions.records.filter(r => r.sequence).map(r => r.action), ['atropine'])
+// The instructor's intervention is not a candidate trigger.
 assert.equal(saved.scenario.visit, 1)
 await candidate.drug('Propofol')
 await poll(6)
@@ -186,6 +225,15 @@ assertCandidateHasNoControls()
 const stageLog = () => host.entries().filter(r => r.event_type === 'scenario.stage_committed')
 const runId = saved.scenario.runId
 const response = { scope: saved.scenario.scope, generation: 0, runId, visit: 2, optionId: 'yes' }
+await host.pause()
+await poll(4)
+assert.equal(candidate.page.document.querySelector('.shared-scenario-question-modal'), null)
+assert.equal((await call('follow', { claim, scenario: response })).status, 200)
+assert.equal(saved.scenario.answer, undefined)
+await host.pause()
+await poll(4)
+assert.equal(candidate.page.document.querySelectorAll('.shared-scenario-question-modal').length, 1)
+assert.equal(saved.scenario.answer, undefined)
 assert.equal((await call('follow', { claim, scenario: { ...response, optionId: 'bad' } })).status, 200)
 assert.equal(saved.scenario.answer, undefined)
 assert.equal((await call('follow', { claim, scenario: { ...response, role: 'instructor' } })).status, 400)

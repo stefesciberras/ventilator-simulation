@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.56 — Paused controls (1 January 2027)
+
+- Block learner input and control navigation during a simulation pause. Keep the monitor visible and show a paused notice. A self-directed learner can still resume their own clock.
+- Queue new instructor and Standalone actions in the open monitor until Resume. Explain pending actions in a status notification. Reset, session end and full reload cancel unsubmitted actions rather than replaying them.
+- Reject new paused V3 candidate requests at the room boundary. Do not replay an unaccepted action, setting or answer on resume. Existing accepted effects and recovery remain unchanged.
+
 ## 1.3.1.55 — Scenario Studio 0.13.2 (1 January 2027)
 
 - Default action paths to Either, including missing actor values on Anaesth and ITU conversion. Keep explicit actor restrictions. Verify one Propofol menu activation advances Standalone without a second dose.

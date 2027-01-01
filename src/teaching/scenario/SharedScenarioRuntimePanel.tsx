@@ -7,6 +7,7 @@ import { SharedDraggableModal } from '../SharedDraggableModal'
 import { recordSessionLogEvent } from '../session/sessionLog'
 import type { TeachingScenarioStageContent } from './runtimeCore'
 import { getScenarioRuntimeIndicator, setScenarioRuntimeIndicator, useScenarioRuntimeTriggerInfo } from './runtimeUiState'
+import { usePausedActions } from '../pausedActions'
 import './SharedScenarioRuntimePanel.css'
 
 export interface SharedScenarioBranchAction {
@@ -109,7 +110,17 @@ export function SharedScenarioRuntimePanel({
   const [hidden, setHidden] = useState(false)
   const [holdingTriggerId, setHoldingTriggerId] = useState<string | null>(null)
   const triggerHoldRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pause = usePausedActions()
   const triggerInfo = useScenarioRuntimeTriggerInfo()
+  const stageRef = useRef({ stageNumber, visit: standalone?.visit, triggerInfo, onAdvance, branchActions })
+  stageRef.current = { stageNumber, visit: standalone?.visit, triggerInfo, onAdvance, branchActions }
+
+  const stageAction = (name: string, apply: (stage: typeof stageRef.current) => void | Promise<void>) => {
+    pause.run(name, () => {
+      const current = stageRef.current
+      if (current.stageNumber === stageNumber && current.visit === standalone?.visit) return apply(current)
+    })
+  }
 
   const cancelTriggerHold = () => {
     if (triggerHoldRef.current) clearTimeout(triggerHoldRef.current)
@@ -124,7 +135,7 @@ export function SharedScenarioRuntimePanel({
     triggerHoldRef.current = setTimeout(() => {
       triggerHoldRef.current = null
       setHoldingTriggerId(null)
-      void onForce()
+      stageAction('Scenario trigger', current => current.triggerInfo.find(t => t.id === triggerId)?.onForce?.())
     }, TRIGGER_LONG_PRESS_MS)
   }
 
@@ -200,6 +211,11 @@ export function SharedScenarioRuntimePanel({
   }, [media?.mediaId, media?.storagePath])
 
   const submit = () => {
+    if (pause.blocked || !question || !answerId || submitted) return
+    stageAction('Submit answer', submitAnswer)
+  }
+
+  const submitAnswer = () => {
     if (!question || !answerId || submitted) return
     if (standalone) {
       if (simulationRole !== 'instructor') void standalone.answer(answerId)
@@ -234,14 +250,15 @@ export function SharedScenarioRuntimePanel({
     })
   }
 
-  const runSingleManualAction = () => {
+  const runSingleManualAction = (current: typeof stageRef.current) => {
+    const { branchActions, onAdvance } = current
     if (!manualAvailable) return
     if (branchActions.length === 1) {
       const branch = branchActions[0]
-      void runManualTransition(branch.onSelect, branch.targetLabel)
+      return runManualTransition(branch.onSelect, branch.targetLabel)
       return
     }
-    if (branchActions.length === 0 && manualAdvanceAvailable && onAdvance) void runManualTransition(onAdvance)
+    if (branchActions.length === 0 && manualAdvanceAvailable && onAdvance) return runManualTransition(onAdvance)
   }
 
   const safeStageCount = Math.max(1, stageCount)
@@ -249,7 +266,7 @@ export function SharedScenarioRuntimePanel({
 
   const activeQuestion = !complete || assessmentRunId || standalone ? question : null
   const answered = submitted || Boolean(standalone?.answerId)
-  const questionModal = activeQuestion && !answered && !questionHidden && simulationRole !== 'instructor' &&
+  const questionModal = !pause.blocked && activeQuestion && !answered && !questionHidden && simulationRole !== 'instructor' &&
     <SharedDraggableModal ariaLabel="Scenario question" className="shared-scenario-question-modal"
       eyebrow={stageName} title={activeQuestion.title || 'Scenario question'}
       onClose={() => setQuestionHidden(true)} closeLabel="Hide question">
@@ -272,7 +289,10 @@ export function SharedScenarioRuntimePanel({
     <div className="shared-scenario-runtime-progress" aria-label={`Scenario progress: stage ${stageNumber} of ${stageCount}`}><i style={{ width: `${progress}%` }} /></div>
     {simulationRole === 'instructor' && <div>
       {!complete && <label>Override stage <select value={overrideStages?.[stageNumber - 1]?.id}
-        onChange={event => void onOverride?.(event.target.value)}>
+        onChange={event => {
+          const id = event.target.value
+          stageAction('Stage override', async () => { await onOverride?.(id) })
+        }}>
         {overrideStages?.map(stage => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
       </select></label>}
       <button type="button" onClick={onEnd}>End scenario</button>
@@ -281,7 +301,10 @@ export function SharedScenarioRuntimePanel({
     {media && <div className="shared-scenario-runtime-media">
       <strong>{media.title || 'Scenario media'}</strong>
       {resolvedMediaUrl ? (media.mediaKind === 'video' ? <video controls playsInline src={resolvedMediaUrl} onEnded={() => standalone ? void standalone.media('ended') : onMediaEvent?.('ended')} /> : <img src={resolvedMediaUrl} alt={media.title || 'Scenario media'} />) : <small>{media.mediaId ? 'Loading scenario media…' : `Teaching media reference: ${media.storagePath || 'not selected'}`}</small>}
-      {!mediaAcknowledged && <button type="button" className="scenario-builder-primary" onClick={() => { if (standalone) void standalone.media('acknowledged'); else { setMediaAcknowledged(true); onMediaEvent?.('acknowledged') } }}>Acknowledge media</button>}
+      {!mediaAcknowledged && <button type="button" className="scenario-builder-primary" onClick={() => stageAction('Acknowledge media', async () => {
+        if (standalone) await standalone.media('acknowledged')
+        else { setMediaAcknowledged(true); onMediaEvent?.('acknowledged') }
+      })}>Acknowledge media</button>}
       {mediaAcknowledged && <small>Media acknowledged.</small>}
     </div>}
     {(standalone || assessmentRunId) && score.answered > 0 && <output className="scenario-mcq-score">
@@ -298,13 +321,16 @@ export function SharedScenarioRuntimePanel({
         type="button"
         className="shared-scenario-trigger-row manual"
         disabled={!manualAvailable}
-        onClick={branchActions.length <= 1 ? runSingleManualAction : undefined}
+        onClick={branchActions.length <= 1 ? () => stageAction('Advance scenario', current => runSingleManualAction(current)) : undefined}
       >
         <span>Manual</span>
         <em>{manualStatus}</em>
       </button>
       {branchActions.length > 1 && <div className="shared-scenario-manual-paths">
-        {branchActions.map((branch) => <button type="button" key={branch.id} onClick={() => void runManualTransition(branch.onSelect, branch.targetLabel)}>
+        {branchActions.map((branch) => <button type="button" key={branch.id} onClick={() => stageAction(branch.label, current => {
+          const selected = current.branchActions.find(item => item.id === branch.id)
+          if (selected) return runManualTransition(selected.onSelect, selected.targetLabel)
+        })}>
           <span>{branch.label}</span>{branch.targetLabel && <em>→ {branch.targetLabel}</em>}
         </button>)}
       </div>}

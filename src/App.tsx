@@ -1,3 +1,4 @@
+import { PauseContext, usePauseGate } from './teaching/pausedActions'
 import { captureMv, validMvPatient, type MvCheckpoint, type MvStageOrigin, type MvStageRecovery } from './eduvent/transitionRecovery'
 import { captureRamp, prepareTransition, type PatientRamp } from './core/transitionRecovery.mjs'
 import { initialLocalTransition, useLocalTransition } from './core/useLocalTransition'
@@ -1499,6 +1500,9 @@ export default function App() {
   }))
   const isHoldKey = (key: string) => key === ' ' || key === 'Enter'
 
+  const remoteLearner = new URLSearchParams(location.search).has('assignment')
+  const pause = usePauseGate(simulationPaused, teachingSession.role === 'candidate' || remoteLearner,
+    JSON.stringify(['mv', teachingSession.session?.id, teachingSession.role]), true, remoteLearner)
   const eduventDiagnosticActions: SimulationDiagnosticAction[] = [
     { id: 'simulation', label: 'Simulation Logs', description: 'Settings, alarms and visible waveform', onSelect: copyDiagnostics },
     { id: 'snapshot', label: 'Scenario Debug Snapshot', description: 'Complete scenario, current stage/state and recent events', onSelect: copyScenarioSnapshotDiagnostics },
@@ -1506,7 +1510,8 @@ export default function App() {
   ]
 
   return (
-    <main className="app-shell">
+    <PauseContext.Provider value={pause.gate}>
+    <main {...pause.handlers} className="app-shell">
       <TeachingCandidateOverlay
         role={teachingSession.role}
         prompt={teachingPrompts.activePrompt}
@@ -1922,6 +1927,8 @@ export default function App() {
         />
         )}
       />
+      {pause.toast}
     </main>
+    </PauseContext.Provider>
   )
 }

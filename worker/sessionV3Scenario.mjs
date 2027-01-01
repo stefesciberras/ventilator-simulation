@@ -33,7 +33,7 @@ export function validScenario(input, host) {
 export function followScenario(room, input) {
   const state = room.scenario
   if (!state?.view || state.scope !== room.candidateDisplay?.scope || state.generation !== room.candidateDisplay?.generation) return
-  if (input && same(input, state) && !state.view.complete) {
+  if (!room.snapshot?.paused && input && same(input, state) && !state.view.complete) {
     if (input.optionId && !state.view.answered && state.view.question?.options.some(o => o.id === input.optionId))
       state.answer ??= input.optionId
   }

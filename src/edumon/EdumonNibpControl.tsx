@@ -1,3 +1,4 @@
+import { usePausedActions } from '../teaching/pausedActions'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { recordSessionLogEvent } from '../teaching/session/sessionLog'
@@ -113,6 +114,7 @@ export function EdumonNibpControl({ patientState, linked, timeMs, v2Reading, onV
   v2Reading?: { systolic: number; diastolic: number; mean: number; measuredAtSimulationTime: number } | null
   onV2Measure?: () => void
 }) {
+  const pause = usePausedActions()
   const [host, setHost] = useState<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
   const [localPhase, setPhase] = useState<NibpPhase>('idle')
@@ -272,6 +274,10 @@ export function EdumonNibpControl({ patientState, linked, timeMs, v2Reading, onV
 
   const select = (command: NibpCommand) => {
     setOpen(false)
+    pause.run('NIBP ' + command.toUpperCase(), () => applyCommand(command))
+  }
+
+  const applyCommand = (command: NibpCommand) => {
     if (linked) {
       linked.send(command)
       return

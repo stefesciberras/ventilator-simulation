@@ -363,7 +363,8 @@ try {
   await request('publish', { ...post, sequence: 2, snapshot: paused }, 200)
   await request('publish', post, 409)
   assert.equal((await request('follow', propose, 200)).pending, false)
-  assert.equal((await request('follow', { ...propose, base: 2 }, 200)).pending, true)
+  // Even the correct revision cannot submit a new setting while paused.
+  assert.equal((await request('follow', { ...propose, base: 2 }, 200)).pending, false)
   const recovered = await host('attach', { session })
   assert.equal(recovered.sequence, 3)
   assert.deepEqual(recovered.alarmLimits, expected)
@@ -538,7 +539,7 @@ const claim = key()
 await call('join', { claim, ticket: opened.ticket })
 const owner = await (await call('attach', { session: opened.session })).json()
 const snapshot = { patient: { heartRate: 80, rhythm: 'sinus', systolicPressure: 120, diastolicPressure: 80, peripheralPerfusion: 1, spo2: 99 }, speed: 1, paused: true, transition: 0 }
-await call('publish', { session: opened.session, writer: owner.writer, sequence: 1, snapshot })
+await call('publish', { session: opened.session, writer: owner.writer, sequence: 1, snapshot: { ...snapshot, paused: false } })
 const offlineEdit = { claim, base: 1, sequence: 1, change: { setting: 'peep', value: 5 } }
 assert.equal((await (await call('follow', offlineEdit)).json()).pending, true)
 stored.controller.until = Date.now() - 1
@@ -1296,7 +1297,7 @@ console.log('V3 suspension: stale reply, wake, missed lease, authoritative resyn
   const defaults = edumonAlarmLimits.defaults
   const initial = { ...defaults, heartRateLow: 42, spo2Low: 95 }
   const connect = (link, limits) => {
-    const screen = monitor(link, snapshot, undefined, undefined, limits)
+    const screen = monitor(link, { ...snapshot, paused: false }, undefined, undefined, limits)
     if (link.role === 'instructor') screen.onPublished = browser.logPublishedSettings
     return screen
   }
@@ -1459,7 +1460,7 @@ console.log('V3 alarm limits: validation, bidirectional edits, priority, retry, 
   await call('join', { claim, ticket: started.ticket })
   const host = { role: 'instructor', room: started.room, session: started.session }
   const guest = { role: 'candidate', room: started.room, claim }
-  let primary = monitor(host, snapshot)
+  let primary = monitor(host, { ...snapshot, paused: false })
   let follower = monitor(guest, snapshot)
   const poll = async (count = 4) => { for (let i = 0; i < count; i++) await tick() }
   await poll()
@@ -1678,8 +1679,8 @@ for (const remaining of [60000, 3000]) {
   assert.equal(at(resumed.now + 8000).nextAt, resumed.now + 128000)
 }
 console.log('V3 NIBP: role permissions, speed, pause, STAT, retry, cycling and recovery passed.')
-await testInterventionClients({ browser, monitor, tick, call, snapshot, key, loseReply: action => { lose = action } })
-await testRestrictedEventRecovery({ monitor, cycle, call, snapshot, key, defs, loseReply: action => { lose = action } })
+await testInterventionClients({ browser, monitor, tick, call, snapshot: { ...snapshot, paused: false }, key, loseReply: action => { lose = action } })
+await testRestrictedEventRecovery({ monitor, cycle, call, snapshot: { ...snapshot, paused: false }, key, defs, loseReply: action => { lose = action } })
 assert.equal(timers.size, 0)
 await testInterventionStorage(snapshot)
 

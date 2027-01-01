@@ -1,3 +1,4 @@
+import { usePausedActions } from '../teaching/pausedActions'
 import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { LOPPJUSIM_SIMULATION_RESET_EVENT } from '../core/platformEvents'
@@ -253,6 +254,7 @@ export function EdumonAnaGasControl({ autoDepth: lastAutoDepthRef, simulation, s
     onPatientStateChange(nextState)
   }
 
+  const pause = usePausedActions()
   const startTofMeasurement = () => {
     if (v2MonitorState !== undefined) { onV2TofMeasure?.(); return }
     if (tofMeasuring || tofTimerRef.current != null) return
@@ -281,7 +283,7 @@ export function EdumonAnaGasControl({ autoDepth: lastAutoDepthRef, simulation, s
 
   const footer = footerHost ? createPortal(
     <>
-      <button type="button" className={`edumon-tof-container ${tofMeasuring ? 'measuring' : ''} ${tofHighlight ? 'candidate-activation' : ''}`.trim()} onClick={startTofMeasurement} disabled={tofMeasuring || (v2MonitorState !== undefined && !onV2TofMeasure)} aria-label={tofMeasuring ? 'TOF measurement in progress' : 'Start TOF measurement'} title="Press to perform an intermittent TOF measurement">
+      <button type="button" className={`edumon-tof-container ${tofMeasuring ? 'measuring' : ''} ${tofHighlight ? 'candidate-activation' : ''}`.trim()} onClick={() => pause.run('TOF measurement', startTofMeasurement)} disabled={tofMeasuring || (v2MonitorState !== undefined && !onV2TofMeasure)} aria-label={tofMeasuring ? 'TOF measurement in progress' : 'Start TOF measurement'} title="Press to perform an intermittent TOF measurement">
         <span className="edumon-tof-title">TOF</span>
         <span className="edumon-tof-reading"><small>Count</small><strong>{tofValue?.count ?? '—'}</strong></span>
         <span className="edumon-tof-reading"><small>Ratio</small><strong>{tofValue ? tofValue.ratio.toFixed(1) : '—'}</strong></span>
