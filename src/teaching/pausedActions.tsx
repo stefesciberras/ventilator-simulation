@@ -4,8 +4,8 @@ import './pausedActions.css'
 
 type Action = () => void | Promise<void>
 type Pending = { name: string; apply: Action }
-type PauseGate = { blocked: boolean; run: (name: string, apply: Action) => void }
-export const PauseContext = createContext<PauseGate>({ blocked: false, run: (_, apply) => { void apply() } })
+type PauseGate = { paused: boolean; blocked: boolean; run: (name: string, apply: Action) => void }
+export const PauseContext = createContext<PauseGate>({ paused: false, blocked: false, run: (_, apply) => { void apply() } })
 export const usePausedActions = () => useContext(PauseContext)
 
 const notice = 'Session paused · Controls are unavailable until the simulation resumes.'
@@ -117,6 +117,6 @@ export function usePauseGate(paused: boolean, learner: boolean, scope: string, r
   const status = blocked ? notice : message || (count ? paused
     ? `${queue.current.at(-1)?.name} queued for Resume · ${count} pending`
     : 'Waiting for the session to reconnect before applying queued actions.' : '')
-  return { gate: { blocked, run }, handlers, clear, toast: status &&
+  return { gate: { paused, blocked, run }, handlers, clear, toast: status &&
     <div className="paused-action-status" role="status" aria-live="polite">{status}</div> }
 }

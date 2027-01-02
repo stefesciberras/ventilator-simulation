@@ -24,7 +24,7 @@ const bundle = await build({
     window.fixture = {
       act, localBisScope, recoverBis,
       mount: () => root.render(<EdumonApp/>), unmount: () => root.unmount(),
-      entries: () => fetchStandaloneSessionLogEntries('anaesth'),
+      entries: product => fetchStandaloneSessionLogEntries(product),
       toggleDisplay: (id, local) => local ? toggleInstructorMonitorDisplay(id)
         : activateAction(FALLBACK_ANA_ACTIONS.find(a => a.id === id)),
       showBis: () => activateAction(FALLBACK_ANA_ACTIONS.find(a => a.id === 'monitor-bis')),
@@ -294,7 +294,7 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
     },
     intensity: (id, value) => act(async () => w.fixture.intensity(id, value)),
     reset: () => act(async () => w.fixture.reset()),
-    entries: () => Array.from(entries()),
+    entries: () => Array.from(entries(module === 'icu' ? 'icu' : 'anaesth')),
     toggleDisplay: (name, local = module === 'icu' || name === 'capnography') =>
       act(async () => w.fixture.toggleDisplay('monitor-' + name, local)),
     displays: () => [

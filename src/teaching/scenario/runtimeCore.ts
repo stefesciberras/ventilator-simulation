@@ -50,6 +50,7 @@ interface PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> {
   simulationTime: number
   recoveryState?: unknown
   standalone?: StandaloneRecord
+  playback?: { runId: string; visit: number; seconds: number }
 }
 
 export interface TeachingScenarioRunEventDetail<TSnapshot, TTrigger> {
@@ -197,6 +198,13 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   }
   const sequence = useRef(0)
   const [error, setError] = useState<string | null>(null)
+  // Playback is local presentation state, not a command or a clinical checkpoint.
+  const playback = useRef<PersistedTeachingScenarioRuntime<TSnapshot, TTrigger>['playback']>(undefined)
+  const positionFor = (current: StandaloneRecord | null) => {
+    const value = playback.current
+    return current && value && value.runId === current.scope.runId && value.visit === current.checkpoint.visit
+      ? value : undefined
+  }
   const immediateState = useRef<unknown>(undefined)
   const restoreAttemptedRef = useRef(false)
   const latestSimulationTimeRef = useRef(0)
@@ -247,6 +255,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
     sequence.current++
     run.current = null
     active.current = null
+    playback.current = undefined
     immediateState.current = undefined
     setRecord(null)
     setError(null)
@@ -342,7 +351,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         timeTriggerPauseStartedSimulationTime: result.entry ? null : timeTriggerPauseStartedSimulationTime,
       }
       const saved: PersistedTeachingScenarioRuntime<TSnapshot, TTrigger> = {
-        version: 2, scenario: definition, snapshot, standalone: next, savedAt: Date.now(),
+        version: 2, scenario: definition, snapshot, standalone: next, playback: positionFor(next), savedAt: Date.now(),
         lastActivityAt: lastActivityAtRef.current, simulationTime: time,
         recoveryState: linked ? {} : immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current,
       }
@@ -615,6 +624,7 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
         simulationTime: latestSimulationTimeRef.current,
         recoveryState: linked ? {} : immediateState.current ?? adapter.captureRecoveryState?.() ?? latestContextRef.current ?? undefined,
         standalone: record ?? undefined,
+        playback: positionFor(record),
       }
       storage().setItem(key, JSON.stringify(persisted))
     } catch {
@@ -647,6 +657,9 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       }
       run.current = standaloneRun(currentBinding, definition, saved)
       active.current = saved
+      const position = persisted.playback
+      playback.current = !linked && recoveredStage.content?.kind === 'media' && recoveredStage.content.media.mediaKind === 'video' &&
+        position && Number.isFinite(position.seconds) && position.seconds >= 0 ? position : undefined
       immediateState.current = persisted.recoveryState
     }
     let stageForRecovery = recoveredStage
@@ -842,6 +855,13 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       runId: record.scope.runId, visit: record.checkpoint.visit,
       answerId: record.checkpoint.answers.find(a => a.stageId === stage?.id)?.optionId,
       mediaAcknowledged: record.checkpoint.media.includes('media-acknowledged'),
+      mediaEnded: record.checkpoint.media.includes('media-ended'),
+      mediaPosition: positionFor(record)?.seconds,
+      saveMediaPosition: (seconds: number) => {
+        if (!linked && active.current === record && Number.isFinite(seconds) && seconds >= 0) {
+          playback.current = { runId: record.scope.runId, visit: record.checkpoint.visit, seconds }
+        }
+      },
       score: run.current?.score(),
       answer: (optionId: string) => submit({ kind: 'answer', optionId }),
       media: (event: 'ended' | 'acknowledged') => submit({ kind: event === 'ended' ? 'media-ended' : 'media-acknowledged' }),
