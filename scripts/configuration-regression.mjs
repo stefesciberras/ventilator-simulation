@@ -9,7 +9,7 @@ const { outputFiles } = await build({
 const { configurationModules, alarmLimitsForProduct, canManageConfiguration, resolveConfiguration } =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
-assert.deepEqual(Object.keys(configurationModules), ['alarms'])
+assert.deepEqual(Object.keys(configurationModules), ['alarms', 'display'])
 const alarms = configurationModules.alarms
 const defaults = alarms.factory()
 assert.equal(alarms.valid(defaults), true)

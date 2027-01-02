@@ -1,3 +1,4 @@
+import { factoryDisplay } from '../src/configuration/displayPin.mjs'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
@@ -503,8 +504,16 @@ try {
     { ...pin, priorities: { ...priorities, spo2Low: 11 } }, { ...pin, priorities: { ...priorities, bisLow: 1 } },
     { ...pin, limits: { ...pin.limits, heartRateLow: 140 } }, { ...pin, other: 'not a setting' },
   ]) await host('start', { alarmDefaults: bad }, 400)
-  const lesson = await host('start', { alarmDefaults: pin })
+  const profiles = factoryDisplay().anaesth
+  profiles.instructor.bis = true
+  profiles.candidate.temperature = true
+  const displayDefaults = { product: 'anaesth', schemaVersion: 1, revision: 12, profiles }
+  for (const invalid of [{ ...displayDefaults, product: 'icu' }, { ...displayDefaults, revision: 0 },
+    { ...displayDefaults, profiles: { ...profiles, candidate: { ...profiles.candidate, bis: 1 } } }])
+    await host('start', { displayDefaults: invalid }, 400)
+  const lesson = await host('start', { alarmDefaults: pin, displayDefaults })
   const attached = await host('attach', { session: lesson.session })
+  assert.deepEqual(attached.displayDefaults, { revision: 12, profile: profiles.instructor })
   assert.deepEqual(attached.alarmDefaults, pin)
   assert.deepEqual(attached.alarmLimits.values, pin.limits)
   const replaced = await host('replace', { session: lesson.session, revision: lesson.revision })
@@ -516,10 +525,14 @@ try {
   await request('publish', { ...pinnedPublish, alarmDefaults: pin }, 400)
   await request('publish', { ...pinnedPublish, alarmLimits: { revision: 1, values: { ...pin.limits, heartRateLow: 42 } } }, 200)
   const shared = await request('follow', pinnedFollow, 200)
+  assert.deepEqual(shared.displayDefaults, { revision: 12, profile: profiles.candidate })
+  await request('follow', { ...pinnedFollow, displayDefaults }, 400)
+  await request('publish', { ...pinnedPublish, displayDefaults }, 400)
   assert.deepEqual(shared.alarmDefaults, pin)
   assert.equal(shared.alarmLimits.values.heartRateLow, 42)
   await host('start', { alarmDefaults: { ...pin, revision: 7 } })
   const resumedPin = await host('attach', { session: lesson.session })
+  assert.deepEqual(resumedPin.displayDefaults, attached.displayDefaults)
   assert.deepEqual(resumedPin.alarmDefaults, pin)
   assert.equal(resumedPin.alarmLimits.values.heartRateLow, 42)
   await host('end', { session: lesson.session })

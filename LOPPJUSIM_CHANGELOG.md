@@ -5,12 +5,17 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.63 — Settings v0.5.0.3: Display (2 January 2027)
+
+- Configure independent instructor and candidate startup monitors for Anaesth and ICU, and optional waveform slots for MV. Display uses the existing scope, permissions, drafts, publishing, history, rollback and factory reset workflow.
+- Pin a published revision for each session or assignment. Preserve role-local changes on refresh and restore the pinned defaults on reset. Existing scenario restrictions and instructor display commands take precedence. No new slave connection mode is introduced.
+- Prepared the [Display migration](supabase/migrations/20270102120000_display_configuration.sql) for separate approval. See [Configuration](docs/CONFIGURATION.md#display-startup-profiles) for setup, factory choices and fallbacks.
+
 ## 1.3.1.62 — Step 4E.2C: Anaesth V3 Simulation media (2 January 2027)
 
 - [Present active library media to the joined candidate](src/teaching/scenario/README.md#step-4e2c--anaesth-v3-simulation-media) without exposing the instructor's library, signed link or stage controls. Restrict retrieval to the active room and visit.
 - Use the existing instructor-authoritative sequence for acknowledgements and playback completion. Recover local video position without autoplay, duplicate stage entry or clinical replay.
 - Add paired browser, Worker and gateway regression coverage. Studio remains at 0.13.3. No new modes, database migration or production configuration changes.
-
 ## 1.3.1.61 — Anaesth Simulation: join by code (2 January 2027)
 
 - [Join from a fixed tablet](SESSION_ARCHITECTURE_V3.md#13161--join-anaesth-simulation-by-code) via Simulation → Join with code. The instructor checks the tablet reference and approves the request. QR and link joins remain available.

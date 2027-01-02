@@ -71,7 +71,7 @@ const bundle = await build({
         if (assignment) {
           supabase.rpc = async name => ({ error: null, data: name === 'start_self_directed_run' ? [{
             run_id: window.runId ?? 'run-1', assignment_id: window.assignmentId ?? 'assignment-1', title: 'Case',
-            scenario: { envelopeVersion: 1, product: location.pathname.endsWith('/icu') ? 'edumon-icu' : 'edumon-ana', scenario },
+            scenario: { displayDefaults: window.displayDefaults, envelopeVersion: 1, product: location.pathname.endsWith('/icu') ? 'edumon-icu' : 'edumon-ana', scenario },
           }] : null })
         } else {
           if (window.mediaFixture) supabase.storage.from = () => ({ createSignedUrl: window.mediaFixture.sign })
@@ -230,6 +230,7 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
   w.icuSedation = remote?.icuSedation
   w.runId = remote?.runId
   w.assignmentId = remote?.assignmentId
+  w.displayDefaults = remote?.displayDefaults
   w.learner = remote?.learner
   if (remote?.fixedJitter) w.Math.random = () => 0.75
   w.observeBis = read => { w.readBis = read }

@@ -44,6 +44,7 @@ interface EdumonWorkspacePanelProps {
   autoDepth: MutableRefObject<AnaestheticDepth | null>
   bisSource?: BisSource
   localRecoveryTime?: number
+  configuredDisplay?: boolean
   simulation?: SimulationActions
   simulationFiSevo?: SimulationFiSevo
   teachingRole?: TeachingRole
@@ -81,6 +82,7 @@ export function EdumonWorkspacePanel({
   bisSource,
   localRecoveryTime,
   simulation,
+  configuredDisplay,
   simulationFiSevo,
   teachingRole = 'standalone',
   teachingSessionId = null,
@@ -301,7 +303,7 @@ export function EdumonWorkspacePanel({
   }))
 
   const tabs: Array<SimulationControlTabDefinition<EdumonControlTab>> = [
-    { id: 'actions', label: 'ACTIONS', content: <EdumonActionsPanel role={teachingRole} simulation={simulation} /> },
+    { id: 'actions', label: 'ACTIONS', content: <EdumonActionsPanel configuredDisplay={configuredDisplay} role={teachingRole} simulation={simulation} /> },
     {
       id: 'patient',
       label: 'PATIENT',

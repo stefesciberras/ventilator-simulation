@@ -79,6 +79,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (input.candidateDisplay !== undefined && action !== 'publish') return fail(400, 'Invalid candidate display request')
   if (input.resume !== undefined && (action !== 'heartbeat' || typeof input.resume !== 'boolean'))
     return fail(400, 'Invalid resume request')
+  if (input.displayDefaults !== undefined && action !== 'start') return fail(400, 'Invalid display defaults')
   if (input.alarmDefaults !== undefined && action !== 'start') return fail(400, 'Invalid alarm defaults')
   // Only an instructor checkpoint needs the larger body allowance.
   if (action === 'publish' && input.interventions?.v !== 2 &&
@@ -142,6 +143,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   try {
     // Never pass browser headers, user identity or bearer credentials to the room.
     const fields = {
+      displayDefaults: input.displayDefaults,
       alarmDefaults: input.alarmDefaults,
       candidateDisplay: input.candidateDisplay, scenario: input.scenario,
       session: input.session, revision: input.revision, ticket: input.ticket,

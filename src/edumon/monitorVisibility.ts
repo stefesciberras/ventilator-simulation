@@ -33,3 +33,11 @@ export function restoreMonitorVisibility(saved: Visibility, definitions: readonl
   for (const id of allowed) setInstructorMonitorDisplay(id, saved.local?.includes(id) ?? false)
   if (!hiddenByStage.includes(ids.capnography)) setInstructorMonitorDisplay(ids.capnography, saved.enabled.includes(ids.capnography))
 }
+
+export function validMonitorVisibility(value: unknown): value is Visibility {
+  if (!value || typeof value !== 'object') return false
+  const saved = value as Visibility
+  const allowed: string[] = Object.values(ids)
+  return Array.isArray(saved.enabled) && saved.enabled.every(id => allowed.includes(id)) &&
+    (saved.local === undefined || (Array.isArray(saved.local) && saved.local.every(id => allowed.includes(id))))
+}

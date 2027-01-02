@@ -202,6 +202,7 @@ export function createInterventionChannel(role: Role, adapter: InterventionAdapt
     suspend() { ready = false; lastCheckpoint = '' },
     close() { ready = false; clearPending('closed') },
     get ready() { return ready && !reset },
+    get session() { return scope?.session },
     get generation() { return generation },
     get busy() { return Boolean(clinical && (reset || queue.length || decision || next || outstanding.size)) },
     get next() { return role === 'instructor' ? next : undefined },
