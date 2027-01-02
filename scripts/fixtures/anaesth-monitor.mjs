@@ -74,8 +74,12 @@ const bundle = await build({
             scenario: { envelopeVersion: 1, product: location.pathname.endsWith('/icu') ? 'edumon-icu' : 'edumon-ana', scenario },
           }] : null })
         } else {
+          if (window.mediaFixture) supabase.storage.from = () => ({ createSignedUrl: window.mediaFixture.sign })
           const from = supabase.from.bind(supabase)
           supabase.from = table => {
+            if (table === 'case_media' && window.mediaFixture) return {
+              select: () => ({ in: async (_, ids) => ({ data: window.mediaFixture.rows.filter(item => ids.includes(item.id)), error: null }) }),
+            }
             if (table !== 'instructor_presets') return from(table)
             const query = { select: () => query, eq: () => query, order: async () => ({
               error: null, data: [{ id: 'case-1', name: 'Case', scenario, instructor_id: user.id, updated_at: 'revision-1' }],
@@ -170,13 +174,21 @@ export async function monitor(role, remote, stored = {}, search = '', module = '
     const body = JSON.parse(init.body)
     const { snapshot, sequence } = body
     const action = url.split('/').pop()
+    if (action === 'media' && remote?.mediaFetch) return remote.mediaFetch(body)
     if (action === 'publish' && snapshot && !remote.exchange) Object.assign(remote, { snapshot, sequence })
     const reply = { ...remote, writer: 'host', online: true, candidate: 'Candidate' }
     if (remote.exchange) {
       if (remote.disconnected) return new Response('{}', { status: 503 })
-      await remote.exchange(action, body, reply)
+      const result = await remote.exchange(action, body, reply)
+      if (result instanceof Response) return result
     }
     return new Response(JSON.stringify(reply))
+  }
+  if (remote?.mediaFixture) {
+    w.mediaFixture = remote.mediaFixture
+    w.URL.createObjectURL = remote.mediaFixture.createObjectURL
+    w.URL.revokeObjectURL = remote.mediaFixture.revokeObjectURL
+    w.HTMLMediaElement.prototype.pause = function () { this.stopped = true }
   }
   w.structuredClone = structuredClone
   w.TextEncoder = TextEncoder

@@ -1,8 +1,9 @@
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from './session/supabase'
+import { caseMediaLimit, caseMediaTypes, signedCaseMedia } from './session-management/scenarioMedia.mjs'
 
 export const CASE_MEDIA_BUCKET = 'case-media'
-export const CASE_MEDIA_MAX_BYTES = 25 * 1024 * 1024
+export const CASE_MEDIA_MAX_BYTES = caseMediaLimit
 
 export type CaseMediaKind = 'image' | 'video'
 
@@ -30,15 +31,7 @@ export interface SessionCaseMediaRow {
   media: CaseMediaRow
 }
 
-const ACCEPTED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'video/mp4',
-  'video/webm',
-  'video/quicktime',
-])
+const ACCEPTED_MIME_TYPES = new Set(caseMediaTypes)
 
 export const CASE_MEDIA_ACCEPT = [...ACCEPTED_MIME_TYPES].join(',')
 
@@ -90,6 +83,18 @@ export async function listCaseMediaByIds(ids: string[]): Promise<CaseMediaRow[]>
   const rows = (data ?? []) as CaseMediaRow[]
   const order = new Map(unique.map((id, index) => [id, index]))
   return rows.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
+}
+
+// The V3 candidate has no library credentials. Resolve exactly the
+// instructor-owned item for the current product, never an authored URL.
+export async function signScenarioMedia(id: string, kind: CaseMediaKind, owner: string, environment: string) {
+  const rows = await listCaseMediaByIds([id])
+  const row = rows.find(item => item.id === id && item.instructor_id === owner && item.media_kind === kind)
+  if (!row || !row.environments.some(tag => tag === 'all' || tag === environment) ||
+      !ACCEPTED_MIME_TYPES.has(row.mime_type) || !row.mime_type.startsWith(kind + '/') ||
+      row.size_bytes <= 0 || row.size_bytes > caseMediaLimit || !row.storage_path.startsWith(owner + '/' + id + '/')) return null
+  const url = await createCaseMediaSignedUrl(row.storage_path, 300)
+  return signedCaseMedia(url) ? url : null
 }
 
 export async function uploadCaseMedia(file: File, title?: string, environments: string[] = ['all']): Promise<CaseMediaRow> {

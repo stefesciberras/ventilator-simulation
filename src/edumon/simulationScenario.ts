@@ -18,7 +18,8 @@ export function bindSimulation(sessionId: string, connection: NonNullable<Return
     sessionId, learnerId: candidateDisplay.scope, generation: connection.generation, catalogue: actions.adapter.catalogue,
     ready: connection.ready && !connection.scenarioBusy && candidateDisplay.generation === connection.generation,
     revision: scenario?.revision ?? 0, current,
-    response: scenario?.answer ? { kind: 'answer', optionId: scenario.answer } : undefined,
+    response: scenario?.answer ? { kind: 'answer', optionId: scenario.answer } :
+      scenario?.mediaResponse ? { kind: scenario.mediaResponse === 'ended' ? 'media-ended' : 'media-acknowledged' } : undefined,
     accepted: trigger => {
       if (trigger.type === 'clinical-action') return (scenario?.actions ?? []).filter(a => a.action === trigger.actionId)
         .map(a => ({ kind: 'action', actionId: a.action, actor: a.actor }))
@@ -42,6 +43,7 @@ export function projectSimulation(definition: Definition, record: StandaloneReco
   const index = definition.stages.findIndex(stage => stage.id === checkpoint.stageId)
   const stage = definition.stages[index]
   const q = stage.content?.kind === 'question' ? stage.content.question : undefined
+  const media = stage.content?.kind === 'media' ? stage.content.media : undefined
   const monitoring: NonNullable<ScenarioFrame['monitoring']> = {}
   if (state?.runId !== scope.runId || state.visit !== checkpoint.visit) {
     for (const control of ANAESTH_SCENARIO_MONITORING_CONTROLS) {
@@ -56,6 +58,8 @@ export function projectSimulation(definition: Definition, record: StandaloneReco
     view: {
       name: definition.name, stage: stage.name, number: index + 1, total: definition.stages.length,
       complete: checkpoint.complete, mediaAcknowledged: checkpoint.media.includes('media-acknowledged'),
+      media: media && { title: media.title, kind: media.mediaKind },
+      mediaEnded: media && checkpoint.media.includes('media-ended'),
       question: q && { title: q.title ?? '', body: q.body, options: q.options.map(({ id, text }) => ({ id, text })) },
       answered: checkpoint.answers.find(a => a.stageId === stage.id)?.optionId,
     },

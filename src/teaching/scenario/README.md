@@ -25,6 +25,48 @@ waveform freeze, or the instructor's patient and ventilator configuration
 sliders. The V3 room checks apply to Anaesth, not an implementation of new
 Classroom or Remote session transports.
 
+## Step 4E.2C — Anaesth V3 Simulation media
+
+In Scenario Studio, choose an instructor-owned **Media** library file tagged
+**Anaesthesia** or **All**. Set a path to **Media acknowledged** for an image
+or video, or **Video finished** for a video. A path requiring both waits for
+both responses on that visit. Direct links and embedded media still work in
+Standalone; for V3, replace them with a library item. The simulator does not
+fetch arbitrary external links on behalf of a candidate.
+
+- On entry the instructor has a preview. The candidate receives the active
+  viewer only, not the scenario controls. **Hide media** stops playback;
+  **Show media** in Session details reopens it. An unavailable item shows
+  **Retry**. Check the instructor account, product tag, file and browser codec.
+- The instructor resolves just the active file by ID and verifies ownership,
+  product, kind, MIME and size. The existing room writer publishes a temporary
+  signed reference to the private case-media bucket. The reference stays in
+  Worker memory (four minutes, with a five-minute signature); the live
+  instructor refreshes it if it expires or the room instance is evicted.
+  It is not stored in the durable room, scenario checkpoint or Session Log.
+- The candidate requests bytes through a separate no-store POST. The room
+  verifies the live claim, room, controller, display scope, generation, run and
+  visit before the gateway fetches only the configured private bucket. The
+  response contains no library ID, storage path, signed URL or teacher notes.
+  The viewer downloads the complete file (up to 25 MB) before playback. The
+  gateway requires an allowed content type and valid content length. It
+  does not proxy redirects. This is access control, not copy protection:
+  bytes already received cannot be recalled remotely.
+- The candidate may acknowledge after loading, or finish a playing video.
+  The room accepts one pending response for the active visit, never while
+  paused. Only the instructor commits the path and clinical stage. An accepted
+  response without a transition is logged as a response, not a new stage.
+  A browser completion event is not proof of attention or viewing duration.
+- Refresh restores only the candidate's playhead for that room and visit.
+  Playback requires Play after pause or recovery. A reset, new visit, room end
+  or replaced claim invalidates the previous grant. The browser releases its
+  local object URL when the viewer closes for good. A temporary outage does
+  not replay a response or a clinical action.
+
+Run [the paired room and gateway regression](../../../scripts/session-v3-media-regression.mjs).
+This is Anaesth V3 only. MV and ITU retain Standalone media; this does not
+enable additional modes, change database permissions or require a migration.
+
 ## Step 4E.2B — Standalone scenario media
 
 In MV, Anaesth and ITU, entering a media stage opens a separate viewer. Drag
@@ -47,9 +89,8 @@ controls are hidden, open them from the scenario indicator first.
   and visit. Refresh restores a valid position without autoplay, reissuing
   clinical actions or repeating an accepted media event. Revisiting a stage
   starts a fresh visit. Signed URLs are not part of playback recovery.
-- Linked instructors can preview without submitting a learner response. V3
-  candidate access, delivery and responses remain separate work for 4E.2C.
-  No new teaching modes are enabled.
+- Linked instructors can preview without submitting a learner response.
+  See 4E.2C above for V3 candidate delivery.
 
 Run the [viewer](../../../scripts/scenario-media-regression.mjs),
 [EDUMON](../../../scripts/standalone-scenario-regression.mjs) and
@@ -157,7 +198,7 @@ a drug or score a question.
   the old run. This is not a distributed transaction across the room, browser and
   logger. The Session Log deduplicates entries and completions by command ID.
 - **Scope:** this integrates only linked Anaesth V3. It does not distribute
-  instructor media files, enable MV or ITU Simulation, or implement Classroom
+  instructor media files (added separately in 4E.2C), enable MV or ITU Simulation, or implement Classroom
   or Remote. Future adapters should supply their own verified scope, observations,
   presentation and recovery policy rather than copying the sequencer.
 

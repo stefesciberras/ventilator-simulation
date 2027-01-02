@@ -137,6 +137,13 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     if (!link || generation === undefined) return undefined
     return generation === status.generation ? localMonitor : candidateMonitor(link.room, generation, link.role)
   }, [link, status.nibp?.generation, status.generation, localMonitor])
+  const simulationScenario = useMemo(() => ({
+    publish: (frame: ScenarioFrame) => active.current?.publishScenario(frame) ?? false,
+    grant: (state: ScenarioState, url: string | null) => active.current?.grantMedia(state, url) ?? false,
+    media: (event: 'acknowledged' | 'ended' | 'retry') => active.current?.respondToMedia(event) ?? false,
+    answer: (optionId: string) => active.current?.answerScenario(optionId) ?? false,
+    execute: (command: ClinicalCommand) => active.current?.executeScenario(command) ?? Promise.resolve(false),
+  }), [])
   if (!link) return null
   const simulation: SimulationActions = {
     candidateDisplay: link.role === 'instructor' && status.ready && status.candidateDisplay ? {
@@ -147,11 +154,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     nibp: { instructor: link.role === 'instructor', state: status.nibp, send: requestNibp, localMonitor: cuffMonitor },
     readTime: timing?.read, role: link.role, actions, send, reset, generation: status.generation, localMonitor, ready: status.ready,
   }
-  return { ...status, simulationScenario: {
-    publish: (frame: ScenarioFrame) => active.current?.publishScenario(frame) ?? false,
-    answer: (optionId: string) => active.current?.answerScenario(optionId) ?? false,
-    execute: (command: ClinicalCommand) => active.current?.executeScenario(command) ?? Promise.resolve(false),
-  }, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, completeAlarmLimit, simulation }
+  return { ...status, simulationScenario, message: status.ready && actionMessage ? actionMessage : status.message, requestSetting, changeAlarmLimits, completeAlarmLimit, simulation }
 }
 
 // Each connection owns a single request loop and one unacknowledged update.
@@ -438,6 +441,14 @@ export function connectAnaesth(link: SimulationLink, current: () => {
     get interventions() { return interventions },
     publishScenario(frame: ScenarioFrame) {
       return !signal.aborted && lastStatus.ready && Boolean(interventions?.ready) && scenario.publish(frame)
+    },
+    grantMedia(state: ScenarioState, url: string | null) {
+      return !signal.aborted && lastStatus.ready && scenario.grant(state, url)
+    },
+    respondToMedia(event: 'acknowledged' | 'ended' | 'retry') {
+      if (signal.aborted || current().settings.paused || !lastStatus.ready || !scenario.media(event)) return false
+      wakeCandidate()
+      return true
     },
     answerScenario(optionId: string) {
       if (signal.aborted || current().settings.paused || !lastStatus.ready || !scenario.answer(optionId)) return false
