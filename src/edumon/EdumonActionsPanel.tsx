@@ -226,7 +226,7 @@ function EdumonActionButton({ definition, active, level, menuOpen, candidateEnab
   )
 }
 
-export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?: TeachingRole; simulation?: SimulationActions }) {
+export function EdumonActionsPanel({ role = 'standalone', simulation, configuredDisplay }: { configuredDisplay?: boolean; role?: TeachingRole; simulation?: SimulationActions }) {
   const pause = usePausedActions()
   const environment = currentEnvironment()
   const productId = productIdForEnvironment(environment)
@@ -279,7 +279,7 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
   }, [productId, role])
 
   useEffect(() => {
-    if (role === 'instructor') return
+    if (role === 'instructor' || configuredDisplay) return
     clearInstructorMonitorDisplays()
   }, [role])
 
@@ -304,6 +304,10 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
 
   const applyTrigger = (definition: EdusimActionDefinition, intensity: number) => {
     if (role === 'candidate' && !candidateCanUse(definition)) return
+    if (configuredDisplay && MONITOR_EVENT_IDS.has(definition.id) && isInstructorMonitorDisplayEnabled(definition.id as EdumonMonitorDisplayActionId)) {
+      toggleInstructorMonitorDisplay(definition.id as EdumonMonitorDisplayActionId)
+      return
+    }
     if (simulation && !MONITOR_EVENT_IDS.has(definition.id)) {
       if (!simulation.actions) {
         setPermissionStatus('Waiting for the action library')
@@ -363,7 +367,10 @@ export function EdumonActionsPanel({ role = 'standalone', simulation }: { role?:
     }
   }
 
-  const isActive = (definition: EdusimActionDefinition) => definition.short_press_action === 'toggle' ? isRunningToggle(definition.id) : flashing.has(definition.id)
+  const isActive = (definition: EdusimActionDefinition) => definition.short_press_action === 'toggle'
+    ? isRunningToggle(definition.id) || Boolean(configuredDisplay && MONITOR_EVENT_IDS.has(definition.id) &&
+      isInstructorMonitorDisplayEnabled(definition.id as EdumonMonitorDisplayActionId))
+    : flashing.has(definition.id)
   // Teaching filters the local list. V3 keeps the existing layout and
   // authorises each clinical command against the pinned room catalogue.
   const visibleDefinitions = role === 'candidate' && !simulation

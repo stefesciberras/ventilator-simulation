@@ -7,7 +7,7 @@ import { testSettingsPage } from './settings-page-regression.mjs'
 const { outputFiles } = await build({
   entryPoints: ['src/configuration/index.ts'], bundle: true, write: false, platform: 'node', format: 'esm',
 })
-const { alarmConfiguration } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+const { alarmConfiguration, displayConfiguration } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 const db = new PGlite()
 const uuid = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const [owner, admin, instructor, other, guest, centre, foreign] = [1, 2, 3, 4, 5, 6, 7].map(uuid)
@@ -39,6 +39,7 @@ try {
       ('${centre}', '${instructor}', 'i@test.invalid', 'instructor');
   `)
   await db.exec(await migration('20261229141429_organisation_configuration'))
+  await db.exec(await migration('20270102120000_display_configuration'))
   const login = async (id, anonymous = false) => {
     await db.exec('reset role; set role authenticated')
     await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({
@@ -46,11 +47,39 @@ try {
     })])
   }
   const request = async (actor, action, options = {}) => {
-    const { kind = 'organisation', scope = centre, published, draft, values, target } = options
+    const { module = 'alarms', kind = 'organisation', scope = centre, published, draft, values, target } = options
     const { rows } = await db.query('select public.edusim_configuration($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as data',
-      [actor, kind, scope, 'alarms', 1, action, published, draft, values ? JSON.stringify(values) : null, target])
+      [actor, kind, scope, module, 1, action, published, draft, values ? JSON.stringify(values) : null, target])
     return rows[0].data
   }
+  await login(owner)
+  const display = { module: 'display', published: 0, draft: 0 }
+  const screen = displayConfiguration.factory()
+  screen.anaesth.instructor.bis = true
+  screen.icu.candidate.temperature = true
+  screen.mv.candidate.fourth = 'co2'
+  for (const edit of [
+    v => { v.anaesth.candidate.bis = 1 }, v => { v.icu.instructor.unknown = true },
+    v => { delete v.icu.candidate }, v => { v.mv.instructor.third = null },
+    v => { v.mv.candidate.fourth = 'volume' }, v => { v.mv.instructor.fourth = 'pressure' },
+    v => { v.mv.candidate.third = ['volume'] }, v => { v.anaesth = null },
+    v => { v.mv.instructor.bis = true }, v => { v.icu.slave = {} },
+  ]) {
+    const values = structuredClone(screen)
+    edit(values)
+    assert.equal(displayConfiguration.valid(values), false)
+    await assert.rejects(request(owner, 'save', { ...display, values }), /Invalid display configuration/)
+  }
+  const draftScreen = await request(owner, 'save', { ...display, values: screen })
+  await login(instructor)
+  assert.deepEqual((await request(instructor, 'read', display)).revisions, [])
+  await assert.rejects(request(instructor, 'save', { ...display, values: screen }), /read-only/)
+  await login(other)
+  await assert.rejects(request(other, 'read', display), /access denied/)
+  await login(admin)
+  const publishedScreen = await request(admin, 'publish', { ...display, draft: draftScreen.revisions[0].revision })
+  assert.deepEqual(publishedScreen.revisions[0].values, screen)
+  await assert.rejects(request(admin, 'save', { ...display, values: screen }), /Configuration changed/)
   await login(owner)
   const defaults = alarmConfiguration.factory()
   const changed = structuredClone(defaults)

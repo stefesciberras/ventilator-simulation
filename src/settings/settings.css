@@ -146,3 +146,7 @@
   .settings-grid, .settings-toolbar { gap: 10px; }
   .settings-toolbar label { flex-basis: 210px; }
 }
+
+.settings-display label { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; flex-wrap: wrap; }
+.settings-display input[type="checkbox"] { width: 22px; height: 22px; accent-color: #94dcef; }
+.settings-display select { max-width: 100%; }

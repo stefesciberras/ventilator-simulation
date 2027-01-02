@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { startSessionPresence } from '../core/sessionLifecycle'
-import { organisationAlarms } from '../configuration/organisationAlarms'
+import { organisationDefaults } from '../configuration/organisationConfiguration'
 import { QRCodeSVG } from 'qrcode.react'
 import { openMonitor, inviteUrl, joinInvitation, newClaim, readCandidate, requestCode, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
 
@@ -64,9 +64,9 @@ export function InstructorLobby() {
     if (action === 'replace' || action === 'end') setCopy('')
     setConfirm(null)
     try {
-      const alarmDefaults = action === 'start' ? await organisationAlarms('anaesth') : undefined
+      const defaults = action === 'start' ? await organisationDefaults('anaesth') : undefined
       const result = await roomRequest<HostRoom>(action, {
-        session: room?.session, revision: room?.revision, alarmDefaults,
+        session: room?.session, revision: room?.revision, ...defaults,
         requestId: action === 'approve-code' || action === 'decline-code' ? room?.codeRequest : undefined,
       }, true)
       const updated = action.endsWith('-code') && room ? { ...room, ...result } : result

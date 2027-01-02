@@ -81,7 +81,7 @@ export interface TeachingSessionRow {
   global_alarm_silence_revision: number
   sync_alarms: boolean
   candidate_can_edit_alarms: boolean
-  alarm_settings: AlarmLimits & { alarmDefaults?: import('../configuration/alarmPin').AlarmPin<'mv'> }
+  alarm_settings: AlarmLimits & { alarmDefaults?: import('../configuration/alarmPin').AlarmPin<'mv'>; displayDefaults?: import('../configuration/display').DisplayPin<'mv'> }
   alarm_revision: number
   alarms_silent: boolean
   candidate_can_edit_waveforms: boolean

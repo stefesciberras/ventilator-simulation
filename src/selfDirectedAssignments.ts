@@ -1,4 +1,5 @@
-import { organisationAlarms } from './configuration/organisationAlarms'
+import { validDisplayPin, type DisplayPin } from './configuration/display'
+import { organisationDefaults } from './configuration/organisationConfiguration'
 import { validPin, type AlarmPin } from './configuration/alarmPin'
 import type { InstructorScenarioSnapshot } from './instructorAccount'
 import { normaliseSimulationProductId, toLegacyProductId } from './core/SimulationProductAdapter'
@@ -6,6 +7,7 @@ import { ensureAnonymousSession, supabase } from './session/supabase'
 import { SCENARIO_PRODUCTS, type ScenarioProductId } from './teaching/scenario/products'
 
 export interface SelfDirectedScenarioEnvelope<TScenario = unknown> {
+  displayDefaults?: DisplayPin
   alarmDefaults?: AlarmPin
   envelopeVersion: 1
   product: ScenarioProductId
@@ -13,6 +15,7 @@ export interface SelfDirectedScenarioEnvelope<TScenario = unknown> {
 }
 
 interface StoredSelfDirectedScenarioEnvelope {
+  displayDefaults?: DisplayPin
   alarmDefaults?: AlarmPin
   envelopeVersion: 1
   product: string
@@ -27,6 +30,7 @@ export interface SelfDirectedAssignmentCreated {
 }
 
 export interface SelfDirectedRunStart<TScenario = InstructorScenarioSnapshot> {
+  displayDefaults?: DisplayPin
   alarmDefaults?: AlarmPin
   alarmScope: string
   runId: string
@@ -48,6 +52,7 @@ function decodeEnvelope(value: unknown): SelfDirectedScenarioEnvelope<unknown> |
   const product = normaliseSimulationProductId(record.product)
   if (!product || !('scenario' in record)) return null
   return { envelopeVersion: 1, product, scenario: record.scenario,
+    displayDefaults: validDisplayPin(product, record.displayDefaults) ? record.displayDefaults : undefined,
     alarmDefaults: validPin(product, record.alarmDefaults) ? record.alarmDefaults : undefined }
 }
 
@@ -75,7 +80,7 @@ export async function createSelfDirectedAssignment<TScenario = InstructorScenari
   const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString()
   const { data, error } = await supabase.rpc('create_self_directed_assignment', {
     p_title: title.trim(),
-    p_scenario: { ...prepareSelfDirectedScenario(product, scenario), alarmDefaults: await organisationAlarms(product) },
+    p_scenario: { ...prepareSelfDirectedScenario(product, scenario), ...await organisationDefaults(product) },
     p_expires_at: expiresAt,
   })
   if (error) throw error
@@ -134,6 +139,7 @@ export async function startSelfDirectedRun<TScenario = InstructorScenarioSnapsho
     title: String(result.title ?? 'Self-directed scenario'),
     product: envelope.product,
     scenario: envelope.scenario as TScenario,
+    displayDefaults: envelope.displayDefaults,
     alarmDefaults: envelope.alarmDefaults,
     expiresAt: String(result.expires_at),
   }

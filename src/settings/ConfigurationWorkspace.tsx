@@ -8,6 +8,7 @@ type Props<Id extends string, T extends object> = {
   actorId: string
   scope: PersistentScope
   canManage: boolean
+  guards: Map<string, () => boolean>
   onChangeScope: (scope: string) => void
   scopeChoices: { id: string; label: string }[]
   historyView: boolean
@@ -25,7 +26,7 @@ function fingerprint(values: object) {
 }
 
 export function ConfigurationWorkspace<Id extends string, T extends object>({
-  module, Editor, scope, actorId, canManage, onChangeScope, scopeChoices, historyView, preview, onPreview,
+  module, Editor, scope, actorId, canManage, guards, onChangeScope, scopeChoices, historyView, preview, onPreview,
 }: Props<Id, T>) {
   const repository = useMemo(() => configurationRepository(module, scope, actorId), [module, scope, actorId])
   const [state, setState] = useState<ConfigurationState<Id, T> | null>(null)
@@ -65,6 +66,10 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
   }, [dirty, busy])
 
   const mayLeave = () => !dirty || window.confirm('Discard unsaved edits? Saved drafts will be kept.')
+  useEffect(() => {
+    guards.set(module.id, () => !busy && mayLeave())
+    return () => { guards.delete(module.id) }
+  }, [guards, module, dirty, busy])
   const reset = () => {
     if (!window.confirm('Replace all three simulator configurations in this editor with factory defaults? Save and publish to keep the change.')) return
     setValues(module.factory())
@@ -103,7 +108,7 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
     <div className="settings-toolbar">
       <label>Scope
         <select value={scope.kind === 'organisation' ? scope.organisationId : 'personal'} disabled={busy}
-          onChange={event => { if (mayLeave()) onChangeScope(event.target.value) }}>
+          onChange={event => { if ([...guards.values()].every(allow => allow())) onChangeScope(event.target.value) }}>
           {scopeChoices.map(choice => <option value={choice.id} key={choice.id}>{choice.label}</option>)}
         </select>
       </label>
@@ -123,8 +128,8 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
         {selected && <button type="button" onClick={() => onPreview(null)}>Back to editor</button>}
         <p role="status">{busy ? 'Saving…' : notice}</p>
       </div>
-      {historyView ? <section className="settings-history" aria-labelledby="settings-history-title">
-        <h3 id="settings-history-title">Alarm revisions ({state.history.length})</h3>
+      {historyView ? <section className="settings-history" aria-labelledby={module.id + "-history-title"}>
+        <h3 id={module.id + "-history-title"}>{module.id === "alarms" ? "Alarm" : "Display"} revisions ({state.history.length})</h3>
         {!published && <p>No published revisions yet.</p>}
         {state.history.map(entry => <div key={entry.revision} className="settings-revision">
           <span>Revision {entry.revision}{entry === published ? ' · Current' : ''}
@@ -142,7 +147,7 @@ export function ConfigurationWorkspace<Id extends string, T extends object>({
         <button type="button" disabled={busy || !dirty || !valid} onClick={() => void save('save')}>Save draft</button>
         <button type="button" className="settings-primary" disabled={busy || dirty || !draft} onClick={() => void save('publish')}>Publish</button>
       </div>}
-      {!historyView && !selected && !valid && <p role="alert" className="settings-error">Check the highlighted limits and the order of each pair before saving.</p>}
+      {!historyView && !selected && !valid && <p role="alert" className="settings-error">{module.id === 'alarms' ? 'Check the highlighted limits and the order of each pair before saving.' : 'Check the selected displays and choose different waveforms.'}</p>}
       <div hidden={historyView}>
         <Editor values={selected?.values ?? values} disabled={!editable || busy || Boolean(selected)}
           onChange={next => { setNotice(''); setValues(next) }} />

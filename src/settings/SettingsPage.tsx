@@ -4,6 +4,7 @@ import { canManageConfiguration, configurationModules, type ConfigurationModuleI
 import { getStoredActiveOrganisationId, listOrganisationMemberships, type OrganisationMembership } from '../organisations/OrganisationService'
 import { MODULE_VERSIONS } from '../moduleVersions'
 import { AlarmEditor } from './AlarmEditor'
+import { DisplayEditor } from './DisplayEditor'
 import { ConfigurationWorkspace } from './ConfigurationWorkspace'
 import './settings.css'
 
@@ -39,6 +40,9 @@ function SettingsAccount({ actorId }: { actorId: string }) {
   const [memberships, setMemberships] = useState<OrganisationMembership[] | null>(null)
   const [selected, setSelected] = useState('personal')
   const [section, setSection] = useState<Section>('alarms')
+  const [module, setModule] = useState<ConfigurationModuleId>('alarms')
+  const [displayVisited, setDisplayVisited] = useState(false)
+  const guards = useRef(new Map<string, () => boolean>())
   const [revision, setRevision] = useState<number | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const [error, setError] = useState('')
@@ -65,24 +69,42 @@ function SettingsAccount({ actorId }: { actorId: string }) {
     { id: 'personal', label: 'Personal settings' },
   ]
   const show = (id: Section, snapshot: number | null = null) => {
+    if (id === 'alarms' || id === 'display') setModule(id)
+    if (id === 'display') setDisplayVisited(true)
     setSection(id)
     setRevision(snapshot)
     heading.current?.focus()
   }
-  const workspaceVisible = section === 'alarms' || section === 'history'
+  const workspaceVisible = section === 'alarms' || section === 'display' || section === 'history'
   return <div className="settings-layout">
     <SectionNavigation active={section} onSelect={show} />
     <section className="settings-content" aria-labelledby="settings-heading">
       <h2 id="settings-heading" tabIndex={-1} ref={heading}>{sections[section]}</h2>
       {!workspaceVisible && <p className="settings-note">No {sections[section].toLowerCase()} settings are available yet.</p>}
-      {/* Keep the scoped workspace mounted so navigation never discards edits or reloads data. */}
-      <div hidden={!workspaceVisible}>
-        {section === 'alarms' && <p className="settings-note">New sessions use published organisation defaults. Changes during a session are temporary. Personal settings and drafts do not apply automatically.</p>}
+      {section === 'history' && <div className="settings-products" role="group" aria-label="History module">
+        {(['alarms', 'display'] as const).map(id => <button key={id} type="button" aria-pressed={module === id}
+          onClick={() => { setModule(id); setRevision(null); if (id === 'display') setDisplayVisited(true) }}>
+          {sections[id]} history
+        </button>)}
+      </div>}
+      {workspaceVisible && section !== 'history' && <p className="settings-note">
+        New sessions use published organisation defaults. Changes during a session are temporary. Personal settings and drafts do not apply automatically.
+      </p>}
+      {/* Keep each visited editor mounted, including its unsaved values. */}
+      <div hidden={!workspaceVisible || module !== 'alarms'}>
         <ConfigurationWorkspace key={selected} module={configurationModules.alarms} Editor={AlarmEditor}
-          historyView={section === 'history'} preview={revision} onPreview={value => show('alarms', value)}
+          historyView={section === 'history' && module === 'alarms'} preview={module === 'alarms' ? revision : null}
+          onPreview={value => show('alarms', value)} guards={guards.current}
           actorId={actorId} scope={scope} canManage={canManageConfiguration({ instructorId: actorId, membership }, scope)}
           scopeChoices={choices} onChangeScope={value => { setRevision(null); setSelected(value) }} />
       </div>
+      {displayVisited && <div hidden={!workspaceVisible || module !== 'display'}>
+        <ConfigurationWorkspace key={selected} module={configurationModules.display} Editor={DisplayEditor}
+          historyView={section === 'history' && module === 'display'} preview={module === 'display' ? revision : null}
+          onPreview={value => show('display', value)} guards={guards.current}
+          actorId={actorId} scope={scope} canManage={canManageConfiguration({ instructorId: actorId, membership }, scope)}
+          scopeChoices={choices} onChangeScope={value => { setRevision(null); setSelected(value) }} />
+      </div>}
     </section>
   </div>
 }

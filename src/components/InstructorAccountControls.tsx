@@ -39,6 +39,8 @@ interface InstructorAccountControlsProps {
   sessionMembers: SessionMemberRow[]
   runtimeHost: HTMLElement | null
   onStartInstructorSession: (scenario?: InstructorScenarioSnapshot) => Promise<void>
+  onDisplayContext: (context: { actor: string | null; run?: import('../selfDirectedAssignments').SelfDirectedRunStart }) => void
+  displayDefaults?: InstructorScenarioSnapshot['waveformDisplay']
   onAccountConnectionChange?: (connected: boolean) => void
   onDynamicScenarioStarted?: () => void
   onStaticScenarioLoaded?: (name: string) => void
@@ -110,7 +112,7 @@ const MV_RESET_SCENARIO: Omit<InstructorScenarioSnapshot, 'alarmLimits'> = {
   mediaIds: [],
 }
 
-export function InstructorAccountControls({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, simulationPaused, onSimulationPausedChange, speed, setSpeed, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onAccountConnectionChange, onDynamicScenarioStarted, onStaticScenarioLoaded, onScenarioDiagnosticChange, scenarioActionEvent = null }: InstructorAccountControlsProps) {
+export function InstructorAccountControls({ role, sessionId, currentScenario, sessionAlarms, readTransition, onLoadScenario, simulationPaused, onSimulationPausedChange, speed, setSpeed, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onDisplayContext, displayDefaults, onAccountConnectionChange, onDynamicScenarioStarted, onStaticScenarioLoaded, onScenarioDiagnosticChange, scenarioActionEvent = null }: InstructorAccountControlsProps) {
   const accountChangeLocked = role !== 'standalone'
   const accountAuth = useInstructorAccountAuth({ locked: accountChangeLocked })
   const account = accountAuth.account
@@ -187,6 +189,10 @@ export function InstructorAccountControls({ role, sessionId, currentScenario, se
 
   const scenarioRuntime = useEduventInstructorScenarioRuntime({ role, sessionId, instructorId: account?.id ?? null, checking: accountAuth.checking, paused: simulationPaused, setPaused: onSimulationPausedChange, speed, setSpeed, currentScenario, sessionAlarms, readTransition, onLoadScenario, physiologyMeasurements, scenarioElapsedSeconds, sessionMembers, runtimeHost, onStartInstructorSession, onDynamicScenarioStarted, onScenarioDiagnosticChange, scenarioActionEvent })
 
+  useEffect(() => {
+    if (!accountAuth.checking) onDisplayContext({ actor: account?.id ?? null, run: scenarioRuntime.selfDirectedRun ?? undefined })
+  }, [accountAuth.checking, account?.id, scenarioRuntime.selfDirectedRun, onDisplayContext])
+
   useEffect(() => registerSimulationResetHandler(() => {
     if (role === 'candidate') return
     scenarioRuntime.close()
@@ -197,10 +203,10 @@ export function InstructorAccountControls({ role, sessionId, currentScenario, se
       ventilator: { ...MV_RESET_SCENARIO.ventilator },
       patient: { ...MV_RESET_SCENARIO.patient },
       alarmLimits: { ...sessionAlarms.pin.limits },
-      waveformDisplay: { ...MV_RESET_SCENARIO.waveformDisplay },
+      waveformDisplay: { ...(displayDefaults ?? MV_RESET_SCENARIO.waveformDisplay) },
       mediaIds: [],
     }, { pauseSimulation: false, resetScenarioClock: true })
-  }), [role, scenarioRuntime.close, onLoadScenario, onSimulationPausedChange, sessionAlarms.pin])
+  }), [role, scenarioRuntime.close, onLoadScenario, onSimulationPausedChange, sessionAlarms.pin, displayDefaults])
 
   const loadStatic = (preset: InstructorPresetRow) => {
     onLoadScenario(preset.scenario)

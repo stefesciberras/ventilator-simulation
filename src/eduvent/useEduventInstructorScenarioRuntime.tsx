@@ -508,6 +508,7 @@ export function useEduventInstructorScenarioRuntime(options: EduventScenarioRunt
     start,
     close,
     runtimeNode: runtime.error ? <div role="alert">{runtime.error}</div> : options.runtimeHost && runtimePanel ? createPortal(runtimePanel, options.runtimeHost) : runtimePanel,
+    selfDirectedRun,
     selfDirectedError: selfDirected.error,
   }
 }

@@ -80,6 +80,8 @@ export function configurationRepository<Id extends string, T extends object>(
     if (error) {
       if (error.code === 'PGRST202' || error.code === '42883')
         throw new Error('Configuration storage is not installed for this centre. Ask your administrator to apply the Settings migration.')
+      if (module.id === 'display' && error.code === '22023' && error.message === 'Unsupported configuration request')
+        throw new Error('Display storage is not installed. Ask your administrator to apply the Display migration.')
       if (error.code === '42501') throw new Error('Access denied. Check your account and organisation membership.')
       if (error.code === '40001') throw new Error('Another editor changed these settings. Reload to review their changes before saving.')
       throw new Error(error.message || 'Unable to reach configuration storage.')

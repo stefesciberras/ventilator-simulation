@@ -10,7 +10,10 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
       import { createElement, act } from 'react'
       import { createRoot } from 'react-dom/client'
       import { SettingsPage } from './src/settings/SettingsPage.tsx'
+      import { useSessionDisplay } from './src/configuration/useSessionDisplay.ts'
+      import { validDisplayProfile } from './src/configuration/displayPin.mjs'
       import { useSessionAlarms } from './src/configuration/useSessionAlarms.ts'
+      import { organisationDisplay } from './src/configuration/organisationConfiguration.ts'
       import { organisationAlarms } from './src/configuration/organisationAlarms.ts'
       import { applyBannerPriorities } from './src/configuration/alarmPin.ts'
       import { selectDisplayedAlarmKey } from './src/alarms/alarmDisplayPriority.ts'
@@ -18,8 +21,20 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
         window.alarms = useSessionAlarms(product, mode)
         return null
       }
+      function DisplayLesson({ product, role, scope, published }) {
+        window.displayPin = useSessionDisplay({
+          product, role, scope, published, standalone: scope === 'standalone',
+          apply: profile => { window.selection = profile },
+          restore: selection => { window.selection = selection },
+          leave: () => { window.selection = undefined },
+          read: () => window.selection,
+          valid: value => validDisplayProfile(product, value),
+        })
+        return null
+      }
       const root = createRoot(document.querySelector('#root'))
-      Object.assign(window, { act, organisationAlarms, applyBannerPriorities, selectDisplayedAlarmKey,
+      Object.assign(window, { act, organisationDisplay, organisationAlarms, applyBannerPriorities, selectDisplayedAlarmKey,
+        displayLesson: (params, key) => root.render(createElement(DisplayLesson, { ...params, key })),
         lesson: (product, mode, key) => root.render(createElement(Lesson, { product, mode, key })), mount: () => root.render(createElement(SettingsPage)), unmount: () => root.unmount() })
     ` },
     format: 'iife', jsx: 'automatic', platform: 'browser', bundle: true, write: false,
@@ -64,7 +79,7 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
         assert.equal(name, 'edusim_configuration')
         const { p_actor, p_kind, p_scope, p_module, p_schema, p_action,
           p_expected_published, p_expected_draft, p_values, p_target } = args
-        assert.equal(p_module, 'alarms')
+        assert.ok(['alarms', 'display'].includes(p_module))
         actions.push(p_action)
         const { rows } = await query('select public.edusim_configuration($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as data',
           [p_actor, p_kind, p_scope, p_module, p_schema, p_action, p_expected_published, p_expected_draft,
@@ -104,7 +119,7 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
       assert.equal(w.selectDisplayedAlarmKey(ranked, {}, new Set(['apnea', 'spo2Low'])), 'spo2Low')
       assert.equal(ranked[0].priority, 'critical')
       await act(w.mount)
-      assert.equal(find('h1').textContent, 'Configuration v0.5.0.2')
+      assert.equal(find('h1').textContent, 'Configuration v0.5.0.3')
       assert.ok(find("fieldset"), w.document.body.textContent)
       assert.equal(scope().value, centre)
       const nav = find('nav[aria-label="Configuration sections"]')
@@ -121,7 +136,7 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
       await act(() => button('General').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       assert.equal(toggle.getAttribute('aria-expanded'), 'false')
       assert.equal(w.document.activeElement, toggle)
-      for (const section of ['General', 'Display', 'Network', 'Teaching', 'Simulation']) {
+      for (const section of ['General', 'Network', 'Teaching', 'Simulation']) {
         await act(() => toggle.click())
         await click(section)
         assert.equal(active(), section)
@@ -142,6 +157,11 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
       await click('Back to editor')
       assert.equal(actions.length, beforeNavigation, 'navigation must not read or write configuration')
       if (id === instructor) {
+        await click('Display')
+        assert.equal(find('[aria-label="Anaesth display"]').disabled, true)
+        assert.equal(find('[aria-label="Instructor BIS"]').checked, true)
+        assert.equal(find('[aria-label="Candidate BIS"]').checked, false)
+        await click('Alarms')
         assert.equal(find('fieldset').disabled, true)
         assert.equal(button('Publish'), undefined)
         await click('History')
@@ -201,6 +221,43 @@ export async function testSettingsPage({ login, db, owner, instructor, centre })
         await click('Alarms')
         assert.equal(priority().value, '3')
         assert.equal(find('.settings-status strong').textContent, 'Published revision 5')
+        await click('Display')
+        const screen = () => find('[aria-label="Anaesth display"]')
+        const select = label => find('[aria-label="' + label + '"]')
+        const visible = label => [...w.document.querySelectorAll('button')]
+          .find(item => !item.closest('[hidden]') && item.textContent === label)
+        const displayClick = label => act(() => visible(label).click())
+        assert.equal(screen().disabled, false)
+        await act(() => select('Instructor Invasive blood pressure').click())
+        await displayClick('ICU')
+        assert.equal(select('Candidate Temperature').checked, true)
+        assert.equal(select('Instructor Invasive blood pressure').checked, false)
+        await displayClick('MV')
+        await change(select('Instructor third waveform'), 'oesophagealPressure')
+        await change(select('Instructor fourth waveform'), 'volume')
+        assert.equal(select('Candidate fourth waveform').value, 'co2')
+        await click('Alarms')
+        assert.equal(priority().value, '3')
+        await click('Display')
+        assert.equal(select('Instructor fourth waveform').value, 'volume')
+        await displayClick('Save draft')
+        assert.equal((await w.organisationDisplay('mv')).profiles.instructor.third, 'volume')
+        await displayClick('Publish')
+        assert.equal((await w.organisationDisplay('mv')).profiles.instructor.third, 'oesophagealPressure')
+        assert.equal((await w.organisationDisplay('anaesth')).profiles.instructor.invasiveBloodPressure, true)
+        await displayClick('Restore factory defaults')
+        assert.equal(select('Instructor third waveform').value, 'volume')
+        assert.equal(select('Candidate fourth waveform').value, '')
+        await displayClick('Save draft')
+        await displayClick('Publish')
+        await click('History')
+        assert.equal(visible('Roll back')?.disabled, false)
+        await displayClick('Roll back')
+        assert.equal((await w.organisationDisplay('anaesth')).revision, 4)
+        assert.equal((await w.organisationDisplay('anaesth')).profiles.instructor.bis, true)
+        assert.equal((await w.organisationAlarms('mv')).revision, 5)
+        await displayClick('Alarms history')
+        assert.equal(find('.settings-history h3').textContent, 'Alarm revisions (5)')
         await testLessons({ w, act, pin, centre })
       }
     } finally {
@@ -293,5 +350,45 @@ async function testLessons({ w, act, pin, centre }) {
   w.testClient.rpc = async () => ({ error: { code: 'PGRST202' } })
   assert.equal((await w.organisationAlarms('mv')).revision, 0)
   w.testClient.rpc = rpc
+  const show = async (params, fresh = false) => {
+    if (fresh) key++
+    await act(() => w.displayLesson(params, key))
+  }
+  for (const product of ['anaesth', 'icu', 'mv']) {
+    const published = await w.organisationDisplay(product)
+    const instructor = { product, role: 'instructor', scope: 'standalone' }
+    navigation = 'navigate'
+    await show(instructor, true)
+    assert.equal(w.displayPin.revision, 4)
+    assert.deepEqual(w.selection, published.profiles.instructor)
+    const local = product === 'mv' ? { third: 'co2', fourth: null } : { ...w.selection, capnography: true }
+    w.selection = local
+    hide()
+    navigation = 'reload'
+    await show(instructor, true)
+    assert.deepEqual({ ...w.selection }, local)
+    await act(() => w.dispatchEvent(new w.Event('loppjusim:simulation-reset')))
+    assert.deepEqual(w.selection, published.profiles.instructor)
+    for (const mode of ['classroom', 'simulation', 'remote']) {
+      const room = { product, role: 'candidate', scope: mode + ':1', published }
+      await show(room)
+      assert.deepEqual(w.selection, published.profiles.candidate)
+      w.selection = local
+      await show({ ...room, published: { ...published, revision: 5 } })
+      assert.equal(w.displayPin.revision, 4)
+      assert.deepEqual({ ...w.selection }, local)
+      hide()
+      await show(room, true)
+      assert.deepEqual({ ...w.selection }, local)
+      await show({ ...room, role: 'instructor' })
+      assert.deepEqual(w.selection, published.profiles.instructor)
+      await show({ ...room, scope: mode + ':2' })
+      assert.deepEqual(w.selection, published.profiles.candidate)
+      await show({ ...room, scope: mode + ':3', published: undefined })
+      assert.equal(w.displayPin, undefined)
+      assert.equal(w.selection, undefined)
+    }
+  }
+  console.log('Session displays: published profiles, role isolation, reset, refresh, pins and fresh sessions passed.')
   console.log('Session alarms: all products, fresh runs, refresh, reset, role/learner isolation and fallback passed.')
 }

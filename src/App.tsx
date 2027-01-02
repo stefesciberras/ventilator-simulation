@@ -26,7 +26,8 @@ import { SimulationControlFramework } from './components/SimulationControlFramew
 import { useSimulationDisplayControls } from './components/useSimulationDisplayControls'
 import { InteractiveVentilatorStrip, VentilatorModeControl } from './components/InteractiveVentilatorStrip'
 import { Waveform } from './components/Waveform'
-import type { Signal } from './components/Waveform'
+import { useSessionDisplay } from './configuration/useSessionDisplay'
+import { displayFor, validWaveformSelection, waveformOptions, type OptionalWaveform, type WaveformDisplaySettings } from './configuration/display'
 import { advanceSimulation, calculateMeasurements, createSimulationState } from './simulation/engine'
 import { appendScenarioLog, copyDiagnosticSnapshot, copyScenarioLogs, copyScenarioSnapshot } from './diagnostics'
 import type { PatientSettings, Sample, VentilatorSettings } from './simulation/types'
@@ -61,19 +62,6 @@ interface EventMeasurements {
   tidalVolume: number
   respiratoryRate: number
 }
-
-type OptionalWaveform = Extract<Signal, 'volume' | 'co2' | 'oesophagealPressure'>
-
-interface WaveformDisplaySettings {
-  third: OptionalWaveform
-  fourth: OptionalWaveform | null
-}
-
-const waveformOptions: Array<{ value: OptionalWaveform; label: string }> = [
-  { value: 'volume', label: 'Volume' },
-  { value: 'co2', label: 'CO₂' },
-  { value: 'oesophagealPressure', label: 'Oesophageal pressure' },
-]
 
 const waveformConfig: Record<OptionalWaveform, { label: string; unit: string; min: number; max: number; accent: string }> = {
   volume: { label: 'Volume', unit: 'mL', min: 0, max: 900, accent: '#83e28f' },
@@ -153,6 +141,16 @@ function interpolatePatientSettings(from: PatientSettings, to: PatientSettings, 
   }
 }
 
+
+function readWaveforms(): WaveformDisplaySettings {
+  const stored = loadStoredSettings(WAVEFORM_STORAGE_KEY, initialWaveformDisplay)
+  const valid = (value: unknown): value is OptionalWaveform =>
+    value === 'volume' || value === 'co2' || value === 'oesophagealPressure'
+  return {
+    third: valid(stored.third) ? stored.third : 'volume',
+    fourth: valid(stored.fourth) ? stored.fourth : null,
+  }
+}
 
 function FreezeWaveformIcon() {
   return (
@@ -429,15 +427,8 @@ export default function App() {
   })
   const sessionAlarms = useSessionAlarms('mv', new URLSearchParams(location.search).has('assignment') ? 'assignment' : 'local')
   const { limits: alarmLimits, setLimits: setAlarmLimits } = sessionAlarms
-  const [waveformDisplay, setWaveformDisplay] = useState<WaveformDisplaySettings>(() => {
-    const stored = loadStoredSettings(WAVEFORM_STORAGE_KEY, initialWaveformDisplay)
-    const valid = (value: unknown): value is OptionalWaveform =>
-      value === 'volume' || value === 'co2' || value === 'oesophagealPressure'
-    return {
-      third: valid(stored.third) ? stored.third : 'volume',
-      fourth: valid(stored.fourth) ? stored.fourth : null,
-    }
-  })
+  const [displayContext, setDisplayContext] = useState<{ actor: string | null; run?: import('./selfDirectedAssignments').SelfDirectedRunStart }>()
+  const [waveformDisplay, setWaveformDisplay] = useState<WaveformDisplaySettings>(readWaveforms)
   const [scenarioMediaIds, setScenarioMediaIds] = useState<string[]>(() => {
     if (typeof window === 'undefined') return []
     try {
@@ -533,6 +524,27 @@ export default function App() {
     setSimulationSpeed,
   })
 
+  const assignment = new URLSearchParams(location.search).has('assignment')
+  const room = teachingSession.session
+  const displayRole = assignment || teachingSession.role === 'candidate' || (!room && !displayContext?.actor)
+    ? 'candidate' : 'instructor'
+  const displayScope = assignment ? displayContext?.run?.alarmScope ?? null
+    : room ? room.id : !displayContext || new URLSearchParams(location.search).has('session') ? null
+    : JSON.stringify(['standalone', displayContext.actor, new URLSearchParams(location.search).get('scenario')])
+  const stage = dynamicScenarioDiagnostic?.scenario.stages?.[dynamicScenarioDiagnostic.stageIndex]
+  const authoredWaveforms = Boolean(activeStaticScenarioName || (stage && (stage.stageType ?? 'controls') === 'controls' &&
+    (!stage.apply || stage.apply.waveformDisplay)))
+  const displayPin = useSessionDisplay({
+    product: 'mv', role: displayRole, scope: displayScope, standalone: !room && !assignment,
+    published: assignment ? displayContext?.run?.displayDefaults : room?.alarm_settings?.displayDefaults,
+    read: () => waveformDisplay, valid: validWaveformSelection,
+    restore: setWaveformDisplay,
+    apply: (profile, reset) => {
+      if (reset || !authoredWaveforms) setWaveformDisplay(profile)
+    },
+    leave: () => setWaveformDisplay(readWaveforms()),
+  })
+  const defaultWaveforms = useMemo(() => displayPin && displayFor(displayPin, displayRole), [displayPin, displayRole])
   const sharedOxygenFlush = useTeachingSharedOxygenFlush(
     teachingSession.role,
     teachingSession.session?.id ?? null,
@@ -718,7 +730,7 @@ export default function App() {
       if (nextThird === current.third && nextFourth === current.fourth) return current
       return { third: nextThird, fourth: nextFourth }
     })
-  }, [teachingSession.candidateOesophagealPressureAllowed])
+  }, [teachingSession.candidateOesophagealPressureAllowed, waveformDisplay])
 
   const simulationStateRef = useRef(createSimulationState())
   const effectivePatientRef = useRef<PatientSettings>({ ...patient })
@@ -816,7 +828,8 @@ export default function App() {
   }, [teachingSession.candidateAlarmsLocked])
 
   useEffect(() => {
-    eduventPersistence.writeJson('waveform-display', waveformDisplay)
+    // Only the old, unconfigured standalone preference is product-wide.
+    if (!displayPin && !assignment && !room && displayContext) eduventPersistence.writeJson('waveform-display', waveformDisplay)
   }, [waveformDisplay])
 
   useEffect(() => {
@@ -1562,6 +1575,8 @@ export default function App() {
               sessionMembers={teachingSession.members}
               runtimeHost={dynamicScenarioRuntimeHost}
               onStartInstructorSession={startInstructorSession}
+              onDisplayContext={setDisplayContext}
+              displayDefaults={defaultWaveforms}
               onAccountConnectionChange={setInstructorAccountConnected}
               onDynamicScenarioStarted={() => { setActiveStaticScenarioName(null); setControlTab('teaching') }}
               onStaticScenarioLoaded={(name) => { setActiveStaticScenarioName(name); setControlTab('teaching') }}

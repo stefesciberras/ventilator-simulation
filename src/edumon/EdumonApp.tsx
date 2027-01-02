@@ -2,7 +2,8 @@ import { useSimulationMedia } from './useSimulationMedia'
 import { PauseContext, usePauseGate } from '../teaching/pausedActions'
 import { alarmResetLocked } from '../alarms/alarmSessionPolicy'
 import { applyBannerPriorities } from '../configuration/alarmPin'
-import { organisationAlarms } from '../configuration/organisationAlarms'
+import { type DisplayPin } from '../configuration/display'
+import { organisationDefaults } from '../configuration/organisationConfiguration'
 import { useSessionAlarms } from '../configuration/useSessionAlarms'
 import { supabase } from '../session/supabase'
 import { useTeachingClock } from '../teaching/session/useTeachingClock'
@@ -38,7 +39,10 @@ import { LinkedWaveformFreeze } from './linkedWaveforms'
 import { deriveNibpReading } from './EdumonNibpControl'
 import { EdumonVentilatorControl } from './EdumonVentilatorControl'
 import { captureScenarioEvents, restoreScenarioEvents } from './scenarioEvents'
-import { readMonitorVisibility, restoreMonitorVisibility } from './monitorVisibility'
+import { useSessionDisplay } from '../configuration/useSessionDisplay'
+import { setMonitorProfile } from './displayDefaults'
+import { factoryDisplay } from '../configuration/displayPin.mjs'
+import { readMonitorVisibility, restoreMonitorVisibility, validMonitorVisibility } from './monitorVisibility'
 import { getCachedEdusimActionDefinition } from './actionLibrary'
 import { ANAESTH_SCENARIO_MONITORING_CONTROLS } from './scenarioMonitoring'
 import { setV2MonitorDisplayAuthority } from './monitorDisplayActions'
@@ -511,7 +515,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     if (connection?.ended) sessionAlarms.leave()
   }, [connection?.ended, sessionAlarms.leave])
   const teachingHost = module.id === 'ana' ? edumonAnaTeachingHost : edumonIcuTeachingHost
-  const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ alarmDefaults: sessionAlarms.pin, patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits: legacyAlarmLimits.restore(alarmLimits), resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent, sessionAlarms.pin])
+  const [displayDefaults, setDisplayDefaults] = useState<DisplayPin<'anaesth' | 'icu'>>()
+  const displayRoom = useRef<string | undefined>(undefined)
+  const sharedTeachingState = useMemo<EdumonTeachingState>(() => ({ displayDefaults, alarmDefaults: sessionAlarms.pin, patient: patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits: legacyAlarmLimits.restore(alarmLimits), resetRevision, lastActionId: scenarioActionEvent?.actionId ?? null, actionSequence: scenarioActionEvent?.sequence ?? 0, actionSimulationTime: scenarioActionEvent?.simulationTime ?? null }), [patientState, patientTransitionSeconds, simulationPaused, simulationSpeed, alarmLimits, resetRevision, scenarioActionEvent, sessionAlarms.pin, displayDefaults])
   const teachingSession = useProductTeachingSession<EdumonTeachingState>({
     productId: teachingHost.appId,
     discoverRecovery: !v2PreviewEnabled && !link,
@@ -521,11 +527,17 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     logCompletedAlarmAdjustments: productId === 'anaesth' && !v2PreviewEnabled,
     state: sharedTeachingState,
     prepareSessionState: async state => {
-      const alarmDefaults = await organisationAlarms(productId)
-      return { ...state, alarmDefaults, alarmLimits: legacyAlarmLimits.restore(alarmDefaults.limits) }
+      const { alarmDefaults, displayDefaults } = await organisationDefaults(productId)
+      return { ...state, displayDefaults, alarmDefaults, alarmLimits: legacyAlarmLimits.restore(alarmDefaults.limits) }
     },
-    onSessionAlarms: (id, role, state) => sessionAlarms.enter('teaching:' + id + ':' + role, state.alarmDefaults),
-    onSessionAlarmsCleared: sessionAlarms.leave,
+    onSessionAlarms: (id, role, state) => {
+      if (displayRoom.current !== id) {
+        displayRoom.current = id
+        setDisplayDefaults(state.displayDefaults)
+      }
+      sessionAlarms.enter('teaching:' + id + ':' + role, state.alarmDefaults)
+    },
+    onSessionAlarmsCleared: () => { displayRoom.current = undefined; setDisplayDefaults(undefined); sessionAlarms.leave() },
     mergeCandidateState: (localState, instructorState) => ({
       ...instructorState,
       alarmLimits: localState.alarmLimits,
@@ -1052,9 +1064,33 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     recover: !stageKey || recoveredStage.current === stageKey,
   }
 
+  const displayRole = assignment || candidateLocked || (!teachingSession.session && !instructorAuthenticated)
+    ? 'candidate' : 'instructor'
+  const displayScope = link || v2PreviewEnabled || pendingBis || (learnerSession && !learner) ? null
+    : assignment ? selfDirected.run?.alarmScope ?? null
+    : teachingSession.session ? JSON.stringify([teachingSession.session.id, learner])
+    : accountAuth.checking || params.has('session') ? null
+    : JSON.stringify(['standalone', accountAuth.account?.id, params.get('scenario')])
+  const stage = scenarioRuntime.scenario?.stages[scenarioRuntime.stageIndex]
+  const authoredDisplays = productId === 'anaesth' && stage ? ANAESTH_SCENARIO_MONITORING_CONTROLS
+    .filter(c => typeof stage.snapshot.monitoring?.[c.key] === 'boolean' &&
+      (!stage.appliedVariableIds || stage.appliedVariableIds.includes(c.id))).map(c => c.actionId) : []
+  const displayPin = useSessionDisplay({
+    product: productId, role: displayRole, scope: displayScope,
+    standalone: !assignment && !teachingSession.session,
+    published: assignment ? selfDirected.run?.displayDefaults : displayDefaults,
+    read: readMonitorVisibility, valid: validMonitorVisibility,
+    restore: saved => restoreMonitorVisibility(saved, monitorDefinitions(module.id), authoredDisplays),
+    apply: (profile, reset) => {
+      if (reset) queueMicrotask(() => setMonitorProfile(profile))
+      else setMonitorProfile(profile, authoredDisplays)
+    },
+    leave: () => setMonitorProfile(factoryDisplay()[productId].candidate, authoredDisplays),
+  })
+
   // The display shares the accepted run identity, not the numerical BIS
   // payload. Linked roles already use the same reader through candidateMonitor.
-  useLocalCheckpoint(!pendingBis && bisScope ? 'loppjusim.local-monitor:' + bisScope : null,
+  useLocalCheckpoint(!pendingBis && bisScope && !displayPin ? 'loppjusim.local-monitor:' + bisScope : null,
     readMonitorVisibility, saved => {
       if (stageKey && recoveredStage.current !== stageKey) return
       const stage = scenarioRuntime.scenario?.stages[scenarioRuntime.stageIndex]
@@ -1378,6 +1414,7 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
               bisSource={bisSource}
               localRecoveryTime={localRecoveryTime}
               simulation={connection?.simulation}
+              configuredDisplay={Boolean(displayPin || connection?.simulation.localMonitor?.configured)}
               simulationFiSevo={link ? {
                 role: link.role,
                 value: patientState.anaestheticGases?.fiSevoPercent ?? 0,

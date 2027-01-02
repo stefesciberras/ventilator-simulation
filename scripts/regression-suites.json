@@ -4,6 +4,7 @@
     "mv-transition-recovery-regression.mjs",
     "settings-database-regression.mjs",
     "configuration-regression.mjs",
+    "display-configuration-regression.mjs",
     "session-clock-regression.mjs",
     "teaching-join-regression.mjs",
     "session-v3-join-regression.mjs",

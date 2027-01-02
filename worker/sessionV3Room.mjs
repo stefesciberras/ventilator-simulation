@@ -1,3 +1,4 @@
+import { displayFor, validDisplayPin } from '../src/configuration/displayPin.mjs'
 import { validMonitorPin } from '../src/configuration/monitorPin.mjs'
 import { MONITOR_LEASE_MS as instructorLease } from '../src/core/sessionV3Lease.mjs'
 import { readClock, recordClock, validClockRequest } from './sessionV3Clock.mjs'
@@ -89,6 +90,8 @@ export class SessionV3Room {
       return reply({ error: 'Invalid scenario request.' }, 400)
     if (input.candidateDisplay !== undefined && (action !== 'publish' || !validDisplayRequest(input.candidateDisplay)))
       return reply({ error: 'Invalid candidate display request.' }, 400)
+    if (input.displayDefaults !== undefined && (action !== 'start' || !validDisplayPin('anaesth', input.displayDefaults)))
+      return reply({ error: 'Invalid display defaults' }, 400)
     if (input.alarmDefaults !== undefined && (action !== 'start' || !validMonitorPin('anaesth', input.alarmDefaults)))
       return reply({ error: 'Invalid alarm defaults.' }, 400)
     if (!validClockRequest(action, input)) return reply({ error: 'Invalid clock request.' }, 400)
@@ -128,6 +131,7 @@ export class SessionV3Room {
         if (action === 'resume') return reply({ session: null })
         this.grant = undefined
         room = { session: secret(), expires: now + roomLifetime, watch: secret(), candidate: null, revision: 0 }
+        if (input.displayDefaults) room.displayDefaults = input.displayDefaults
         if (input.alarmDefaults) {
           room.alarmDefaults = input.alarmDefaults
           room.alarmLimits = { revision: 1, values: room.alarmDefaults.limits }
@@ -216,6 +220,7 @@ export class SessionV3Room {
           const clockRecovering = input.clockRevision !== undefined ? room.controller?.restoringClock : undefined
           return reply({ online, scenario, interventions, nibp, tof, alarmLimits, clockRecovering,
             candidateDisplay: online && room.candidateDisplay?.revision ? room.candidateDisplay : undefined,
+            displayDefaults: room.displayDefaults && { revision: room.displayDefaults.revision, profile: displayFor(room.displayDefaults, 'candidate') },
             alarmDefaults: input.alarmLimits?.revision === 0 ? room.alarmDefaults : undefined,
             clock: online && !clockRecovering && input.clockRevision !== undefined &&
               input.clockRevision !== room.clock?.revision ? readClock(room, now) : undefined,
@@ -245,7 +250,8 @@ export class SessionV3Room {
         // A new controller also fences requests issued against the old page.
         if (room.snapshot) room.sequence++
         await this.storage.put('room', room)
-        return reply({ writer, alarmDefaults: room.alarmDefaults, clock: readClock(room, now, true), sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
+        return reply({ writer, alarmDefaults: room.alarmDefaults,
+          displayDefaults: room.displayDefaults && { revision: room.displayDefaults.revision, profile: displayFor(room.displayDefaults, 'instructor') }, clock: readClock(room, now, true), sequence: room.sequence ?? 0, snapshot: room.snapshot, alarmLimits: room.alarmLimits })
       }
       if (action === 'publish') {
         if (!room.controller || typeof input.writer !== 'string' || !key.test(input.writer) ||

@@ -1,3 +1,4 @@
+import { validDisplayProfile, type MonitorProfile } from '../configuration/displayPin.mjs'
 import { anaesthClockChannel, type AnaesthClock } from './anaesthClock'
 import { onSessionWake } from '../core/sessionLifecycle'
 import { MONITOR_LEASE_MS } from '../core/sessionV3Lease.mjs'
@@ -43,8 +44,9 @@ function applySetting(patient: MonitorPatientState, change: SimulationSetting) {
   return change.setting === 'fiSevo' ? withFiSevo(patient, change.value) : applyVentilatorRequest(patient, change)
 }
 
-type Status = { scenario?: ScenarioState; scenarioBusy?: boolean; candidateDisplay?: CandidateDisplay; tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
-type Update = { scenario?: ScenarioState; candidateDisplay?: CandidateDisplay; alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
+type RoomDisplay = { revision: number; profile: MonitorProfile }
+type Status = { displaySession?: string; displayDefaults?: RoomDisplay; scenario?: ScenarioState; scenarioBusy?: boolean; candidateDisplay?: CandidateDisplay; tof?: LinkedTof['state']; nibp?: LinkedNibp['state']; generation?: number; pendingFiSevo?: number; message: string; ready: boolean; ended?: boolean; requested?: SimulationSetting; revision?: number }
+type Update = { displayDefaults?: RoomDisplay; scenario?: ScenarioState; candidateDisplay?: CandidateDisplay; alarmDefaults?: unknown; clock?: ClockAnchor; clockRequested?: boolean; clockRecovering?: boolean; clockRevision?: number; clockGeneration?: number; alarmLimits?: AlarmLimitsReply; tof?: TofReply; nibp?: NibpState; sequence: number; snapshot?: AnaesthSnapshot; interventions?: ExchangeReply }
 
 export function useAnaesthConnection(link: SimulationLink | null, settings: AnaesthSnapshot,
   apply: (next: AnaesthSnapshot, initial: boolean) => void, pause: () => void,
@@ -70,7 +72,7 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     const connection = connectAnaesth(link, () => current.current, next => {
       setStatus(previous => previous.message === next.message && previous.ready === next.ready && previous.ended === next.ended &&
         previous.scenario === next.scenario && previous.scenarioBusy === next.scenarioBusy &&
-        previous.candidateDisplay === next.candidateDisplay &&
+        previous.candidateDisplay === next.candidateDisplay && previous.displayDefaults === next.displayDefaults && previous.displaySession === next.displaySession &&
         previous.tof === next.tof && previous.nibp === next.nibp && previous.generation === next.generation && previous.pendingFiSevo === next.pendingFiSevo && previous.requested === next.requested && previous.revision === next.revision
         ? previous : next)
     })
@@ -122,7 +124,8 @@ export function useAnaesthConnection(link: SimulationLink | null, settings: Anae
     return Boolean(ok)
   }, [link])
   const localMonitor = useMemo(() => link && status.generation !== undefined
-    ? candidateMonitor(link.room, status.generation, link.role) : undefined, [link, status.generation])
+    ? candidateMonitor(link.room, status.generation, link.role, status.displayDefaults, status.displaySession)
+    : undefined, [link, status.generation, status.displayDefaults, status.displaySession])
   useEffect(() => {
     if (localMonitor && actions) return localMonitor.attach(actions.definitions)
   }, [localMonitor, actions])
@@ -200,11 +203,16 @@ export function connectAnaesth(link: SimulationLink, current: () => {
     values => current().applyAlarmLimits?.(values), simulationAlarmLog(link))
   const tof = createTofChannel(link.role)
   const nibp = createNibpChannel(instructor ? index => current().sampleNibp?.(index) : undefined)
+  let displayDefaults: RoomDisplay | undefined
+  const acceptDisplay = (value?: RoomDisplay) => {
+    if (!displayDefaults && value && Number.isSafeInteger(value.revision) && value.revision > 0 &&
+        validDisplayProfile('anaesth', value.profile)) displayDefaults = value
+  }
   let lastStatus: Status = { message: 'Connecting…', ready: false }
   const update = (message: string, ready = false, ended = false) => {
     const latest = queued.get('fiSevo') ?? proposal?.change
     const pendingFiSevo = latest?.setting === 'fiSevo' ? latest.value : undefined
-    lastStatus = { message, ready, ended, scenario: scenario.state, scenarioBusy: scenario.busy, candidateDisplay: display.current, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
+    lastStatus = { message, ready, ended, displayDefaults, displaySession: displayDefaults && interventions?.session, scenario: scenario.state, scenarioBusy: scenario.busy, candidateDisplay: display.current, tof: tof.state, nibp: nibp.state, generation: interventions?.generation, pendingFiSevo, requested: proposal?.change ?? queued.values().next().value, revision: sequence }
     onStatus(lastStatus)
   }
   const stop = () => {
@@ -248,6 +256,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
         if (!writer) {
           const result = await request<Update & { writer: string }>('attach', { session: link.session }, true)
           if (signal.aborted) return
+          acceptDisplay(result.displayDefaults)
           writer = result.writer
           clock?.attach(result)
           sequence = result.sequence
@@ -391,6 +400,7 @@ export function connectAnaesth(link: SimulationLink, current: () => {
           initial = false
         }
         running = true
+        acceptDisplay(result.displayDefaults)
         display.receive(result.candidateDisplay)
         scenario.receive(result.scenario, display.current, received?.paused)
         nibp.receive(result.nibp)
