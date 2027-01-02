@@ -101,7 +101,8 @@ function restore(document: ExecutionDocument, key: string, caps: ScenarioCapabil
   if (version !== 1 || saved.key !== key || !Number.isSafeInteger(visit) || visit < 0 || visit > commandIds.length ||
       typeof complete !== 'boolean' ||
       facts.some(f => !supportedObservation(f, caps) || !allowedActors.includes(f.actor)) ||
-      media.some(m => stage?.kind !== 'media' || !['media-ended', 'media-acknowledged'].includes(m)) ||
+      media.some(m => stage?.kind !== 'media' || (m === 'media-ended' && stage.media?.mediaKind !== 'video') ||
+        !['media-ended', 'media-acknowledged'].includes(m)) ||
       new Set(media).size !== media.length || (!visit && (answers.length || facts.length)) ||
       !commandIds.every(validId) || new Set(commandIds).size !== commandIds.length ||
       (visit === 0 ? stageId !== null || commandIds.length !== 0 || complete : !stage) ||
@@ -206,7 +207,8 @@ export function createScenarioExecution(
         }
         case 'media-ended':
         case 'media-acknowledged':
-          if (stage.kind !== 'media' || (instructor && mode !== 'standalone') || next.media.includes(command.kind)) return null
+          if (stage.kind !== 'media' || (command.kind === 'media-ended' && stage.media?.mediaKind !== 'video') ||
+              (instructor && mode !== 'standalone') || next.media.includes(command.kind)) return null
           next.media.push(command.kind)
           evaluate = true
           break

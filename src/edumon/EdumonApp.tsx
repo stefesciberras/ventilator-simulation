@@ -1,3 +1,4 @@
+import { useSimulationMedia } from './useSimulationMedia'
 import { PauseContext, usePauseGate } from '../teaching/pausedActions'
 import { alarmResetLocked } from '../alarms/alarmSessionPolicy'
 import { applyBannerPriorities } from '../configuration/alarmPin'
@@ -803,7 +804,9 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
     : linked && !following ? { ...scenarioBinding, simulation } : undefined, Boolean(link))
   const { record } = scenarioRuntime
   const state = connection?.scenario
-  const candidateView = following && linked ? state?.view : undefined
+  const candidateView = following && linked && !(connection?.ended && state?.view?.media) ? state?.view : undefined
+  const mediaContent = scenarioRuntime.stage?.content
+  const candidateMedia = useSimulationMedia(link, connection, record, mediaContent?.kind === 'media' ? mediaContent.media : undefined)
   const [panelKey, setPanelKey] = useState(0)
   useEffect(() => {
     if (!connection || !simulation?.ready || !record || !scenarioRuntime.scenario ||
@@ -1108,9 +1111,10 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
   const sessionPanel = connection ? <section className="simulation-lobby">
     <strong>Simulation · {following ? 'Candidate' : 'Instructor'}</strong>
     <p role="status">{connection.message}</p>
-    {linked && state?.view && (!following || (candidateView?.question && !state.answer && !candidateView.answered)) &&
+    {linked && state?.view && (!following || (candidateView?.question && !state.answer && !candidateView.answered) ||
+      (candidateView?.media && !candidateView.complete)) &&
       <button type="button" onClick={() => { setPanelKey(key => key + 1); setTopPanel(null) }}>
-        {following ? 'Show question' : 'Show scenario'}
+        {following ? candidateView?.media ? 'Show media' : 'Show question' : 'Show scenario'}
       </button>}
     {linked && !following && state?.view && <button type="button" disabled={!simulation?.ready} onClick={stopLinkedScenario}>End scenario</button>}
     <a href={lobby}>Return to simulation lobby</a>
@@ -1412,9 +1416,20 @@ function EdumonMonitor({ module, link }: { module: EdumonModuleDefinition; link:
         complete={candidateView.complete}
         content={candidateView.question ? { kind: 'question', question: {
           ...candidateView.question, kind: 'poll', correctOptionId: null, explanation: null,
+        } } : candidateView.media ? { kind: 'media', media: {
+          title: candidateView.media.title, mediaKind: candidateView.media.kind, storagePath: '', mimeType: '',
         } } : undefined}
-        standalone={{ visit: state.visit, answerId: state.answer ?? candidateView.answered, mediaAcknowledged: false,
-          answer: async id => connection?.simulationScenario.answer(id) ?? false, media: async () => false }}
+        standalone={{ runId: state.runId, visit: state.visit, answerId: state.answer ?? candidateView.answered,
+          mediaAcknowledged: candidateView.mediaAcknowledged || state.mediaResponse === 'acknowledged',
+          mediaEnded: candidateView.mediaEnded || state.mediaResponse === 'ended',
+          mediaPosition: candidateMedia?.position, saveMediaPosition: candidateMedia?.savePosition,
+          delivery: candidateMedia && {
+            load: candidateMedia.load, available: state.mediaAvailable,
+            busy: !connection?.ready || Boolean(connection?.scenarioBusy || state.mediaResponse),
+            retry: () => connection?.simulationScenario.media('retry'),
+          },
+          answer: async id => connection?.simulationScenario.answer(id) ?? false,
+          media: async event => connection?.simulationScenario.media(event) ?? false }}
       />}
       {scenarioRuntime.error && <div role="alert">{scenarioRuntime.error}</div>}
       {scenarioRuntime.scenario && scenarioRuntime.stage && scenarioRuntime.status !== 'idle' && (

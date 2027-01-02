@@ -293,6 +293,8 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
   ) => {
     const key = keyFor()
     const simulation = bindingRef.current?.simulation
+    if (simulation && (intent.kind === 'media-ended' || intent.kind === 'media-acknowledged') &&
+        simulation.response?.kind !== intent.kind) return false
     if (simulation && intent.kind === 'answer' && (simulation.response?.kind !== 'answer' ||
         simulation.response.optionId !== intent.optionId)) return false
     if (linked && (!simulation?.ready || (intent.kind !== 'start' && (!record || !simulation.current(record))))) return false
@@ -318,10 +320,10 @@ export function useTeachingScenarioRuntime<TSnapshot, TTrigger, TContext>(
       const index = result.entry ? definition.stages.findIndex(item => item.id === result.to) : stageIndex
       if (index < 0 || !definition.stages[index]) throw new Error('Invalid stage destination.')
       if (simulation) {
-        const response = intent.kind === 'answer'
+        const response = intent.kind === 'answer' || intent.kind === 'media-ended' || intent.kind === 'media-acknowledged'
         next.revision = result.entry || result.complete || response ? simulation.revision + 1 : record?.revision
       }
-      if (result.entry || result.complete || (simulation && intent.kind === 'answer')) {
+      if (result.entry || result.complete || (simulation && ['answer', 'media-ended', 'media-acknowledged'].includes(intent.kind))) {
         next.receipt = { id: result.id, from: result.from, to: result.to, visit: result.visit, time, intent: result.intent }
       }
       if (!next.receipt) next.receipt = record?.receipt

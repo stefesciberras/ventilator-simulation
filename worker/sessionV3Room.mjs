@@ -5,7 +5,7 @@ import { validCode, codeDirectory, requestLifetime } from './sessionV3Codes.mjs'
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
 import { exchangeTof, validTof } from './sessionV3Tof.mjs'
-import { publishScenario, followScenario, scenarioSettings, validScenario } from './sessionV3Scenario.mjs'
+import { publishScenario, followScenario, scenarioSettings, validScenario, same } from './sessionV3Scenario.mjs'
 import { publishDisplay, validDisplayRequest } from './sessionV3Display.mjs'
 import { exchangeNibp, validNibp } from './sessionV3Nibp.mjs'
 import { validSnapshot, validSetting, settingValue } from '../src/session-management/anaesthSnapshot.mjs'
@@ -66,7 +66,10 @@ export class SessionV3Room {
   async alarm() {
     await this.state.blockConcurrencyWhile(async () => {
       const room = await this.storage.get('room')
-      if (room && room.expires <= Date.now()) await this.storage.delete('room')
+      if (room && room.expires <= Date.now()) {
+        this.grant = undefined
+        await this.storage.delete('room')
+      }
       const directory = await this.storage.get('directory')
       if (directory && directory.until <= Date.now()) await this.storage.delete('directory')
     })
@@ -77,7 +80,12 @@ export class SessionV3Room {
     const input = await request.json()
     if (['reserve-code', 'lookup-code', 'limit-code'].includes(action))
       return codeDirectory(this.state, action, input)
-    if (input.scenario !== undefined && (!['publish', 'follow'].includes(action) || !validScenario(input.scenario, action === 'publish')))
+    if (action === 'media') {
+      const cursor = input.scenario
+      if (!cursor || !validScenario({ ...cursor, media: 'retry' }, false) ||
+          Object.keys(cursor).length !== 4 || Object.keys(input).some(k => !['room','claim','scenario'].includes(k)))
+        return reply({ error: 'Invalid scenario media request.' }, 400)
+    } else if (input.scenario !== undefined && (!['publish', 'follow'].includes(action) || !validScenario(input.scenario, action === 'publish')))
       return reply({ error: 'Invalid scenario request.' }, 400)
     if (input.candidateDisplay !== undefined && (action !== 'publish' || !validDisplayRequest(input.candidateDisplay)))
       return reply({ error: 'Invalid candidate display request.' }, 400)
@@ -98,6 +106,7 @@ export class SessionV3Room {
       const now = Date.now()
       let room = await this.storage.get('room')
       if (room && now >= room.expires) {
+        this.grant = undefined
         await this.storage.delete('room')
         room = null
       }
@@ -117,6 +126,7 @@ export class SessionV3Room {
       if (action === 'resume' || action === 'start') {
         if (room) return reply({ ...summary(room), watch: room.watch, room: this.state.id.toString(), code: room.pairing?.code })
         if (action === 'resume') return reply({ session: null })
+        this.grant = undefined
         room = { session: secret(), expires: now + roomLifetime, watch: secret(), candidate: null, revision: 0 }
         if (input.alarmDefaults) {
           room.alarmDefaults = input.alarmDefaults
@@ -135,11 +145,22 @@ export class SessionV3Room {
         const claim = await digest(input.claim)
         const rejected = admit(room, claim, now)
         if (rejected) return rejected
+        if (!room.scenario) this.grant = undefined
         await this.storage.put('room', room)
         return reply({ joined: true, name: room.candidate.name })
       }
       if (['request-code', 'code-status', 'cancel-code'].includes(action))
         return this.candidateCode(room, action, input, now)
+      if (action === 'media') {
+        // A read never joins, renews a lease, restores a suspended tab or changes state.
+        if (typeof input.claim !== 'string' || !key.test(input.claim) || !room.candidate || await digest(input.claim) !== room.candidate.claim ||
+            !(room.candidate.monitorUntil > now) || !(room.controller?.until > now) ||
+            !same(input.scenario, room.scenario)) return gone()
+        const delivery = this.delivery(room, now)
+        if (!delivery?.url) return reply({ error: 'Media unavailable.' }, 404)
+        // This response is internal to the gateway. Never forward the signed URL to a client.
+        return reply({ url: delivery.url, kind: room.scenario.view.media.kind })
+      }
       if (action === 'heartbeat' || action === 'leave' || action === 'follow') {
         if (typeof input.claim !== 'string' || !key.test(input.claim)) return gone()
         const claim = await digest(input.claim)
@@ -171,7 +192,11 @@ export class SessionV3Room {
             // exchange. Until then a returning follower uses the last anchor.
             if (input.clockRevision === 0) room.clockRequested = true
             interventions = exchange(room, input.interventions, 'candidate')
-            scenario = followScenario(room, input.scenario)
+            const delivery = this.delivery(room, now)
+            if (input.scenario?.media === 'retry' && same(room.scenario, input.scenario) && delivery?.url === null)
+              this.grant = undefined
+            scenario = followScenario(room, input.scenario, delivery)
+            if (scenario?.view?.media) scenario.mediaAvailable = this.grant && Boolean(this.grant.url)
             nibp = exchangeNibp(room, room.snapshot?.paused && input.nibp ? { revision: input.nibp.revision } : input.nibp, now)
             if (input.tof) tof = exchangeTof(room, input.tof, now, false)
             alarmLimits = exchangeAlarmLimits(room, input.alarmLimits, false)
@@ -182,6 +207,7 @@ export class SessionV3Room {
           room.leftClaim = claim
           delete room.candidateDisplay
           delete room.scenario
+          this.grant = undefined
           room.candidate = null
         } else room.candidate.until = now + lease
         await this.storage.put('room', room)
@@ -250,6 +276,14 @@ export class SessionV3Room {
         const interventions = exchange(room, input.interventions, 'instructor')
         const candidateDisplay = publishDisplay(room, input.candidateDisplay, now)
         const scenario = publishScenario(room, input.scenario, now)
+        const grant = input.scenario
+        if (grant?.mediaUrl !== undefined && scenario?.view?.media && !scenario.view.complete &&
+            same(grant, scenario) && grant.revision === scenario.revision && room.candidate?.monitorUntil > now) {
+          const { scope, generation, runId, visit } = grant
+          this.grant = { cursor: { scope, generation, runId, visit }, url: grant.mediaUrl, expires: now + 240000 }
+        }
+        const delivery = this.delivery(room, now)
+        if (scenario?.view?.media) scenario.mediaAvailable = delivery && Boolean(delivery.url)
         // A reset is a generation boundary, even when the target itself is
         // unchanged. A new monitor must never recover a pre-reset ramp.
         if (interventions?.reset) {
@@ -276,6 +310,7 @@ export class SessionV3Room {
         return this.invite(room)
       }
       if (action === 'end') {
+        this.grant = undefined
         await this.storage.delete('room')
         await this.storage.deleteAlarm()
         return reply({ session: null })
@@ -325,13 +360,25 @@ export class SessionV3Room {
       if (action === 'approve-code') {
         const rejected = admit(room, request.claim, now)
         if (rejected) return rejected
+        if (!room.scenario) this.grant = undefined
       } else delete room.pairing.request
     }
     await this.storage.put('room', room)
     return reply({ ...summary(room), code: room.pairing?.code })
   }
 
+  // A grant belongs to this live room instance, never to the durable record.
+  // An eviction, new visit or expired grant requests a fresh instructor lookup.
+  delivery(room, now) {
+    const state = room.scenario
+    if (!state?.view?.media || state.view.complete || !same(this.grant?.cursor, state) ||
+        state.scope !== room.candidateDisplay?.scope || state.generation !== room.candidateDisplay?.generation ||
+        this.grant.expires <= now) this.grant = undefined
+    return this.grant
+  }
+
   async invite(room) {
+    this.grant = undefined
     const ticket = secret()
     room.revision++
     room.ticket = await digest(ticket)

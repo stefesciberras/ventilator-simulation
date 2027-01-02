@@ -1,3 +1,4 @@
+import { signedCaseMedia, caseMediaTypes, caseMediaLimit } from '../src/session-management/scenarioMedia.mjs'
 import { AuthClient } from '@supabase/supabase-js'
 import { fetchSigningKeys, issuer } from './sessionV3SigningKeys.mjs'
 import { newCode, validCode } from './sessionV3Codes.mjs'
@@ -14,7 +15,7 @@ type Rooms = {
 }
 
 const hostActions = new Set(['resume', 'start', 'replace', 'end', 'attach', 'issue-code', 'approve-code', 'decline-code'])
-const guestActions = new Set(['observe', 'join', 'heartbeat', 'leave', 'publish', 'follow', 'request-code', 'code-status', 'cancel-code'])
+const guestActions = new Set(['observe', 'join', 'heartbeat', 'leave', 'publish', 'follow', 'request-code', 'code-status', 'cancel-code', 'media'])
 const key = /^[a-f0-9]{64}$/
 const fail = (status: number, error: string) => Response.json({ error }, {
   status, headers: { 'cache-control': 'no-store' },
@@ -73,6 +74,8 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   if (request.headers.get('content-type')?.split(';')[0] !== 'application/json') return fail(415, 'JSON required')
   const input = await readBody(request, action).catch(() => null)
   if (!input) return fail(400, 'Invalid request')
+  if (action === 'media' && Object.keys(input).some(k => !['room','claim','scenario'].includes(k)))
+    return fail(400, 'Invalid scenario media request')
   if (input.candidateDisplay !== undefined && action !== 'publish') return fail(400, 'Invalid candidate display request')
   if (input.resume !== undefined && (action !== 'heartbeat' || typeof input.resume !== 'boolean'))
     return fail(400, 'Invalid resume request')
@@ -150,6 +153,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     const response = await rooms.get(id).fetch(new Request('https://room.internal/' + action, {
       method: 'POST', body: JSON.stringify(fields),
     }))
+    if (action === 'media' && response.ok) return await serveScenarioMedia(response, request.signal)
     return response.status >= 500 ? roomFailure(action) : response
   } catch {
     return roomFailure(action)
@@ -162,6 +166,26 @@ function directory(rooms: Rooms, name: string, action: string, data = {}) {
   return rooms.get(id).fetch(new Request('https://room.internal/' + action, {
     method: 'POST', body: JSON.stringify(data),
   }))
+}
+
+// Do not return or log the private location. The room validates the live
+// claim and visit before the gateway makes a bounded, credential-free fetch.
+async function serveScenarioMedia(grant: Response, signal: AbortSignal) {
+  const { url, kind } = await grant.json() as { url: string; kind: string }
+  if (!signedCaseMedia(url) || !['image','video'].includes(kind)) return fail(404, 'Media unavailable')
+  const upstream = await fetch(url, { signal, redirect: 'error', cache: 'no-store', credentials: 'omit',
+    referrerPolicy: 'no-referrer' })
+  const type = upstream.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  const length = Number(upstream.headers.get('content-length'))
+  if (!upstream.ok || !upstream.body || !type || !caseMediaTypes.includes(type) || !type.startsWith(kind + '/') ||
+      !Number.isSafeInteger(length) || length < 1 || length > caseMediaLimit) {
+    await upstream.body?.cancel()
+    return fail(404, 'Media unavailable')
+  }
+  return new Response(upstream.body, { headers: {
+    'content-type': type, 'content-length': String(length), 'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+  } })
 }
 
 // Log only the operation and stage, never headers, room IDs, tokens or exception text.

@@ -54,7 +54,7 @@ export function standaloneRun<S, T>(binding: StandaloneBinding<S, T>, definition
   const commit = (intent: StandaloneIntent, automatic?: (t: ExecutionTrigger) => boolean, accepted?: Fact[]) => {
     const current = execution.checkpoint()
     const sequence = current.commandIds.length + 1
-    const learner = simulation && intent.kind === 'answer'
+    const learner = simulation && (intent.kind === 'answer' || intent.kind === 'media-ended' || intent.kind === 'media-acknowledged')
     return execution.commit(learner ? simulation.learnerId : instructorId, {
       ...intent, key: execution.key, sequence, visit: current.visit, id: scope.runId + ':' + sequence,
     }, automatic, accepted)
@@ -125,13 +125,20 @@ export function logStage(record: StandaloneRecord, name: string) {
   if (!receipt || fetchStandaloneSessionLogEntries(record.scope.product).some(row => row.details.scenarioCommandId === receipt.id)) return
   const { from, to, intent, visit, time, id } = receipt
   const answerOnly = intent === 'answer' && from === to && !record.checkpoint.complete
+  // A media response can be one part of an all-of path. Recording it as
+  // a stage entry would imply that the clinical stage was applied twice.
+  const mediaOnly = !record.checkpoint.complete && record.checkpoint.media.includes(intent)
+  const event = answerOnly ? 'answered' : mediaOnly ? intent : record.checkpoint.complete ? 'completed' : 'stage_committed'
+  const label = answerOnly ? 'Answer submitted' : mediaOnly
+    ? intent === 'media-ended' ? 'Video finished' : 'Media acknowledged'
+    : (from ? from + ' → ' : '') + to
   const log = () => recordSessionLogEvent({
-    category: 'scenario', eventType: 'scenario.' + (answerOnly ? 'answered' : record.checkpoint.complete ? 'completed' : 'stage_committed'),
-    label: name + ' · ' + (answerOnly ? 'Answer submitted' : (from ? from + ' → ' : '') + to),
+    category: 'scenario', eventType: 'scenario.' + event,
+    label: name + ' · ' + label,
     simulationTimeSeconds: time,
     details: { scenarioId: record.scope.definitionId, scenarioCommandId: id, from, to, intent, visit,
       ...(record.scope.mode === 'simulation' ? { runId: record.scope.runId, revision: record.scope.revision } : {}) },
   }).catch(() => undefined)
-  if (record.scope.mode === 'simulation' && intent === 'answer') withSessionLogActor('candidate', log)
+  if (record.scope.mode === 'simulation' && ['answer', 'media-ended', 'media-acknowledged'].includes(intent)) withSessionLogActor('candidate', log)
   else void log()
 }

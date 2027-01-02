@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { recordAnswer, scoreSummary, type Assessment } from '../../session-management/assessment'
 import { createPortal } from 'react-dom'
-import { ScenarioMediaViewer } from './ScenarioMediaViewer'
+import { ScenarioMediaViewer, type MediaDelivery } from './ScenarioMediaViewer'
 import { LOPPJUSIM_SESSION_ENDED_EVENT, LOPPJUSIM_SIMULATION_RESET_EVENT } from '../../core/platformEvents'
 import { SharedDraggableModal } from '../SharedDraggableModal'
 import { recordSessionLogEvent } from '../session/sessionLog'
@@ -49,6 +49,7 @@ interface SharedScenarioRuntimePanelProps {
     mediaAcknowledged: boolean
     runId?: string
     mediaEnded?: boolean
+    delivery?: MediaDelivery
     mediaPosition?: number
     saveMediaPosition?: (seconds: number) => void
     answer: (optionId: string) => Promise<boolean>
@@ -269,18 +270,18 @@ export function SharedScenarioRuntimePanel({
     </SharedDraggableModal>
   const questionPortal = questionModal && typeof document !== 'undefined' ? createPortal(questionModal, document.body) : questionModal
 
-  // The candidate receives the question, never the instructor's stage controls.
-  if (simulationRole === 'candidate') return questionPortal
-
-  const mediaPortal = !complete && media && <ScenarioMediaViewer
+  const mediaPortal = !complete && media && (simulationRole !== 'candidate' || standalone?.delivery) && <ScenarioMediaViewer
     key={JSON.stringify([standalone?.runId, standalone?.visit, stageNumber, media.mediaId])}
-    media={media} stageName={stageName} hidden={mediaHidden} onHide={() => setMediaHidden(true)}
+    media={media} delivery={standalone?.delivery} stageName={stageName} hidden={mediaHidden} onHide={() => setMediaHidden(true)}
     acknowledged={standalone?.mediaAcknowledged} ended={standalone?.mediaEnded}
     position={standalone?.mediaPosition} savePosition={standalone?.saveMediaPosition}
     submit={simulationRole === 'instructor' ? undefined : standalone?.media ?? (onMediaEvent && (async event => {
       onMediaEvent(event)
       return true
     }))} />
+
+  // Only the active presentation crosses the role boundary.
+  if (simulationRole === 'candidate') return <>{questionPortal}{mediaPortal}</>
 
   const panelBody = <>
     <div className="shared-scenario-runtime-progress" aria-label={`Scenario progress: stage ${stageNumber} of ${stageCount}`}><i style={{ width: `${progress}%` }} /></div>
