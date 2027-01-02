@@ -25,6 +25,35 @@ waveform freeze, or the instructor's patient and ventilator configuration
 sliders. The V3 room checks apply to Anaesth, not an implementation of new
 Classroom or Remote session transports.
 
+## Step 4E.2A — Studio 0.13.3 media stages
+
+1. Sign in as an instructor, select MV, Anaesth or ITU and set **Stage type**
+   to **Media**. **Choose from library** shows your items tagged for the
+   selected product or All. Select a thumbnail to bind it to this stage.
+   **Upload** adds a file to the same library for this product and selects it.
+   The existing 25 MB limit and JPEG, PNG, WebP, GIF, MP4, WebM and QuickTime
+   rules apply. Browser codec support still determines what can play.
+2. Use **Preview** to check the file. The title is local to the stage.
+   **Replace from library** changes the binding; **Remove from stage** clears
+   it without deleting the original. If the file is missing, belongs to a
+   different account or is no longer tagged for this product, Studio shows
+   an unavailable notice. Replace it rather than editing a storage path.
+3. Set the outgoing path to **Media acknowledged** for an image or video, or
+   **Video finished** for a video. Manual and other compatible paths remain
+   available. Replacing a video with an image does not rewrite a path. Fix the
+   warning before saving, exporting or publishing. An incomplete stage remains
+   a local draft. Disabled paths do not prevent saving.
+4. Saved stages and schema v1 exports carry the library ID, original storage
+   path, title, kind and MIME type. Preview URLs are temporary and stay in the
+   viewer. Importing a reference does not copy a file or grant access. Existing
+   compatible direct HTTP(S) and embedded image/video data references can still
+   be imported and previewed. Treat external URLs as untrusted until reviewed.
+
+This is authoring only. It does not change scenario playback, pause, recovery,
+access policies or candidate delivery. Private media still requires separate
+V3 delivery work. Run [the Studio regression](../../../scripts/studio-media-regression.mjs)
+with Node to check all three adapters and the editor against a local storage stub.
+
 ## Scenario Studio 0.13.2 — action paths and questions
 
 - New drug, event and parameter paths default to **Either**. When the actor is
