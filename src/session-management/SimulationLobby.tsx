@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { startSessionPresence } from '../core/sessionLifecycle'
 import { organisationAlarms } from '../configuration/organisationAlarms'
 import { QRCodeSVG } from 'qrcode.react'
-import { openMonitor, inviteUrl, joinInvitation, readCandidate, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
+import { openMonitor, inviteUrl, joinInvitation, newClaim, readCandidate, requestCode, RoomError, roomRequest, saveCandidate, type Candidate, type HostRoom, type Joined } from './simulationRoom'
 
 const failure = (cause: unknown) => cause instanceof RoomError ? cause.message : 'Connection interrupted. Check your internet connection and try again.'
 const ended = (cause: unknown) => cause instanceof RoomError && cause.status === 410
@@ -27,6 +27,7 @@ export function InstructorLobby() {
   const [copy, setCopy] = useState('')
   const [confirm, setConfirm] = useState<'replace' | 'end' | null>(null)
   const [notice, setNotice] = useState('')
+  const [generating, setGenerating] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -44,7 +45,9 @@ export function InstructorLobby() {
     setOffline(false)
     if (room.revision !== result.revision) setCopy('')
     setRoom(current => current?.session === result.session
-      ? { ...current, ...result, ticket: result.revision === current.revision ? current.ticket : undefined } : current)
+      ? { ...current, ...result,
+        ticket: result.revision === current.revision ? current.ticket : undefined,
+        code: result.codeExpires === current.codeExpires ? current.code : undefined } : current)
   }, cause => {
     if (ended(cause)) {
       setNotice('This session has ended or expired.')
@@ -52,24 +55,43 @@ export function InstructorLobby() {
     } else setOffline(true)
   })
 
-  async function act(action: 'start' | 'replace' | 'end') {
+  async function act(action: 'start' | 'replace' | 'end' | 'approve-code' | 'decline-code') {
     if (busy || submitting.current) return
     submitting.current = true
     setBusy(true)
     setError('')
     setNotice('')
-    setCopy('')
+    if (action === 'replace' || action === 'end') setCopy('')
     setConfirm(null)
     try {
       const alarmDefaults = action === 'start' ? await organisationAlarms('anaesth') : undefined
-      const result = await roomRequest<HostRoom>(action, { session: room?.session, revision: room?.revision, alarmDefaults }, true)
-      setRoom(result.session ? result : null)
+      const result = await roomRequest<HostRoom>(action, {
+        session: room?.session, revision: room?.revision, alarmDefaults,
+        requestId: action === 'approve-code' || action === 'decline-code' ? room?.codeRequest : undefined,
+      }, true)
+      const updated = action.endsWith('-code') && room ? { ...room, ...result } : result
+      setRoom(updated.session ? updated : null)
       if (!result.session) setNotice('Session ended.')
       setOffline(false)
+      // Issue independently of the QR invitation. A failed lookup service
+      // must not lose the usable link or require replacing the invitation.
+      if (result.ticket && result.canIssueCode) void generateCode(result)
     } catch (cause) {
       setError(failure(cause))
-      if (ended(cause)) setRoom(null)
+      if (ended(cause) && !action.endsWith('-code')) setRoom(null)
     } finally { submitting.current = false; setBusy(false) }
+  }
+
+  async function generateCode(invitation: HostRoom) {
+    setGenerating(true)
+    setError('')
+    try {
+      const { session, revision } = invitation
+      const pairing = await roomRequest<HostRoom>('issue-code', { session, revision }, true)
+      setRoom(current => current?.session === session && current.revision === revision && current.canIssueCode
+        ? { ...current, ...pairing } : current)
+    } catch { setError('Unable to generate a code. Try again or use the QR code or link.') }
+    finally { setGenerating(false) }
   }
 
   const link = room ? inviteUrl(room) : ''
@@ -84,6 +106,19 @@ export function InstructorLobby() {
       <p role="status">{offline ? 'Reconnecting… Candidate status is unavailable.' :
         room.candidate ? 'Candidate connected' :
         room.pending ? 'Waiting for candidate' : 'Candidate disconnected. Reopen the link to reconnect.'}</p>
+      {room.canIssueCode && <div className="lobby-code">
+        {room.code && room.codeExpires ? <>
+          <p>Join code <strong>{room.code}</strong> · Expires at {new Date(room.codeExpires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</p>
+          <p>On the tablet, select Simulation → Join with code.</p>
+        </> : !room.codeRequest && <button disabled={generating || busy || offline} onClick={() => void generateCode(room)}>
+          {generating ? 'Generating code…' : 'Generate join code'}
+        </button>}
+        {room.codeRequest && <div className="launch-actions">
+          <p role="status">Check that the tablet shows <strong>{room.codeRequest}</strong> before admitting it.</p>
+          <button className="lobby-primary" disabled={busy || offline} onClick={() => void act('approve-code')}>Approve candidate</button>
+          <button disabled={busy || offline} onClick={() => void act('decline-code')}>Decline</button>
+        </div>}
+      </div>}
       <button className="lobby-primary" disabled={busy || offline} onClick={() => {
         try { openMonitor(room) } catch { setError('Allow session storage in this browser to open the simulator.') }
       }}>Open connected simulator</button>
@@ -102,7 +137,7 @@ export function InstructorLobby() {
       {!link && room.pending && <p>An invitation is already active. Replace it to get a new link here.</p>}
       <p>Session expires at {new Date(room.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.</p>
       {confirm ? <div className="launch-actions">
-        <p>{confirm === 'replace' ? 'Invalidate the old link and disconnect any current candidate?' : 'End this session and disconnect the candidate?'}</p>
+        <p>{confirm === 'replace' ? 'Invalidate the old link and code and disconnect any current candidate?' : 'End this session and disconnect the candidate?'}</p>
         <button disabled={busy} onClick={() => void act(confirm)}>{confirm === 'replace' ? 'Confirm replacement' : 'Confirm end'}</button>
         <button disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
       </div> : <div className="launch-actions">
@@ -119,6 +154,8 @@ const initialCandidate = typeof location !== 'undefined' && location.pathname ==
 
 export function CandidateLobby() {
   const [candidate, setCandidate] = useState(initialCandidate)
+  const [code, setCode] = useState('')
+  const pendingClaim = useRef<string | undefined>(undefined)
   const [attempt, setAttempt] = useState(0)
   const [connected, setConnected] = useState(false)
   const [left, setLeft] = useState(false)
@@ -134,6 +171,13 @@ export function CandidateLobby() {
   }
 
   usePresence(Boolean(candidate && !candidate.ticket && !busy), async signal => {
+    if (candidate?.requestId) {
+      const state = await roomRequest<{ joined?: boolean }>('code-status', candidate, false, signal)
+      if (signal.aborted) return
+      setOffline(false)
+      if (state.joined) openMonitor({ room: candidate.room, claim: candidate.claim }, true)
+      return
+    }
     await roomRequest<Joined>('heartbeat', { room: candidate?.room, claim: candidate?.claim, resume: true }, false, signal)
     if (signal.aborted) return
     setConnected(true)
@@ -141,7 +185,8 @@ export function CandidateLobby() {
   }, cause => {
     if (ended(cause)) {
       clear()
-      setError('The session has ended or the invitation was replaced. Ask your instructor for a new link.')
+      setError(candidate?.requestId ? 'The request was declined, expired or replaced. Check with your instructor.'
+        : 'The session has ended or the invitation was replaced. Ask your instructor for a new link or code.')
     } else setOffline(true)
   })
 
@@ -163,6 +208,38 @@ export function CandidateLobby() {
     }, 0)
     return () => { clearTimeout(timer); controller.abort() }
   }, [candidate, attempt])
+
+  async function joinWithCode() {
+    if (busy || submitting.current || code.length !== 6) return
+    submitting.current = true
+    setBusy(true)
+    setError('')
+    setLeft(false)
+    try {
+      // A retry after a lost response must match the request already waiting.
+      pendingClaim.current ??= newClaim()
+      setCandidate(await requestCode(code, pendingClaim.current))
+      pendingClaim.current = undefined
+      setCode('')
+    } catch (cause) { setError(failure(cause)) }
+    finally { submitting.current = false; setBusy(false) }
+  }
+
+  async function cancelRequest() {
+    if (!candidate?.requestId || submitting.current) return
+    submitting.current = true
+    setBusy(true)
+    try {
+      const result = await roomRequest<{ joined?: boolean }>('cancel-code', candidate)
+      // Approval can cross a cancellation in transit. Honour the user's
+      // cancellation even if approval won the room's serialised update.
+      if (result.joined) await roomRequest('leave', { room: candidate.room, claim: candidate.claim })
+      clear()
+    } catch (cause) {
+      if (ended(cause)) clear()
+      else setError(failure(cause))
+    } finally { submitting.current = false; setBusy(false) }
+  }
 
   async function leave() {
     if (!candidate || busy || submitting.current) return
@@ -186,12 +263,28 @@ export function CandidateLobby() {
     <p>Use the ventilator bar to change mode and settings. The instructor shares patient settings, pause and speed. Drugs and events run locally.</p>
     {error && <p role="alert">{error}</p>}
     {!candidate ? <>
-      {!error && <p role="status">{left ? 'You left the session.' : 'There is no active invitation in this tab. Ask your instructor for a link.'}</p>}
+      {left && <p role="status">You left the session.</p>}
+      <form onSubmit={event => { event.preventDefault(); void joinWithCode() }}>
+        <label htmlFor="simulation-code">Enter the six-character code from your instructor</label>
+        <div className="launch-actions">
+          <input id="simulation-code" value={code} disabled={busy} autoComplete="off" autoCapitalize="characters"
+            autoCorrect="off" spellCheck={false} required maxLength={6} placeholder="6 characters"
+            onChange={event => {
+              pendingClaim.current = undefined
+              setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
+              setError('')
+            }} />
+          <button type="submit" disabled={busy || code.length !== 6}>{busy ? 'Requesting…' : 'Join'}</button>
+        </div>
+      </form>
       <a href="/">Return to LoppjuSIM</a>
     </> : candidate.ticket ? (
       error ? <button onClick={() => setAttempt(value => value + 1)}>Retry connection</button>
         : <p role="status">Joining simulation…</p>
-    ) : <>
+    ) : candidate.requestId ? <>
+      <p role="status">{offline ? 'Reconnecting…' : 'Waiting for instructor approval.'} Show this reference to your instructor: <strong>{candidate.requestId}</strong></p>
+      <button disabled={busy} onClick={() => void cancelRequest()}>Cancel request</button>
+    </> : <>
       <p role="status">{offline ? 'Reconnecting…' : connected ? 'Connected' : 'Checking your connection…'}</p>
       <button className="lobby-primary" disabled={busy || !connected || offline} onClick={() => {
         try { openMonitor(candidate) } catch { setError('Allow session storage in this browser to open the simulator.') }

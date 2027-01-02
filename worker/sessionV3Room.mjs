@@ -1,6 +1,7 @@
 import { validMonitorPin } from '../src/configuration/monitorPin.mjs'
 import { MONITOR_LEASE_MS as instructorLease } from '../src/core/sessionV3Lease.mjs'
 import { readClock, recordClock, validClockRequest } from './sessionV3Clock.mjs'
+import { validCode, codeDirectory, requestLifetime } from './sessionV3Codes.mjs'
 import { exchange, fenceInterventions, validExchange } from './sessionV3Interventions.mjs'
 import { exchangeAlarmLimits, validAlarmExchange } from './sessionV3AlarmLimits.mjs'
 import { exchangeTof, validTof } from './sessionV3Tof.mjs'
@@ -27,7 +28,33 @@ function summary(room) {
   return {
     session: room.session, expires: room.expires, revision: room.revision,
     candidate: room.candidate?.name ?? null, pending: Boolean(room.ticket && !room.candidate),
+    codeRequest: room.pairing?.request?.id ?? null,
+    codeExpires: room.pairing?.until ?? null,
+    canIssueCode: !room.candidate && !room.reconnectClaim,
   }
+}
+
+// Both invitation types enter the same candidate lifecycle. Only a QR/link
+// join may displace a different claim. Code approval checks vacancy first.
+function admit(room, claim, now) {
+  if (room.displacedClaims?.includes(claim)) return gone()
+  if (room.candidate?.claim === claim) {
+    room.candidate.until = now + lease
+    return
+  }
+  const previous = room.candidate?.claim ?? room.reconnectClaim ?? room.leftClaim
+  if (previous && previous !== claim) {
+    room.displacedClaims ??= []
+    if (room.displacedClaims.length >= maxDisplacedClaims)
+      return reply({ error: 'Ask your instructor to replace the invitation.' }, 429)
+    room.displacedClaims.push(previous)
+  }
+  fenceInterventions(room, 'candidate')
+  if (previous !== claim) { delete room.candidateDisplay; delete room.scenario }
+  room.candidate = { name: 'Candidate', claim, until: now + lease }
+  delete room.reconnectClaim
+  delete room.leftClaim
+  delete room.pairing
 }
 
 export class SessionV3Room {
@@ -40,12 +67,16 @@ export class SessionV3Room {
     await this.state.blockConcurrencyWhile(async () => {
       const room = await this.storage.get('room')
       if (room && room.expires <= Date.now()) await this.storage.delete('room')
+      const directory = await this.storage.get('directory')
+      if (directory && directory.until <= Date.now()) await this.storage.delete('directory')
     })
   }
 
   async fetch(request) {
     const action = new URL(request.url).pathname.slice(1)
     const input = await request.json()
+    if (['reserve-code', 'lookup-code', 'limit-code'].includes(action))
+      return codeDirectory(this.state, action, input)
     if (input.scenario !== undefined && (!['publish', 'follow'].includes(action) || !validScenario(input.scenario, action === 'publish')))
       return reply({ error: 'Invalid scenario request.' }, 400)
     if (input.candidateDisplay !== undefined && (action !== 'publish' || !validDisplayRequest(input.candidateDisplay)))
@@ -70,6 +101,11 @@ export class SessionV3Room {
         await this.storage.delete('room')
         room = null
       }
+      if (room?.pairing?.until <= now || room?.pairing?.request?.until <= now) {
+        if (room.pairing.until <= now) delete room.pairing
+        else delete room.pairing.request
+        await this.storage.put('room', room)
+      }
       if (room?.candidate && room.candidate.until <= now) {
         // Expire presence and any outstanding change, not the last tab's
         // ability to resume. A new join or replacement invalidates this digest.
@@ -79,7 +115,7 @@ export class SessionV3Room {
         await this.storage.put('room', room)
       }
       if (action === 'resume' || action === 'start') {
-        if (room) return reply({ ...summary(room), watch: room.watch, room: this.state.id.toString() })
+        if (room) return reply({ ...summary(room), watch: room.watch, room: this.state.id.toString(), code: room.pairing?.code })
         if (action === 'resume') return reply({ session: null })
         room = { session: secret(), expires: now + roomLifetime, watch: secret(), candidate: null, revision: 0 }
         if (input.alarmDefaults) {
@@ -97,26 +133,13 @@ export class SessionV3Room {
         }
         if (!room.ticket || await digest(input.ticket) !== room.ticket) return gone()
         const claim = await digest(input.claim)
-        // A fresh opening gets a new claim. A delayed retry of an older opening
-        // must not take the slot back, even after the newer candidate leaves.
-        if (room.displacedClaims?.includes(claim)) return gone()
-        if (room.candidate?.claim !== claim) {
-          const previous = room.candidate?.claim ?? room.reconnectClaim ?? room.leftClaim
-          if (previous && previous !== claim) {
-            room.displacedClaims ??= []
-            if (room.displacedClaims.length >= maxDisplacedClaims)
-              return reply({ error: 'Ask your instructor to replace the invitation.' }, 429)
-            room.displacedClaims.push(previous)
-          }
-          fenceInterventions(room, 'candidate')
-          if (previous !== claim) { delete room.candidateDisplay; delete room.scenario }
-          room.candidate = { name: 'Candidate', claim, until: now + lease }
-          delete room.reconnectClaim
-          delete room.leftClaim
-        } else room.candidate.until = now + lease
+        const rejected = admit(room, claim, now)
+        if (rejected) return rejected
         await this.storage.put('room', room)
         return reply({ joined: true, name: room.candidate.name })
       }
+      if (['request-code', 'code-status', 'cancel-code'].includes(action))
+        return this.candidateCode(room, action, input, now)
       if (action === 'heartbeat' || action === 'leave' || action === 'follow') {
         if (typeof input.claim !== 'string' || !key.test(input.claim)) return gone()
         const claim = await digest(input.claim)
@@ -178,6 +201,8 @@ export class SessionV3Room {
         return reply(room.candidate ? { joined: true, name: room.candidate.name } : { joined: false })
       }
       if (input.session !== room.session) return gone()
+      if (['issue-code', 'approve-code', 'decline-code'].includes(action))
+        return this.instructorCode(room, action, input, now)
       if (action === 'attach') {
         // Only a freshly verified instructor can open the control channel. A
         // new page fences the previous controller without resetting the patient.
@@ -259,6 +284,53 @@ export class SessionV3Room {
     })
   }
 
+  async candidateCode(room, action, input, now) {
+    const unavailable = () => reply({ error: 'This code or request is no longer available. Ask your instructor for a new code.' }, 410)
+    if (typeof input.claim !== 'string' || !key.test(input.claim)) return unavailable()
+    const claim = await digest(input.claim)
+    const pairing = room.pairing
+    if (action === 'request-code') {
+      if (!pairing || pairing.code !== input.code || room.candidate || room.reconnectClaim ||
+          room.displacedClaims?.includes(claim) || room.leftClaim === claim) return unavailable()
+      if (pairing.request && pairing.request.claim !== claim)
+        return reply({ error: 'Another tablet is waiting. Ask your instructor to check the request.' }, 409)
+      if (!pairing.request) {
+        pairing.request = { id: secret().slice(0, 8).toUpperCase(), claim, until: Math.min(pairing.until, now + requestLifetime) }
+        await this.storage.put('room', room)
+      }
+      return reply({ room: this.state.id.toString(), requestId: pairing.request.id })
+    }
+    if (room.candidate?.claim === claim || room.reconnectClaim === claim)
+      return reply({ joined: true })
+    if (!pairing?.request || pairing.request.claim !== claim || pairing.request.id !== input.requestId)
+      return unavailable()
+    if (action === 'cancel-code') {
+      delete pairing.request
+      await this.storage.put('room', room)
+      return reply({ cancelled: true })
+    }
+    return reply({ waiting: true })
+  }
+
+  async instructorCode(room, action, input, now) {
+    if (room.revision !== input.revision || room.candidate || room.reconnectClaim)
+      return reply({ error: 'The invitation or candidate changed. Check the current session.' }, 409)
+    if (action === 'issue-code') {
+      if (!validCode(input.code) || !Number.isSafeInteger(input.until) || input.until <= now) return gone()
+      room.pairing = { code: input.code, until: Math.min(room.expires, input.until) }
+    } else {
+      const request = room.pairing?.request
+      if (!request || request.id !== input.requestId)
+        return reply({ error: 'The request has changed or expired. Check the tablet again.' }, 409)
+      if (action === 'approve-code') {
+        const rejected = admit(room, request.claim, now)
+        if (rejected) return rejected
+      } else delete room.pairing.request
+    }
+    await this.storage.put('room', room)
+    return reply({ ...summary(room), code: room.pairing?.code })
+  }
+
   async invite(room) {
     const ticket = secret()
     room.revision++
@@ -266,6 +338,7 @@ export class SessionV3Room {
     delete room.reconnectClaim
     delete room.leftClaim
     delete room.displacedClaims
+    delete room.pairing
     delete room.candidateDisplay
     delete room.scenario
     fenceInterventions(room, 'candidate')

@@ -1,5 +1,6 @@
 import { EDUSIM_ROUTES } from '../edusimRoutes'
 import { InstructorLobby, CandidateLobby } from './SimulationLobby'
+import { candidatePath } from './simulationRoom'
 import { useState, type FormEvent } from 'react'
 import { InstructorAccountDialog, useInstructorAccountAuth } from '../components/InstructorAccountAuth'
 import { supportsRuntimeMode } from '../core/runtimeModes'
@@ -129,12 +130,13 @@ function AccountLauncher({ mode }: { mode: SessionMode }) {
     </nav>
     <div className="launch-actions">
       <p>{mode === 'simulation' ? 'Start an online Anaesth session and invite one candidate.' : modes[mode].detail}</p>
+      {mode === 'simulation' && <a className="launch-settings" href={candidatePath}>Join with code</a>}
       {(mode === 'standalone' || instructor) && <a className="launch-settings" href={EDUSIM_ROUTES.settings}>Configuration</a>}
       <button type="button" onClick={() => { auth.setAuthMode('signin'); auth.setOpen(true) }}>
         {instructor ? 'Instructor account' : 'Instructor sign in'}
       </button>
     </div>
-    {!canPrepare(mode, instructor) && <p>{mode === 'simulation' ? 'Instructors sign in to start. Candidates open the invitation link or scan the QR code.' : 'Sign in to prepare a classroom.'}</p>}
+    {!canPrepare(mode, instructor) && <p>{mode === 'simulation' ? 'Instructors sign in to start. Candidates can enter a code, scan the QR code or open the invitation link.' : 'Sign in to prepare a classroom.'}</p>}
     {mode === 'remote' && <RemoteAccess />}
     {mode !== 'standalone' && mode !== 'remote' && instructor &&
       <LiveSetup key={auth.account?.id} mode={mode} />}

@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.61 — Anaesth Simulation: join by code (2 January 2027)
+
+- [Join from a fixed tablet](SESSION_ARCHITECTURE_V3.md#13161--join-anaesth-simulation-by-code) via Simulation → Join with code. The instructor checks the tablet reference and approves the request. QR and link joins remain available.
+- A six-character code expires after five minutes or on admission, replacement or session end. A code request never displaces a connected or suspended candidate. Refresh and wake use the same tab claim as a link join.
+- Cover signed approval, attempt limits, expiry, cancellation, competing QR joins and tab recovery. No new hosting bindings, clinical changes or offline pairing.
+
 ## 1.3.1.59 — Step 4E.2B: Standalone scenario media (2 January 2027)
 
 - [Open stage media in a separate viewer](src/teaching/scenario/README.md#step-4e2b--standalone-scenario-media) across MV, Anaesth and ITU. Hide, reopen and retry without advancing the case.
