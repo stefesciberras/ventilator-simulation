@@ -1,5 +1,6 @@
 import { AuthClient } from '@supabase/supabase-js'
 import { fetchSigningKeys, issuer } from './sessionV3SigningKeys.mjs'
+import { newCode, validCode } from './sessionV3Codes.mjs'
 import type { JWK } from '@supabase/supabase-js'
 
 declare const __V3_PUBLIC_KEYS__: JWK[]
@@ -12,8 +13,8 @@ type Rooms = {
   get: (id: RoomId) => { fetch: (request: Request) => Promise<Response> }
 }
 
-const hostActions = new Set(['resume', 'start', 'replace', 'end', 'attach'])
-const guestActions = new Set(['observe', 'join', 'heartbeat', 'leave', 'publish', 'follow'])
+const hostActions = new Set(['resume', 'start', 'replace', 'end', 'attach', 'issue-code', 'approve-code', 'decline-code'])
+const guestActions = new Set(['observe', 'join', 'heartbeat', 'leave', 'publish', 'follow', 'request-code', 'code-status', 'cancel-code'])
 const key = /^[a-f0-9]{64}$/
 const fail = (status: number, error: string) => Response.json({ error }, {
   status, headers: { 'cache-control': 'no-store' },
@@ -86,6 +87,8 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     if (Object.keys(input).some(key => !allowed.includes(key))) return fail(400, 'Invalid intervention request')
   }
   let id: RoomId
+  let code: string | undefined
+  let until: number | undefined
   if (hostActions.has(action)) {
     const instructor = await verifiedInstructor(request).catch(() => undefined)
     if (instructor === undefined) {
@@ -96,6 +99,39 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
     }
     if (!instructor) return fail(401, 'Sign in to an instructor account again.')
     try { id = rooms.idFromName('anaesth:' + instructor) } catch { return roomFailure(action) }
+    if (action === 'issue-code') {
+      if (typeof input.session !== 'string' || !key.test(input.session) || !Number.isSafeInteger(input.revision))
+        return fail(400, 'Invalid session.')
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const value = newCode()
+          const reservation = await directory(rooms, 'code:' + value, 'reserve-code', { room: id.toString() })
+          if (reservation.status === 409) continue
+          if (!reservation.ok) return roomFailure(action)
+          code = value
+          until = (await reservation.json()).until
+          break
+        }
+        if (!code) return roomFailure(action)
+      } catch { return roomFailure(action) }
+    }
+  } else if (action === 'request-code') {
+    if (!validCode(input.code) || typeof input.claim !== 'string' || !key.test(input.claim))
+      return fail(400, 'Check the six-character code and try again.')
+    try {
+      // Only trust the edge-provided address, never a forwarded header or a
+      // browser-supplied identifier. No address is written into room storage.
+      const source = request.headers.get('CF-Connecting-IP') || 'unknown'
+      const limit = await directory(rooms, 'source:' + source, 'limit-code')
+      if (limit.status === 429) return fail(429, 'Too many attempts. Wait a minute and try again.')
+      if (!limit.ok) return roomFailure(action)
+      const lookup = await directory(rooms, 'code:' + input.code, 'lookup-code')
+      if (!lookup.ok) return roomFailure(action)
+      const target = (await lookup.json()).room
+      if (!target) return fail(410, 'This code is unavailable. Ask your instructor for a new code.')
+      id = rooms.idFromString(target)
+      code = input.code
+    } catch { return roomFailure(action) }
   } else {
     if (typeof input.room !== 'string' || !key.test(input.room)) return fail(400, 'Invalid room')
     try { id = rooms.idFromString(input.room) } catch { return fail(410, 'Session unavailable') }
@@ -106,6 +142,7 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
       alarmDefaults: input.alarmDefaults,
       candidateDisplay: input.candidateDisplay, scenario: input.scenario,
       session: input.session, revision: input.revision, ticket: input.ticket,
+      code, until, requestId: input.requestId,
       claim: input.claim, resume: input.resume, watch: input.watch, writer: input.writer, snapshot: input.snapshot, sequence: input.sequence,
       clock: input.clock, clockRevision: input.clockRevision,
       change: input.change, base: input.base, interventions: input.interventions, nibp: input.nibp, tof: input.tof, alarmLimits: input.alarmLimits,
@@ -117,6 +154,14 @@ export async function sessionV3Gateway(request: Request, rooms?: Rooms) {
   } catch {
     return roomFailure(action)
   }
+}
+
+// These actions are internal only. Public room IDs cannot select them.
+function directory(rooms: Rooms, name: string, action: string, data = {}) {
+  const id = rooms.idFromName('v3:pairing:' + name)
+  return rooms.get(id).fetch(new Request('https://room.internal/' + action, {
+    method: 'POST', body: JSON.stringify(data),
+  }))
 }
 
 // Log only the operation and stage, never headers, room IDs, tokens or exception text.

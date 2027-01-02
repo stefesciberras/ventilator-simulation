@@ -8,6 +8,7 @@ import { validSetting, settingValue, withFiSevo, isFiSevoOnlyChange } from '../s
 import { testInterventions, testInterventionClients, testInterventionStorage, testRestrictedEventRecovery } from './session-v3-intervention-regression.mjs'
 import { createSessionClock } from '../src/core/sessionClock.mjs'
 import { SessionV3Room } from '../worker/sessionV3Room.mjs'
+import { codeDirectory, codeLifetime, requestLifetime } from '../worker/sessionV3Codes.mjs'
 import { validExchange, exchange } from '../worker/sessionV3Interventions.mjs'
 import { exchangeTof } from '../worker/sessionV3Tof.mjs'
 import { exchangeNibp } from '../worker/sessionV3Nibp.mjs'
@@ -409,6 +410,88 @@ try {
   assert.notEqual(newRoom.session, session)
   await host('end', { session }, 410)
   await host('end', { session: newRoom.session })
+  // Exercise the same signed instructor and actual Worker/DO routing as QR.
+  {
+    const room = await host('start')
+    const { session, revision, ticket, watch } = room
+    const scope = { session, revision }
+    const issue = () => host('issue-code', scope)
+    const { code, codeExpires } = await issue()
+    assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/)
+    assert.ok(codeExpires > Date.now() && codeExpires <= Date.now() + codeLifetime)
+    assert.equal((await host('resume')).code, code)
+    const observe = () => request('observe', { room: room.room, session, watch }, 200)
+    assert.equal((await observe()).code, undefined)
+    await request('issue-code', scope, 401)
+    await request('issue-code', scope, 410, 'second')
+    for (const action of ['reserve-code', 'lookup-code', 'limit-code'])
+      await request(action, { code, room: room.room }, 404)
+    const claim = key()
+    for (const invalid of ['ABC', 'OOO000', 'ABCDEF7', 123456, null])
+      await request('request-code', { code: invalid, claim }, 400)
+    await request('request-code', { code, claim: 'invalid' }, 400)
+    await request('request-code', { code, claim }, 403, undefined, 'https://other.invalid')
+    const wait = async (value, claimant) => {
+      const result = await request('request-code', { code: value, claim: claimant }, 200)
+      assert.deepEqual(Object.keys(result).sort(), ['requestId', 'room'])
+      assert.equal(result.room, room.room)
+      assert.match(result.requestId, /^[A-F0-9]{8}$/)
+      return { ...result, claim: claimant }
+    }
+    const first = await wait(code, claim)
+    assert.deepEqual(await wait(code, claim), first)
+    assert.equal((await observe()).codeRequest, first.requestId)
+    assert.equal((await observe()).candidate, null)
+    await request('request-code', { code, claim: key() }, 409)
+    await request('follow', { ...first, sequence: 0 }, 410)
+    await request('heartbeat', { ...first, resume: true }, 410)
+    await request('code-status', { ...first, claim: key() }, 410)
+    assert.deepEqual(await request('code-status', first, 200), { waiting: true })
+    const approval = { ...scope, requestId: first.requestId }
+    await request('approve-code', approval, 401)
+    await request('approve-code', approval, 410, 'second')
+    await host('approve-code', { ...approval, revision: revision + 1 }, 409)
+    await host('decline-code', approval)
+    await request('code-status', first, 410)
+    const next = await wait(code, key())
+    await host('approve-code', approval, 409)
+    await request('cancel-code', { ...next, claim }, 410)
+    assert.deepEqual(await request('cancel-code', next, 200), { cancelled: true })
+    await request('code-status', next, 410)
+    const approved = await wait(code, key())
+    const accepted = await host('approve-code', { ...scope, requestId: approved.requestId })
+    assert.equal(accepted.candidate, 'Candidate')
+    assert.equal(accepted.code, undefined)
+    assert.equal(accepted.codeRequest, null)
+    assert.equal(accepted.expires, room.expires)
+    assert.deepEqual(await request('code-status', approved, 200), { joined: true })
+    await request('request-code', { code, claim: key() }, 410)
+    await host('issue-code', scope, 409)
+    const member = { room: approved.room, claim: approved.claim }
+    await request('heartbeat', { ...member, resume: true }, 200)
+    await request('follow', { ...member, sequence: 0 }, 200)
+    await request('leave', member, 200)
+    await request('code-status', approved, 410)
+    const otherCode = (await issue()).code
+    const beforeQr = await wait(otherCode, key())
+    // QR remains reusable; an old approval cannot displace the QR candidate.
+    const qr = { room: room.room, claim: key(), ticket }
+    await request('join', qr, 200)
+    await host('approve-code', { ...scope, requestId: beforeQr.requestId }, 409)
+    await request('code-status', beforeQr, 410)
+    await request('heartbeat', { room: room.room, claim: qr.claim }, 200)
+    await request('leave', { room: room.room, claim: qr.claim }, 200)
+    const stale = await wait((await issue()).code, key())
+    const replacement = await host('replace', scope)
+    await request('code-status', stale, 410)
+    await host('approve-code', { ...scope, requestId: stale.requestId }, 409)
+    const finalCode = (await host('issue-code', { session, revision: replacement.revision })).code
+    const last = await wait(finalCode, key())
+    await host('end', { session })
+    await request('code-status', last, 410)
+    await request('request-code', { code: finalCode, claim: key() }, 410)
+    console.log('V3 typed join: signed approval, isolation, retry, decline, cancel, QR race, replacement and end passed.')
+  }
   // The host's published pin is immutable for this room, including a
   // second start, invite replacement, controller reattachment and follow.
   const catalogue = JSON.parse(await readFile('src/alarms/alarmConfig.json', 'utf8'))
@@ -527,6 +610,65 @@ try {
 }
 
 // Test lease and session expiration without waiting or touching production.
+{
+  const originalNow = Date.now
+  let time = originalNow()
+  Date.now = () => time
+  try {
+    const makeState = () => {
+      const entries = new Map()
+      return {
+        id: key(), blockConcurrencyWhile: fn => fn(), storage: {
+          get: async k => entries.get(k), put: async (k, v) => entries.set(k, v),
+          delete: async k => entries.delete(k), setAlarm: async () => {}, deleteAlarm: async () => {},
+        },
+      }
+    }
+    const directory = makeState()
+    const address = key()
+    const reserve = () => codeDirectory(directory, 'reserve-code', { room: address })
+    assert.equal((await reserve()).status, 200)
+    assert.equal((await reserve()).status, 409)
+    const lookup = async () => (await (await codeDirectory(directory, 'lookup-code', {})).json()).room
+    assert.equal(await lookup(), address)
+    const limiter = makeState()
+    const attempt = async () => (await codeDirectory(limiter, 'limit-code', {})).status
+    for (let i = 0; i < 15; i++) assert.equal(await attempt(), 200)
+    assert.equal(await attempt(), 429)
+    time += 60_000
+    assert.equal(await attempt(), 200)
+    time += codeLifetime - 60_000
+    assert.equal(await lookup(), undefined)
+    await new SessionV3Room(directory).alarm()
+    assert.equal(await directory.storage.get('directory'), undefined)
+
+    const room = new SessionV3Room(makeState())
+    const call = (action, body) => room.fetch(new Request(origin + '/' + action, { method: 'POST', body: JSON.stringify(body) }))
+    const { session, revision } = await (await call('start', {})).json()
+    const code = 'ABCDEF'
+    const issue = () => call('issue-code', { session, revision, code, until: time + codeLifetime })
+    const ask = claim => call('request-code', { code, claim })
+    const approve = requestId => call('approve-code', { session, revision, requestId })
+    await issue()
+    const first = await (await ask(key())).json()
+    time += requestLifetime
+    const claim = key()
+    const second = await (await ask(claim)).json()
+    assert.equal((await approve(first.requestId)).status, 409)
+    assert.equal((await approve(second.requestId)).status, 200)
+    time += codeLifetime
+    assert.equal((await issue()).status, 409, 'a sleeping tablet still owns the slot')
+    assert.equal((await call('heartbeat', { claim, resume: true })).status, 200)
+    assert.equal((await call('leave', { claim })).status, 200)
+    await issue()
+    time += codeLifetime - 100
+    const pending = await (await ask(key())).json()
+    time += 100
+    assert.equal((await approve(pending.requestId)).status, 409)
+    assert.equal((await ask(key())).status, 410)
+  } finally { Date.now = originalNow }
+  console.log('V3 code lifetime, reservation collision, throttling, request expiry and suspended claim passed.')
+}
 let stored
 const storage = {
   get: async () => stored, put: async (_, value) => { stored = value },
@@ -650,6 +792,27 @@ assert.equal(sent.options.cache, 'no-store')
 await browser.roomRequest('start', {}, true)
 assert.equal(sent.options.headers.authorization, 'Bearer mock-instructor')
 assert.equal(sent.options.body, '{}')
+globalThis.location.href = new URL(browser.candidatePath, origin).href
+assert.equal(location.href, origin + '/?sessionMode=simulation&join=1')
+globalThis.fetch = async (url, options) => {
+  sent = { url, options }
+  return Response.json({ room: opened.room, requestId: '0123ABCD' })
+}
+const awaitingApproval = await browser.requestCode('K7M4PX')
+assert.equal(sent.url, '/api/session-v3/request-code')
+assert.equal(sent.options.headers.authorization, undefined)
+assert.deepEqual(JSON.parse(sent.options.body), { code: 'K7M4PX', claim: awaitingApproval.claim })
+assert.deepEqual(browser.readCandidate(), awaitingApproval)
+assert.ok(!JSON.stringify([...tab]).includes('K7M4PX'))
+assert.throws(() => browser.openMonitor(awaitingApproval), /Join first/)
+location.pathname = '/edumon/ana'
+location.search = '?simulation=candidate'
+assert.equal(browser.monitorLink(), null)
+const admitted = { room: awaitingApproval.room, claim: awaitingApproval.claim }
+browser.openMonitor(admitted, true)
+assert.deepEqual(browser.monitorLink(), { role: 'candidate', ...admitted })
+assert.deepEqual(browser.readCandidate(), admitted)
+browser.saveCandidate(null)
 console.log('V3 browser invitation, tab recovery and request isolation checks passed.')
 
 // Exercise the actual Anaesth routes, not a stand-in candidate panel.

@@ -1,5 +1,17 @@
 # loppjuSIM session management V3
 
+## 1.3.1.61 — Join Anaesth Simulation by code
+
+The fixed tablet can bookmark [Join with code](/?sessionMode=simulation&join=1) on the same origin as the instructor. It can also reach this page from **Simulation → Join with code**. It needs internet, but no camera, clipboard, name or candidate account. This is not a Remote assignment code or an offline connection.
+
+1. **Instructor:** Start a session. The [lobby](src/session-management/SimulationLobby.tsx) requests a six-character code separately from the QR and reusable link. If the code expires or fails to load, choose **Generate join code**. This does not replace the link or extend the session.
+2. **Candidate:** Enter the code, ignoring case, and press **Join**. The tablet shows a request reference. A refresh while waiting restores that request. Only the room, random tab claim and reference are stored in the tab, never the typed code.
+3. **Instructor:** Match the reference on the tablet with the one in the lobby and select **Approve candidate** or **Decline**. Keep the lobby open for approval. The candidate then enters the monitor through the normal V3 path. After approval, the tab retains only the room and claim. A same-tab refresh or wake does not require the code again.
+
+The [gateway](worker/sessionV3Gateway.ts) verifies the instructor account for issuance and decisions. [Private directory operations](worker/sessionV3Codes.mjs) use separate named objects in the existing `SESSION_V3_ROOMS` namespace. A code reservation maps to a room, not a ticket. Collisions are rejected and retried. The gateway limits well-formed lookup attempts to 15 per minute per connecting IP, including tablets sharing a public address. No new bindings or database migrations are required.
+
+The [room](worker/sessionV3Room.mjs) checks the active code again under its membership lock. Codes expire in five minutes or at session expiry, whichever is earlier. One request may wait at a time for up to 90 seconds, never beyond the code expiry. A decision must match the session, invitation revision and exact pending reference. A declined or cancelled request frees the slot. Neither a request nor its reference grants access to the monitor. Approval consumes the code and uses the same admission function as a link. A connected or resumable candidate cannot be displaced by a code. A QR or link join clears a pending request, as do invitation replacement and session end. The [regression](scripts/session-v3-join-regression.mjs) exercises these boundaries.
+
 ## 1.3.1.51 — Step 3E: Simulation verification
 
 The [suspension check](scripts/session-v3-join-regression.mjs) holds the second follow response after the room has handled it and before the browser consumes it. Build #1269 reported one timer during cleanup. The old 50-turn wait could finish before the asynchronous response arrived. The request's abort timer was then still pending and the cleanup assertion hid the earlier failure. The test now waits for the response signal with a five-second test-only deadline, releases and drains the request on exit, and still checks that stale responses cannot restore a live connection or leave timers behind.
