@@ -5,6 +5,12 @@
 - Time the core, Session V2 and monitor geometry regression scripts individually. Preserve their order and stop on the first failure.
 - Separate production bundling from verification. Keep the existing Cloudflare build gated by the full suite until [required GitHub checks](docs/BUILD_PIPELINE.md#before-changing-cloudflare) are enforced. No simulator version change.
 
+## 1.3.1.59 — Step 4E.2B: Standalone scenario media (2 January 2027)
+
+- [Open stage media in a separate viewer](src/teaching/scenario/README.md#step-4e2b--standalone-scenario-media) across MV, Anaesth and ITU. Hide, reopen and retry without advancing the case.
+- Require loaded media for acknowledgement and real playback for video completion. Stop playback on pause and recover the playhead per visit without autoplay or duplicate actions.
+- Add viewer and product regression coverage. Studio remains at 0.13.3. V3 candidate media delivery is deferred to 4E.2C.
+
 ## 1.3.1.58 — Step 4E.2A: Scenario Studio 0.13.3 (1 January 2027)
 
 - [Select, upload and preview stage media](src/teaching/scenario/README.md#step-4e2a--studio-0133-media-stages) in MV, Anaesth and ITU using the instructor's existing product-filtered library. Replace or detach an item without deleting it.

@@ -17,7 +17,7 @@ const options = {
     next.appliedVariableIds = ['heartRate', 'monitorInvasiveBloodPressure']
     next.triggers = []
     const media = { ...next, id: 'media', name: 'Media', appliedVariableIds: [], content: {
-      kind: 'media', media: { title: 'Image', mediaKind: 'image', storagePath: 'data:image/png;base64,AA==', mimeType: 'image/png' },
+      kind: 'media', media: { title: 'Image', mediaKind: 'image', storagePath: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', mimeType: 'image/png' },
     } }
     const question = { ...media, id: 'question', name: 'Question', content: {
       kind: 'question', question: { kind: 'mcq', title: 'Question', body: 'Choose', explanation: null, correctOptionId: 'yes',
@@ -71,7 +71,34 @@ assert.match(m.page.document.querySelector('.paused-action-status').textContent,
 await m.pause()
 await m.wait(30)
 assert.equal(checkpoint(m).stageId, 'media')
-await m.click('.shared-scenario-runtime-media button')
+const mediaButton = '.shared-scenario-runtime-media button'
+const loadImage = async () => {
+  const doc = m.page.document
+  assert.equal(doc.querySelectorAll('.shared-scenario-media-modal').length, 1)
+  assert.equal(doc.querySelector('.shared-scenario-runtime-panel img'), null)
+  assert.equal(doc.querySelector(mediaButton).disabled, true)
+  await m.act(async () => doc.querySelector('.shared-scenario-runtime-media img').dispatchEvent(new m.page.Event('load')))
+  assert.equal(doc.querySelector(mediaButton).disabled, false)
+}
+await loadImage()
+await m.click('[aria-label="Hide media"]')
+assert.ok(m.page.document.querySelector('.shared-scenario-media-modal').closest('[hidden]'))
+const reopenMedia = [...m.page.document.querySelectorAll('.shared-scenario-runtime-panel button')].find(b => b.textContent === 'Reopen media')
+assert.ok(reopenMedia)
+await m.act(async () => reopenMedia.click())
+await m.pause()
+await m.click(mediaButton)
+assert.match(m.page.document.querySelector('.paused-action-status').textContent, /Acknowledge media queued/)
+assert.equal(checkpoint(m).stageId, 'media')
+const pausedMedia = await m.close()
+m = await open(pausedMedia)
+assert.equal(m.paused(), true)
+await loadImage()
+await m.pause()
+await m.wait(30)
+assert.equal(checkpoint(m).stageId, 'media')
+assert.equal(doses(m).length, 1)
+await m.click(mediaButton)
 assert.equal(checkpoint(m).stageId, 'question')
 const questionDialog = '.shared-scenario-question-modal'
 assert.equal(m.page.document.querySelectorAll(questionDialog).length, 1)
@@ -204,3 +231,59 @@ assert.equal(stageLog(m).length, 2)
 assert.equal(m.entries().filter(row => row.event_type === 'action.event.activate' && row.details.actionId === 'surgery').length, 1)
 await m.close()
 console.log('Active event restored as an instance, not a second activation.')
+
+const videoCase = {
+  standaloneTest: true,
+  scenario: scenario => {
+    options.scenario(scenario)
+    const { stages, branches } = scenario.definition
+    const clip = stages[2]
+    delete clip.snapshot.monitoring
+    clip.content.media = { title: 'Clip', mediaKind: 'video', storagePath: 'https://test.invalid/clip.webm', mimeType: 'video/webm' }
+    stages.splice(0, 2)
+    branches.splice(0, 2)
+    branches[0].trigger = { type: 'media-ended' }
+  },
+}
+const openClip = async (stored, search = '') => {
+  const instance = await open(stored, videoCase, search, 'icu')
+  const clip = instance.page.document.querySelector('.shared-scenario-media-modal video')
+  assert.ok(clip)
+  clip.pause = () => {}
+  Object.defineProperty(clip, 'duration', { value: 10 })
+  await instance.act(async () => {
+    clip.dispatchEvent(new instance.page.Event('loadedmetadata'))
+    clip.dispatchEvent(new instance.page.Event('loadeddata'))
+  })
+  return [instance, clip]
+}
+let clip
+;[m, clip] = await openClip({}, launch)
+assert.equal(checkpoint(m).stageId, 'media')
+clip.currentTime = 4
+await m.act(async () => clip.dispatchEvent(new m.page.Event('timeupdate')))
+await m.pause()
+const pausedClip = await m.close()
+const savedClip = JSON.parse(pausedClip.local['loppjusim.scenario-runtime:/edumon/icu'])
+assert.deepEqual(savedClip.playback, { runId: savedClip.standalone.scope.runId, visit: 1, seconds: 4 })
+;[m, clip] = await openClip(pausedClip)
+assert.equal(clip.currentTime, 4)
+assert.equal(m.paused(), true)
+assert.equal(stageLog(m).length, 1)
+await m.pause()
+assert.equal(checkpoint(m).stageId, 'media')
+Object.defineProperty(clip, 'ended', { value: true })
+await m.act(async () => {
+  clip.dispatchEvent(new m.page.Event('playing'))
+  clip.dispatchEvent(new m.page.Event('ended'))
+  clip.dispatchEvent(new m.page.Event('ended'))
+})
+await m.wait(30)
+assert.equal(checkpoint(m).stageId, 'question')
+assert.equal(stageLog(m).length, 2)
+assert.equal(m.savedCase().playback, undefined)
+m = await open(await m.close(), videoCase, '', 'icu')
+assert.equal(checkpoint(m).stageId, 'question')
+assert.equal(stageLog(m).length, 2)
+await m.close()
+console.log('ITU: video playhead, paused recovery and exactly one completion path passed.')

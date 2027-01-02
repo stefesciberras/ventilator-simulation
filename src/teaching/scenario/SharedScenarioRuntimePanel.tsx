@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { recordAnswer, scoreSummary, type Assessment } from '../../session-management/assessment'
 import { createPortal } from 'react-dom'
-import { createCaseMediaSignedUrl, listCaseMediaByIds } from '../../caseMedia'
+import { ScenarioMediaViewer } from './ScenarioMediaViewer'
 import { LOPPJUSIM_SESSION_ENDED_EVENT, LOPPJUSIM_SIMULATION_RESET_EVENT } from '../../core/platformEvents'
 import { SharedDraggableModal } from '../SharedDraggableModal'
 import { recordSessionLogEvent } from '../session/sessionLog'
@@ -47,6 +47,10 @@ interface SharedScenarioRuntimePanelProps {
     answerId?: string
     score?: { correct: number; answered: number }
     mediaAcknowledged: boolean
+    runId?: string
+    mediaEnded?: boolean
+    mediaPosition?: number
+    saveMediaPosition?: (seconds: number) => void
     answer: (optionId: string) => Promise<boolean>
     media: (event: 'ended' | 'acknowledged') => Promise<boolean>
   }
@@ -104,8 +108,7 @@ export function SharedScenarioRuntimePanel({
   const [submitted, setSubmitted] = useState(false)
   const [assessment, setAssessment] = useState<Assessment>(() => new Map())
   const score = standalone?.score ?? scoreSummary(assessment)
-  const [resolvedMediaUrl, setResolvedMediaUrl] = useState<string | null>(null)
-  const [mediaAcknowledged, setMediaAcknowledged] = useState(false)
+  const [mediaHidden, setMediaHidden] = useState(false)
   const [questionHidden, setQuestionHidden] = useState(false)
   const [hidden, setHidden] = useState(false)
   const [holdingTriggerId, setHoldingTriggerId] = useState<string | null>(null)
@@ -142,15 +145,15 @@ export function SharedScenarioRuntimePanel({
   useEffect(() => {
     setAnswerId(standalone?.answerId ?? null)
     setSubmitted(Boolean(standalone?.answerId))
-    setMediaAcknowledged(standalone?.mediaAcknowledged ?? false)
     setHidden(false)
     cancelTriggerHold()
     onQuestionResult?.(false, false)
-  }, [stageNumber, standalone?.visit, standalone?.answerId, standalone?.mediaAcknowledged])
+  }, [stageNumber, standalone?.visit, standalone?.answerId])
 
   useEffect(() => {
     setQuestionHidden(false)
-  }, [stageNumber, standalone?.visit, assessmentRunId])
+    setMediaHidden(false)
+  }, [stageNumber, standalone?.visit, assessmentRunId, standalone?.runId])
 
   useEffect(() => () => {
     if (triggerHoldRef.current) clearTimeout(triggerHoldRef.current)
@@ -193,22 +196,6 @@ export function SharedScenarioRuntimePanel({
     })
     return () => setScenarioRuntimeIndicator(null)
   }, [selfDirected, stageNumber, stageCount, stageName, manualAvailable])
-
-  useEffect(() => {
-    setResolvedMediaUrl(null)
-    if (!media) return
-    if (/^(https?:|data:|blob:)/i.test(media.storagePath)) {
-      setResolvedMediaUrl(media.storagePath)
-      return
-    }
-    if (!media.mediaId) return
-    let cancelled = false
-    void listCaseMediaByIds([media.mediaId])
-      .then((rows) => rows[0] ? createCaseMediaSignedUrl(rows[0].storage_path, 3600) : null)
-      .then((url) => { if (!cancelled) setResolvedMediaUrl(url) })
-      .catch(() => undefined)
-    return () => { cancelled = true }
-  }, [media?.mediaId, media?.storagePath])
 
   const submit = () => {
     if (pause.blocked || !question || !answerId || submitted) return
@@ -285,6 +272,16 @@ export function SharedScenarioRuntimePanel({
   // The candidate receives the question, never the instructor's stage controls.
   if (simulationRole === 'candidate') return questionPortal
 
+  const mediaPortal = !complete && media && <ScenarioMediaViewer
+    key={JSON.stringify([standalone?.runId, standalone?.visit, stageNumber, media.mediaId])}
+    media={media} stageName={stageName} hidden={mediaHidden} onHide={() => setMediaHidden(true)}
+    acknowledged={standalone?.mediaAcknowledged} ended={standalone?.mediaEnded}
+    position={standalone?.mediaPosition} savePosition={standalone?.saveMediaPosition}
+    submit={simulationRole === 'instructor' ? undefined : standalone?.media ?? (onMediaEvent && (async event => {
+      onMediaEvent(event)
+      return true
+    }))} />
+
   const panelBody = <>
     <div className="shared-scenario-runtime-progress" aria-label={`Scenario progress: stage ${stageNumber} of ${stageCount}`}><i style={{ width: `${progress}%` }} /></div>
     {simulationRole === 'instructor' && <div>
@@ -298,15 +295,7 @@ export function SharedScenarioRuntimePanel({
       <button type="button" onClick={onEnd}>End scenario</button>
     </div>}
     {instructionText && <p className="shared-scenario-runtime-instructions">{instructionText}</p>}
-    {media && <div className="shared-scenario-runtime-media">
-      <strong>{media.title || 'Scenario media'}</strong>
-      {resolvedMediaUrl ? (media.mediaKind === 'video' ? <video controls playsInline src={resolvedMediaUrl} onEnded={() => standalone ? void standalone.media('ended') : onMediaEvent?.('ended')} /> : <img src={resolvedMediaUrl} alt={media.title || 'Scenario media'} />) : <small>{media.mediaId ? 'Loading scenario media…' : `Teaching media reference: ${media.storagePath || 'not selected'}`}</small>}
-      {!mediaAcknowledged && <button type="button" className="scenario-builder-primary" onClick={() => stageAction('Acknowledge media', async () => {
-        if (standalone) await standalone.media('acknowledged')
-        else { setMediaAcknowledged(true); onMediaEvent?.('acknowledged') }
-      })}>Acknowledge media</button>}
-      {mediaAcknowledged && <small>Media acknowledged.</small>}
-    </div>}
+    {mediaPortal && mediaHidden && <button type="button" onClick={() => setMediaHidden(false)}>Reopen media</button>}
     {(standalone || assessmentRunId) && score.answered > 0 && <output className="scenario-mcq-score">
       MCQ score · {score.correct} correct of {score.answered} answered
     </output>}
@@ -377,14 +366,14 @@ export function SharedScenarioRuntimePanel({
   </>
 
   if (!selfDirected) {
-    if (hidden) return questionPortal
+    if (hidden) return <>{questionPortal}{mediaPortal}</>
     const modal = <SharedDraggableModal ariaLabel="Active scenario stage" eyebrow={scenarioName} title={`${stageNumber}/${stageCount} · ${stageName}`} onClose={() => setHidden(true)} closeLabel="Hide stage controls" className={`shared-scenario-runtime-modal ${complete ? 'complete' : ''}`}>
       <div className={`shared-scenario-runtime-panel modal-runtime ${complete ? 'complete' : ''}`}>{panelBody}</div>
     </SharedDraggableModal>
-    return <>{typeof document !== 'undefined' ? createPortal(modal, document.body) : modal}{questionPortal}</>
+    return <>{typeof document !== 'undefined' ? createPortal(modal, document.body) : modal}{questionPortal}{mediaPortal}</>
   }
 
-  return <>{questionPortal}<aside className={`shared-scenario-runtime-panel self-directed ${complete ? 'complete' : ''}`} aria-label="Active scenario stage">
+  return <>{questionPortal}{mediaPortal}<aside className={`shared-scenario-runtime-panel self-directed ${complete ? 'complete' : ''}`} aria-label="Active scenario stage">
     <header>
       <div><span>{scenarioName}</span><strong>{stageNumber}/{stageCount} · {stageName}</strong></div>
       {onClose && <button type="button" onClick={onClose} aria-label="Exit scenario">×</button>}

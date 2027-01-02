@@ -25,6 +25,36 @@ waveform freeze, or the instructor's patient and ventilator configuration
 sliders. The V3 room checks apply to Anaesth, not an implementation of new
 Classroom or Remote session transports.
 
+## Step 4E.2B — Standalone scenario media
+
+In MV, Anaesth and ITU, entering a media stage opens a separate viewer. Drag
+its header on wide screens. **Hide media** pauses a clip without changing
+stage; **Reopen media** in the stage controls shows the same viewer. If the
+controls are hidden, open them from the scenario indicator first.
+
+- A library binding is resolved by ID through the existing access checks.
+  **Retry** repeats the lookup and requests a fresh signed URL. A missing,
+  inaccessible or undecodable file cannot satisfy a media path. Direct
+  references without a library ID continue to load directly.
+- **Acknowledge media** becomes available after the image loads or the browser
+  has decoded a video frame. **Video finished** requires actual playback and
+  the browser's end event. Neither a URL nor seeking to a saved position
+  completes the stage. Each event is accepted at most once per visit.
+- Pause stops playback. Use Play after Resume to continue. Standalone
+  acknowledgements selected during pause use the existing queue and notice;
+  refreshing cancels queued inputs. Paused learners cannot acknowledge.
+- The existing Standalone checkpoint saves the last playhead for that run
+  and visit. Refresh restores a valid position without autoplay, reissuing
+  clinical actions or repeating an accepted media event. Revisiting a stage
+  starts a fresh visit. Signed URLs are not part of playback recovery.
+- Linked instructors can preview without submitting a learner response. V3
+  candidate access, delivery and responses remain separate work for 4E.2C.
+  No new teaching modes are enabled.
+
+Run the [viewer](../../../scripts/scenario-media-regression.mjs),
+[EDUMON](../../../scripts/standalone-scenario-regression.mjs) and
+[MV](../../../scripts/mv-transition-recovery-regression.mjs) regressions.
+
 ## Step 4E.2A — Studio 0.13.3 media stages
 
 1. Sign in as an instructor, select MV, Anaesth or ITU and set **Stage type**

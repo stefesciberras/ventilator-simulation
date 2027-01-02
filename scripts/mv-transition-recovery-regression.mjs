@@ -103,6 +103,7 @@ async function simulator(stored = {}, scenario, search = '', localCase) {
   }
   const click = selector => act(async () => w.document.querySelector(selector).click())
   return { change, advance, click, reports,
+    loadImage: () => act(async () => w.document.querySelector('.shared-scenario-media-modal img').dispatchEvent(new w.Event('load'))),
     scenario: () => JSON.parse(w.localStorage.getItem('loppjusim.scenario-runtime:/mv'))?.standalone, search: () => w.location.search, initial: () => w.initialPatient,
     target: () => Number([...w.document.querySelectorAll('label')].find(el => el.textContent.startsWith('Compliance')).querySelector('input').value),
     paused: () => w.document.querySelector('.top-simulation-pause').classList.contains('paused'),
@@ -256,3 +257,24 @@ assert.deepEqual(branch.reports.at(-1), { p_run_id: 'run-4', p_current_stage: 1,
 await branch.close()
 assert.equal(launches, 4)
 console.log('MV assignment: non-final stage with no enabled outgoing paths reports completion.')
+
+const mediaCase = {
+  ...branched,
+  stages: [
+    { ...branched.stages[0], stageType: 'media', media: {
+      title: 'Image', mediaKind: 'image', mimeType: 'image/png', storagePath: 'https://test.invalid/image.png',
+    } },
+    branched.stages[1],
+  ],
+  branches: [{ ...branched.branches[0], trigger: { type: 'media-acknowledged' } }],
+}
+const viewer = await simulator({}, undefined, '?scenario=mv-case&mode=standalone', mediaCase)
+assert.equal(viewer.scenario().checkpoint.visit, 1)
+await viewer.loadImage()
+await viewer.click('.shared-scenario-media-modal button:not([aria-label])')
+assert.equal(viewer.scenario().checkpoint.stageId, 'end')
+assert.equal(viewer.scenario().checkpoint.visit, 2)
+const afterImage = await simulator(await viewer.close(), undefined, '', mediaCase)
+assert.equal(afterImage.scenario().checkpoint.visit, 2)
+await afterImage.close()
+console.log('MV: media acknowledgement and recovery passed.')
